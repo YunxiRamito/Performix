@@ -196,11 +196,34 @@ public class FanModeRuntimeTests
             Select(vm, FanControlMode.Curve);
             Run(vm, "UpdateFanDemand");
             Assert.AreEqual(TelemetryMetrics.Temperatures, TelemetryCoordinator.RequestedMetrics);
-            TelemetryCoordinator.Poll();
-            Assert.AreEqual(2, samples);
             Select(vm, FanControlMode.Max);
             Run(vm, "UpdateFanDemand");
             Assert.AreEqual(TelemetryMetrics.None, TelemetryCoordinator.RequestedMetrics);
+        }
+        finally { Run(vm, "DisposeFanTelemetry"); TelemetryCoordinator.Reset(); }
+    }
+
+    [TestMethod]
+    [DoNotParallelize]
+    public void CurveControlSubscribesAndSamplesSharedTemperatures()
+    {
+        TelemetryCoordinator.Reset();
+        var hardware = new RecordingFans();
+        var vm = Create(hardware);
+        try
+        {
+            int samples = 0;
+            TelemetryCoordinator.ConfigureSampler(() =>
+            {
+                samples++;
+                return TelemetrySnapshot.Empty with { CpuTemp = 78, GpuTemp = 72, IsValid = true, IsFanOnly = true };
+            });
+            Select(vm, FanControlMode.Curve);
+            Run(vm, "UpdateFanDemand");
+            Assert.AreEqual(TelemetryMetrics.Temperatures, TelemetryCoordinator.RequestedMetrics);
+            TelemetryCoordinator.Poll();
+            Assert.AreEqual(1, samples);
+            Assert.IsNotEmpty(hardware.Calls);
         }
         finally { Run(vm, "DisposeFanTelemetry"); TelemetryCoordinator.Reset(); }
     }
