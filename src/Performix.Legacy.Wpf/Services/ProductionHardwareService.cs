@@ -144,8 +144,7 @@ namespace PreySense.Frontend.Services
                 int? mhz = CpuClockMonitor.ReadCurrentFrequencyMhz();
                 return new(PerformanceMhz: mhz, EfficiencyMhz: null, ActiveMhz: mhz, EffectiveMhz: null);
             }
-            var sample = telemetry.SampleTopologyClocks(includeEffective: effective);
-            if (sample is not { } clocks) return default;
+            var clocks = telemetry.SampleTopologyClocks(includeEffective: effective);
             static int? Max(int? a, int? b) => a.HasValue && b.HasValue ? Math.Max(a.Value, b.Value) : a ?? b;
             return new(active ? clocks.PCoreActiveMhz : null, active ? clocks.ECoreActiveMhz : null,
                 active ? Max(clocks.PCoreActiveMhz, clocks.ECoreActiveMhz) : null,
