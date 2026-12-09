@@ -70,4 +70,35 @@ public class FanCurveStorageTests
         var result = new FanCurveFollower().Evaluate(125, 125, profile.Stages);
         Assert.AreEqual(0, result.Stage);
     }
+
+    [TestMethod]
+    [DoNotParallelize]
+    public void ContinuousCurveLoadPreservesGpuDutiesAndCurveControlMode()
+    {
+        var store = ConfigurationService.Instance;
+        var original = store.GetCurrent();
+        try
+        {
+            var profile = FanCurveProfile.CreateDefault(4);
+            profile.ControlMode = FanControlMode.Curve;
+            profile.Curve.CpuCurve.Temps = [30, 42, 54, 66, 76, 84, 92, 100];
+            profile.Curve.CpuCurve.Duties = [15, 25, 35, 50, 65, 80, 90, 100];
+            profile.Curve.GpuCurve.GpuTemps = [32, 44, 56, 68, 78, 86, 94, 102];
+            profile.Curve.GpuCurve.GpuDuties = [10, 20, 40, 55, 70, 85, 95, 100];
+
+            FanCurveStorage.Save(4, profile);
+            var reloaded = FanCurveStorage.Load(4);
+
+            Assert.AreEqual(FanControlMode.Curve, reloaded.ControlMode);
+            CollectionAssert.AreEqual(profile.Curve.CpuCurve.Temps, reloaded.Curve.CpuCurve.Temps);
+            CollectionAssert.AreEqual(profile.Curve.CpuCurve.Duties, reloaded.Curve.CpuCurve.Duties);
+            CollectionAssert.AreEqual(profile.Curve.GpuCurve.GpuTemps, reloaded.Curve.GpuCurve.GpuTemps);
+            CollectionAssert.AreEqual(profile.Curve.GpuCurve.GpuDuties, reloaded.Curve.GpuCurve.GpuDuties);
+            Assert.AreEqual(FanControlMode.Curve, FanCurveStorage.DecodeControlMode(3, false, false, null));
+        }
+        finally
+        {
+            store.Save(original);
+        }
+    }
 }

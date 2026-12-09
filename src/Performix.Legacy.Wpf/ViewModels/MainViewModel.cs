@@ -26,6 +26,9 @@ namespace PreySense.Frontend.ViewModels
         private int _pendingBrightnessDelta;
         private int _powerSourceUpdateQueued;
         private bool _disposed;
+        private bool _startupDisplayDiscoveryStarted;
+
+        internal static bool SuppressLegacyTurboKeyHandler { get; set; }
 
         public IHardwareService HardwareService => _hw;
 
@@ -136,7 +139,8 @@ namespace PreySense.Frontend.ViewModels
             _hw.PowerModeChanged += OnPowerModeChanged;
             SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
             _turboKeyWatcher = new TurboKeyWatcher();
-            _turboKeyWatcher.TurboKeyPressed += OnTurboKeyPressed;
+            if (!SuppressLegacyTurboKeyHandler)
+                _turboKeyWatcher.TurboKeyPressed += OnTurboKeyPressed;
             _turboKeyWatcher.PowerSourceReceived += OnAcerPowerSourceReceived;
             if (_hw is not MockHardwareService)
             {
@@ -149,30 +153,32 @@ namespace PreySense.Frontend.ViewModels
 
             _ = RefreshStartupPreferenceAsync();
 
+            PreySense.Core.Configuration.PreySenseConfig? snapshot = null;
             try
             {
-                var cfg = PreySense.Core.Configuration.ConfigurationService.Instance.GetCurrent();
-                _isHardwareTuningEnabled = cfg.General.HardwareTuningEnabled && cfg.Tuning.HasFactoryDefaults;
+                snapshot = PreySense.Core.Configuration.ConfigurationService.Instance.GetSnapshot();
+                _isHardwareTuningEnabled = snapshot.General.HardwareTuningEnabled && snapshot.Tuning.HasFactoryDefaults;
 #if PREYSENSE_NO_DRIVER
                 // No-driver fork: hardware tuning can never be armed, even if an old config says so.
                 _isHardwareTuningEnabled = false;
 #endif
+                _cpuScheduleManagedByApp = snapshot.Tuning.CpuSchedules.Count > 0;
 
-                var boostProfile = cfg.Session.ActivePowerMode switch
+                var boostProfile = snapshot.Session.ActivePowerMode switch
                 {
-                    0 => cfg.Tuning.Quiet,
-                    1 => cfg.Tuning.Balanced,
-                    4 => cfg.Tuning.Performance,
-                    5 => cfg.Tuning.Turbo,
-                    6 => cfg.Tuning.Eco,
-                    _ => cfg.Tuning.Balanced
+                    0 => snapshot.Tuning.Quiet,
+                    1 => snapshot.Tuning.Balanced,
+                    4 => snapshot.Tuning.Performance,
+                    5 => snapshot.Tuning.Turbo,
+                    6 => snapshot.Tuning.Eco,
+                    _ => snapshot.Tuning.Balanced
                 };
                 CpuBoostMode = boostProfile.EffectiveCpuBoostMode ?? 1;
                 CpuBoostModeName = GetCpuBoostModeName(CpuBoostMode);
 
                 // JSON preference paints the UI immediately; reconcile against live
                 // SCM state so a default `false` does not hide an already-debloated machine.
-                IsAcerServicesDebloated = cfg.General.AcerServicesDebloated;
+                IsAcerServicesDebloated = snapshot.General.AcerServicesDebloated;
                 DebloaterStatusText = IsAcerServicesDebloated
                     ? "Acer OEM Services: Stopped & Disabled (~400MB Saved)"
                     : "Acer OEM Services: Active";
@@ -204,17 +210,18 @@ namespace PreySense.Frontend.ViewModels
             ActiveGpuMuxMode = -1;
             GpuMuxModeName = GpuModes.SourceName(null);
 
-            LoadCoverLightingSettings();
-            LoadRgbSettings();
-            LoadTuningProfilesFromJson();
-            LoadSessionPreferences();
+            LoadCoverLightingSettings(snapshot);
+            LoadRgbSettings(snapshot);
+            LoadTuningProfilesFromJson(snapshot);
+            LoadSessionPreferences(snapshot);
             UpdateModeName(ActivePowerMode);
 
             NotifyModeSelectionsChanged();
             NotifyGpuSelectionsChanged();
             NotifyRefreshRateChanged();
             // Lighting is loaded from JSON and applied once at session start — do not rewrite it here.
-            PersistSessionSettings(includeLighting: false);
+            if (snapshot is null || SessionSettingsDiffer(snapshot))
+                PersistSessionSettings(includeLighting: false);
 
             int startupPl1 = ActivePowerMode switch
             {
@@ -240,7 +247,10 @@ namespace PreySense.Frontend.ViewModels
             if (_hw is MockHardwareService)
                 InitializeMockHardwareDiscovery();
             else
+            {
+                _startupDisplayDiscoveryStarted = true;
                 _ = InitializeHardwareDiscoveryAsync();
+            }
         }
 
         private void InitializeMockHardwareDiscovery()
@@ -328,13 +338,17 @@ namespace PreySense.Frontend.ViewModels
                     return;
                 }
                 NotifyConfirmedPowerMode(mode);
-                await ApplyCpuBoostForModeAsync(mode);
+                await ApplyCpuSchedulingOrBoostForModeAsync(mode);
                 await Task.Run(RestoreFanMode);
                 PersistSessionSettings();
             });
         }
 
-        private void OnTurboKeyPressed(object? sender, HotKeyEventArgs e) => HandleModeKeyPressed();
+        private void OnTurboKeyPressed(object? sender, HotKeyEventArgs e)
+        {
+            if (!SuppressLegacyTurboKeyHandler)
+                HandleModeKeyPressed();
+        }
 
         public void HandleModeKeyPressed()
         {

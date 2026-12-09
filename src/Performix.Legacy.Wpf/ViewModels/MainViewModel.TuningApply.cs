@@ -21,9 +21,9 @@ public partial class MainViewModel
     private ConfigurationService TuningStore =>
         TuningConfigurationStore ?? ProfileManager.ConfigurationStore ?? ConfigurationService.Instance;
 
-    private void LoadTuningProfilesFromJson()
+    private void LoadTuningProfilesFromJson(PreySenseConfig? snapshot = null)
     {
-        var t = TuningStore.GetCurrent().Tuning;
+        var t = (snapshot ?? TuningStore.GetSnapshot()).Tuning;
         ProchotOffsetCelsius = t.ProchotOffsetCelsius;
         IsProchotOffsetLocked = t.FactoryProchotOffsetLocked == true;
         IsProchotOffsetEnabled = t.ApplyProchotOffset && !IsProchotOffsetLocked;
@@ -31,7 +31,7 @@ public partial class MainViewModel
         void ApplyEditor(int index, Action<ModeTuningConfig> assign)
         {
             // Prefer saved values, then factory fallbacks — never invent 0W drafts.
-            assign(TuningEditorMode(index));
+            assign(TuningEditorMode(index, t));
         }
 
         ApplyEditor(0, d =>
@@ -123,7 +123,7 @@ public partial class MainViewModel
         if (request.ApplyCpuLimits)
         {
             // EC transitions reload CPU limits, so CPU registers must be written last.
-            var tuning = TuningStore.GetCurrent().Tuning;
+            var tuning = TuningStore.GetSnapshot().Tuning;
             var result = cpu.ExecuteCombinedTransaction(
                 mchbar, request.Pl1, request.Pl2, true, request.Tau,
                 tuning.FactoryStaticCpuPl1Watts, tuning.FactoryStaticCpuPl2Watts,
@@ -142,7 +142,7 @@ public partial class MainViewModel
 
     internal DriverTuningResult ApplySavedDriverTuning(byte mode)
     {
-        var tuning = (TuningConfigurationReader?.Invoke() ?? TuningStore.GetCurrent()).Tuning;
+        var tuning = (TuningConfigurationReader?.Invoke() ?? TuningStore.GetSnapshot()).Tuning;
         var profile = mode switch
         {
             0 => tuning.Quiet, 1 => tuning.Balanced, 4 => tuning.Performance,
@@ -176,7 +176,7 @@ public partial class MainViewModel
     /// <summary>True when the mode has saved GPU clock offsets that can be applied without the kernel driver.</summary>
     internal bool HasSavedGpuClockOffsets(byte mode)
     {
-        var tuning = (TuningConfigurationReader?.Invoke() ?? TuningStore.GetCurrent()).Tuning;
+        var tuning = (TuningConfigurationReader?.Invoke() ?? TuningStore.GetSnapshot()).Tuning;
         var profile = mode switch
         {
             0 => tuning.Quiet, 1 => tuning.Balanced, 4 => tuning.Performance,
@@ -251,7 +251,7 @@ public partial class MainViewModel
     {
         for (int i = 0; i < 5; i++)
             ResetModeToCapturedFactoryDefaults(i);
-        var tuning = TuningStore.GetCurrent().Tuning;
+        var tuning = TuningStore.GetSnapshot().Tuning;
         ProchotOffsetCelsius = tuning.FactoryProchotOffsetCelsius;
         IsProchotOffsetLocked = tuning.FactoryProchotOffsetLocked == true;
         IsProchotOffsetEnabled = false;

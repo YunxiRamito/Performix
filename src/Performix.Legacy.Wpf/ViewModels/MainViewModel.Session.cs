@@ -39,11 +39,11 @@ namespace PreySense.Frontend.ViewModels
             _sessionHooksAttached = false;
         }
 
-        private void LoadSessionPreferences()
+        private void LoadSessionPreferences(PreySense.Core.Configuration.PreySenseConfig? snapshot = null)
         {
             try
             {
-                var cfg = PreySense.Core.Configuration.ConfigurationService.Instance.GetCurrent();
+                var cfg = snapshot ?? PreySense.Core.Configuration.ConfigurationService.Instance.GetSnapshot();
 
                 byte mode = (byte)Math.Clamp((int)cfg.Session.ActivePowerMode, 0, 6);
                 if (mode is 0 or 1 or 4 or 5 or 6)
@@ -75,6 +75,15 @@ namespace PreySense.Frontend.ViewModels
             }
         }
 
+        private bool SessionSettingsDiffer(PreySense.Core.Configuration.PreySenseConfig cfg) =>
+            cfg.Session.ActivePowerMode != (byte)ActivePowerMode ||
+            cfg.Display.AutoRefreshRate != IsAutoRefreshRateEnabled ||
+            cfg.Battery.ChargeLimitEnabled != IsBatteryLimitEnabled ||
+            cfg.General.AcerServicesDebloated != IsAcerServicesDebloated ||
+            cfg.Session.AcPowerMode != ProfileManager.SourceProfileMode(AcPowerModeIndex) ||
+            cfg.Session.BatteryPowerMode != ProfileManager.BatterySourceProfileModeOrDefault(BatteryPowerModeIndex) ||
+            cfg.Battery.BatteryEnergySaver != IsBatteryEnergySaverEnabled;
+
         public void PersistSessionSettings(bool includeLighting = true)
         {
             if (_disposed || _isRestoringSession)
@@ -82,16 +91,21 @@ namespace PreySense.Frontend.ViewModels
 
             try
             {
-                PreySense.Core.Configuration.ConfigurationService.Instance.Update(cfg =>
+                var configService = PreySense.Core.Configuration.ConfigurationService.Instance;
+                var snap = configService.GetSnapshot();
+                if (SessionSettingsDiffer(snap) || !File.Exists(configService.ConfigPath))
                 {
-                    cfg.Session.ActivePowerMode = (byte)ActivePowerMode;
-                    cfg.Display.AutoRefreshRate = IsAutoRefreshRateEnabled;
-                    cfg.Battery.ChargeLimitEnabled = IsBatteryLimitEnabled;
-                    cfg.General.AcerServicesDebloated = IsAcerServicesDebloated;
-                    cfg.Session.AcPowerMode = ProfileManager.SourceProfileMode(AcPowerModeIndex);
-                    cfg.Session.BatteryPowerMode = ProfileManager.BatterySourceProfileModeOrDefault(BatteryPowerModeIndex);
-                    cfg.Battery.BatteryEnergySaver = IsBatteryEnergySaverEnabled;
-                });
+                    configService.Update(cfg =>
+                    {
+                        cfg.Session.ActivePowerMode = (byte)ActivePowerMode;
+                        cfg.Display.AutoRefreshRate = IsAutoRefreshRateEnabled;
+                        cfg.Battery.ChargeLimitEnabled = IsBatteryLimitEnabled;
+                        cfg.General.AcerServicesDebloated = IsAcerServicesDebloated;
+                        cfg.Session.AcPowerMode = ProfileManager.SourceProfileMode(AcPowerModeIndex);
+                        cfg.Session.BatteryPowerMode = ProfileManager.BatterySourceProfileModeOrDefault(BatteryPowerModeIndex);
+                        cfg.Battery.BatteryEnergySaver = IsBatteryEnergySaverEnabled;
+                    });
+                }
             }
             catch (Exception ex)
             {
@@ -130,7 +144,8 @@ namespace PreySense.Frontend.ViewModels
                 IsBatteryLimitEnabled = batteryLimit == 1;
             });
 
-            TriggerDisplayStateRefresh();
+            if (!_startupDisplayDiscoveryStarted)
+                TriggerDisplayStateRefresh();
         }
 
         public async Task RestoreSessionSettingsAsync(string reason)
@@ -225,7 +240,8 @@ namespace PreySense.Frontend.ViewModels
             if (!restored.Success) failures.Add("Power profile: " + restored.Status);
             if (_hw.TryGetPowerMode(out byte confirmedMode)) mode = confirmedMode;
             TauSeconds = TauForMode(mode);
-            if (!ApplyCpuBoostForMode(mode)) failures.Add("CPU boost could not be applied by Windows");
+            if (!ApplyCpuSchedulingOrBoostForMode(mode, out string? cpuFailure) && !string.IsNullOrEmpty(cpuFailure))
+                failures.Add(cpuFailure);
             RestoreFanMode();
 
             _hw.SetBatteryChargeLimit(IsBatteryLimitEnabled ? 1 : 0);

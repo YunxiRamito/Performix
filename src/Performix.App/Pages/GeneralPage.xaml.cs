@@ -27,8 +27,10 @@
 // Every Toggled handler first compares the switch with the ViewModel: a Toggled raised by the
 // OneWay binding push is an echo, not a user action.
 
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Predex.WinUI.Services;
 using PreySense.Frontend.Services;
 using PreySense.Frontend.ViewModels;
 using System;
@@ -53,6 +55,8 @@ namespace Predex.WinUI.Pages
     /// </summary>
     public sealed partial class GeneralPage : Page, INotifyPropertyChanged, IPredexPage
     {
+        private readonly DispatcherQueue? _dispatcher;
+        private readonly PropertyChangedSubscription _vmSubscription = new();
         private bool _syncingLanguageSelection;
         private bool _syncingUsbCharging;
         private bool _syncingPowerMode;
@@ -62,6 +66,7 @@ namespace Predex.WinUI.Pages
         public GeneralPage()
         {
             InitializeComponent();
+            _dispatcher = DispatcherQueue ?? DispatcherQueue.GetForCurrentThread();
             Loaded += OnLoaded;
             Unloaded += OnUnloaded;
         }
@@ -75,9 +80,14 @@ namespace Predex.WinUI.Pages
             set
             {
                 if (ReferenceEquals(_vm, value)) return;
-                if (_vm is not null) _vm.PropertyChanged -= OnVmPropertyChanged;
                 _vm = value;
-                if (_vm is not null) _vm.PropertyChanged += OnVmPropertyChanged;
+                if (_vm is null)
+                {
+                    _vmSubscription.Detach();
+                    try { Bindings.StopTracking(); } catch { }
+                    return;
+                }
+                _vmSubscription.Attach(_vm, OnVmPropertyChanged);
 
                 OnPropertyChanged();
                 OnPropertyChanged(nameof(ProfileNames));
@@ -115,6 +125,7 @@ namespace Predex.WinUI.Pages
         // ── Lifetime ─────────────────────────────────────────────────────────────
         private void OnLoaded(object sender, RoutedEventArgs e)
         {
+            _vmSubscription.Attach(_vm, OnVmPropertyChanged);
             LocalizationService.LanguageChanged -= OnLanguageChanged;
             LocalizationService.LanguageChanged += OnLanguageChanged;
             BuildLanguageItems();
@@ -124,7 +135,10 @@ namespace Predex.WinUI.Pages
         }
 
         private void OnUnloaded(object sender, RoutedEventArgs e)
-            => LocalizationService.LanguageChanged -= OnLanguageChanged;
+        {
+            LocalizationService.LanguageChanged -= OnLanguageChanged;
+            _vmSubscription.Detach();
+        }
 
         private async Task SyncFromViewModelAsync()
         {
@@ -138,7 +152,18 @@ namespace Predex.WinUI.Pages
 
         private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e)
         {
-            switch (e.PropertyName)
+            if (_dispatcher is { } queue && !queue.HasThreadAccess)
+            {
+                queue.TryEnqueue(() => HandleVmPropertyChanged(e.PropertyName));
+                return;
+            }
+            HandleVmPropertyChanged(e.PropertyName);
+        }
+
+        private void HandleVmPropertyChanged(string? propertyName)
+        {
+            if (_vm is null) return;
+            switch (propertyName)
             {
                 case nameof(MainViewModel.IsRunOnStartupEnabled):
                 case nameof(MainViewModel.CanChangeRunOnStartup):

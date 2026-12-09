@@ -31,8 +31,21 @@ namespace Predex.WinUI.Pages
             Unloaded += OnUnloaded;
         }
 
+        private MainViewModel? _vm;
+
         /// <summary>Shell page contract (SHELL-CONTRACT §3). The page needs no property from it.</summary>
-        public MainViewModel? Vm { get; set; }
+        public MainViewModel? Vm
+        {
+            get => _vm;
+            set
+            {
+                _vm = value;
+                if (_vm is null)
+                {
+                    try { Bindings.StopTracking(); } catch { }
+                }
+            }
+        }
 
         // ── Facts (re-read by Bindings.Update() after a language switch) ─────────
         public string VersionText => AboutInfo.VersionText;

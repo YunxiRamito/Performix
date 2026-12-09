@@ -279,6 +279,7 @@ public class UpdateManifestParserTests
     [DataRow("9f2c0b8e4d5a6f718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f")]   // 62 chars
     [DataRow("9f2c0b8e4d5a6f718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9ff")] // 66 chars
     [DataRow("zz2c0b8e4d5a6f718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9")]
+    [DataRow("0000000000000000000000000000000000000000000000000000000000000000")]
     public void Parse_InvalidSha256_IsRejected(string sha)
     {
         string json = TestManifests.Manifest("0.1.0-alpha.2", sha: sha);

@@ -42,20 +42,12 @@
     AutomationProperties.Name="{x:Bind local:Loc.T('Update')}">
 
   <Page.Resources>
-    <!-- Read-only value column (right-aligned, tabular): one style for every fact row. -->
-    <Style x:Key="MetaValueStyle" TargetType="TextBlock">
-      <Setter Property="FontSize" Value="{StaticResource FontSizeBody}"/>
-      <Setter Property="Foreground" Value="{ThemeResource PageTextPrimaryBrush}"/>
-      <Setter Property="VerticalAlignment" Value="Center"/>
-      <Setter Property="TextAlignment" Value="Right"/>
-      <Setter Property="TextWrapping" Value="Wrap"/>
-      <Setter Property="Typography.NumeralAlignment" Value="Tabular"/>
-    </Style>
-
     <!-- Muted variant for a state instead of a fact ("Not checked"). -->
     <Style x:Key="MetaStateStyle" TargetType="TextBlock" BasedOn="{StaticResource MetaValueStyle}">
       <Setter Property="FontSize" Value="{StaticResource FontSizeCaption}"/>
       <Setter Property="Foreground" Value="{ThemeResource PageTextSecondaryBrush}"/>
+      <Setter Property="HorizontalAlignment" Value="Right"/>
+      <Setter Property="TextAlignment" Value="Right"/>
     </Style>
 
     <!-- Failed state: the status word itself has to read as a fault, not as another fact
@@ -82,7 +74,7 @@
   <ScrollViewer Padding="12,12,12,12"
                 HorizontalScrollBarVisibility="Disabled"
                 VerticalScrollBarVisibility="Auto">
-    <StackPanel Spacing="4" MaxWidth="640" HorizontalAlignment="Stretch">
+    <StackPanel Spacing="8" MaxWidth="640" HorizontalAlignment="Stretch">
 
       <!-- ═══════════════════════════════════════════════════════════════════
            UPDATE (real state machine: check → download → verify → install)
@@ -146,6 +138,7 @@
                        Style="{StaticResource SettingLabelStyle}"/>
             <TextBlock Grid.Column="1" x:Name="TxtUpdateVersion"
                        Style="{StaticResource MetaValueStyle}"
+                       HorizontalAlignment="Right" TextAlignment="Right"
                        AutomationProperties.AutomationId="TxtUpdateVersion"/>
           </Grid>
 
@@ -158,6 +151,7 @@
                        Style="{StaticResource SettingLabelStyle}"/>
             <TextBlock Grid.Column="1" x:Name="TxtUpdateChannel"
                        Style="{StaticResource MetaValueStyle}"
+                       HorizontalAlignment="Right" TextAlignment="Right"
                        AutomationProperties.AutomationId="TxtUpdateChannel"/>
           </Grid>
 
@@ -170,6 +164,7 @@
                        Style="{StaticResource SettingLabelStyle}"/>
             <TextBlock Grid.Column="1" x:Name="TxtUpdateSource"
                        Style="{StaticResource MetaValueStyle}"
+                       HorizontalAlignment="Right" TextAlignment="Right"
                        AutomationProperties.AutomationId="TxtUpdateSource"/>
           </Grid>
 
@@ -182,6 +177,7 @@
                        Style="{StaticResource SettingLabelStyle}"/>
             <TextBlock Grid.Column="1" x:Name="TxtUpdatePublished"
                        Style="{StaticResource MetaValueStyle}"
+                       HorizontalAlignment="Right" TextAlignment="Right"
                        AutomationProperties.AutomationId="TxtUpdatePublished"/>
           </Grid>
 
@@ -210,7 +206,7 @@
           <StackPanel x:Name="PnlUpdateProgress" Spacing="4" Margin="0,8,0,0" Visibility="Collapsed"
                       AutomationProperties.AutomationId="PnlUpdateProgress">
             <ProgressBar x:Name="PrgUpdate" Height="6" Minimum="0" Maximum="100" Value="0"
-                         CornerRadius="3"
+                         CornerRadius="{ThemeResource AppControlCornerRadius}"
                          Foreground="{ThemeResource AccentFillColorDefaultBrush}"
                          Background="{ThemeResource ProgressTrackBrush}"
                          AutomationProperties.AutomationId="PrgUpdate"
@@ -266,8 +262,8 @@
             <!-- Failure-only text button: the folder holds update-check.log and the full
                  SHA-256 pair the card no longer prints. -->
             <Button x:Name="BtnUpdateLogs"
-                    Background="Transparent" BorderThickness="0" Padding="0"
-                    MinHeight="0" HorizontalAlignment="Left"
+                    Background="Transparent" BorderThickness="0" Padding="0,4"
+                    MinHeight="28" HorizontalAlignment="Left"
                     Visibility="Collapsed"
                     Click="OpenUpdateLogs_Click"
                     AutomationProperties.AutomationId="BtnUpdateLogs"
@@ -275,6 +271,7 @@
               <TextBlock Text="{x:Bind local:Loc.T('Open logs folder')}"
                          FontSize="{StaticResource FontSizeCaption}"
                          Foreground="{ThemeResource PageTextPrimaryBrush}"
+                         TextWrapping="Wrap"
                          TextDecorations="Underline"/>
             </Button>
           </StackPanel>

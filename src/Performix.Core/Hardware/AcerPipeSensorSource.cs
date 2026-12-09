@@ -111,11 +111,30 @@ public sealed class AcerPipeSensorSource
         TryReadSensor(sensorId, out int value, out _, out _) ? value : null;
 
     /// <summary>
+    /// Reads one fan RPM sensor id. When <c>PSSvc</c> responds with <c>status == 0</c> and a
+    /// non-negative reading (including <c>0</c> for stopped fans), marks the pipe available, sets
+    /// <paramref name="rpm"/> (or <c>null</c> if implausible), and returns <c>true</c> so callers
+    /// do not fall back to broken WMI on 0 RPM.
+    /// </summary>
+    public bool TryReadFanRpm(int sensorId, out int? rpm)
+    {
+        rpm = null;
+        if (!TryReadSensorRaw(sensorId, allowZero: true, out int value, out _, out _))
+            return false;
+
+        rpm = value <= ThermalReadout.MaxPlausibleFanRpm ? value : null;
+        return true;
+    }
+
+    /// <summary>
     /// Reads one sensor id. Never throws. <paramref name="raw"/> is the decoded 64-bit reply
     /// (only meaningful when the method returns true; on an unsupported id the reply is
     /// <c>status=0,value=0</c>, which is exposed as <c>false</c>).
     /// </summary>
-    public bool TryReadSensor(int sensorId, out int value, out ulong raw, out string? error)
+    public bool TryReadSensor(int sensorId, out int value, out ulong raw, out string? error) =>
+        TryReadSensorRaw(sensorId, allowZero: false, out value, out raw, out error);
+
+    private bool TryReadSensorRaw(int sensorId, bool allowZero, out int value, out ulong raw, out string? error)
     {
         value = 0;
         raw = 0;
@@ -183,7 +202,7 @@ public sealed class AcerPipeSensorSource
 
                 value = (int)((raw >> 8) & 0xFFFF);
                 MarkAvailable();
-                if (value <= 0)
+                if (!allowZero && value <= 0)
                 {
                     error = $"sensor {sensorId} returned no data (value=0)";
                     return false;
@@ -211,18 +230,24 @@ public sealed class AcerPipeSensorSource
 
     private void MarkAvailable()
     {
-        _lastAvailable = true;
-        _lastError = null;
-        Interlocked.Exchange(ref _retryAfterTimestamp, 0);
+        lock (_gate)
+        {
+            _lastAvailable = true;
+            _lastError = null;
+            Interlocked.Exchange(ref _retryAfterTimestamp, 0);
+        }
     }
 
     private void MarkUnavailable(string? error)
     {
-        _lastAvailable = false;
-        _lastError = error;
-        long retryAt = Stopwatch.GetTimestamp()
-                       + (long)(Stopwatch.Frequency * (MinRetryDelayMs / 1000.0));
-        Interlocked.Exchange(ref _retryAfterTimestamp, retryAt);
+        lock (_gate)
+        {
+            _lastAvailable = false;
+            _lastError = error;
+            long retryAt = Stopwatch.GetTimestamp()
+                           + (long)(Stopwatch.Frequency * (MinRetryDelayMs / 1000.0));
+            Interlocked.Exchange(ref _retryAfterTimestamp, retryAt);
+        }
     }
 
     /// <summary>
@@ -338,13 +363,22 @@ public sealed class AcerPipeSensorSource
         raw = 0;
         error = null;
 
-        lock (_gate)
+        if (!_ioGate.Wait(IoLockTimeoutMs))
         {
-            long now = Stopwatch.GetTimestamp();
-            if (!_lastAvailable && now < Interlocked.Read(ref _retryAfterTimestamp))
+            error = "pipe busy (another command is in flight)";
+            return false;
+        }
+
+        try
+        {
+            lock (_gate)
             {
-                error = _lastError ?? "pipe unavailable (negative cache)";
-                return false;
+                long now = Stopwatch.GetTimestamp();
+                if (!_lastAvailable && now < Interlocked.Read(ref _retryAfterTimestamp))
+                {
+                    error = _lastError ?? "pipe unavailable (negative cache)";
+                    return false;
+                }
             }
 
             try
@@ -386,6 +420,10 @@ public sealed class AcerPipeSensorSource
                 MarkUnavailable(error);
                 return false;
             }
+        }
+        finally
+        {
+            _ioGate.Release();
         }
     }
 
@@ -519,7 +557,13 @@ public sealed class AcerPipeSensorSource
         raw = 0;
         error = null;
 
-        lock (_gate)
+        if (!_ioGate.Wait(Math.Max(IoLockTimeoutMs, connectTimeoutMs)))
+        {
+            error = "pipe busy (another command is in flight)";
+            return false;
+        }
+
+        try
         {
             try
             {
@@ -565,6 +609,10 @@ public sealed class AcerPipeSensorSource
                 error = $"{ex.GetType().Name}: {ex.Message}";
                 return false;
             }
+        }
+        finally
+        {
+            _ioGate.Release();
         }
     }
 }

@@ -86,6 +86,7 @@ namespace Predex.WinUI.Services
         private static readonly List<Registration> Windows = new();
 
         private static bool _initialized;
+        private static AccessibilitySettings? _accessibility;
 
         public static AppearanceTheme Theme { get; private set; } = AppearanceTheme.Dark;
         public static AppearanceMaterial Material { get; private set; } = AppearanceMaterial.Mica;
@@ -191,10 +192,13 @@ namespace Predex.WinUI.Services
             CornerRadiusHelper.ApplyApplicationResources(WindowStyle);
             ApplyAccentBrushes();
 
-            ShellLog.Write("appearance",
-                $"init theme={Theme} material={Material} style={WindowStyle} accent={AccentMode} " +
-                $"color=#{ToHex(AccentColor)} mica={IsMaterialSupported(AppearanceMaterial.Mica)} " +
-                $"acrylic={IsMaterialSupported(AppearanceMaterial.Acrylic)} light={IsLightTheme}");
+            if (ShellLog.Enabled)
+            {
+                ShellLog.Write("appearance",
+                    $"init theme={Theme} material={Material} style={WindowStyle} accent={AccentMode} " +
+                    $"color=#{ToHex(AccentColor)} mica={IsMaterialSupported(AppearanceMaterial.Mica)} " +
+                    $"acrylic={IsMaterialSupported(AppearanceMaterial.Acrylic)} light={IsLightTheme}");
+            }
         }
 
         /// <summary>
@@ -205,16 +209,16 @@ namespace Predex.WinUI.Services
         {
             EnsureInitialized();
 
-            bool alreadyRegistered = false;
+            Registration added;
             lock (Gate)
             {
                 foreach (Registration existing in Windows)
                 {
-                    if (ReferenceEquals(existing.Window, window)) { alreadyRegistered = true; break; }
+                    if (ReferenceEquals(existing.Window, window)) return;
                 }
-                if (!alreadyRegistered) Windows.Add(new Registration { Window = window, Root = root });
+                added = new Registration { Window = window, Root = root };
+                Windows.Add(added);
             }
-            if (alreadyRegistered) return;
 
             // Follow-system mode has to react to an OS light/dark switch while the app runs.
             root.ActualThemeChanged += (_, _) =>
@@ -222,7 +226,11 @@ namespace Predex.WinUI.Services
                 if (Theme == AppearanceTheme.System) ApplyThemeTokens();
             };
 
-            ApplyAll();
+            // EnsureInitialized() / SetTheme() already updated the shared StaticResource token
+            // brushes, so registration only applies RequestedTheme and SystemBackdrop to this
+            // window (both idempotent — an already-matching MicaBackdrop from XAML is kept).
+            ApplyRequestedTheme(added);
+            ApplyMaterial(added);
         }
 
         // ── Setters (the theme page calls these; each one is immediate + logged) ──
@@ -236,7 +244,8 @@ namespace Predex.WinUI.Services
             try
             {
                 GeneralConfig general = PreySense.Core.Configuration.ConfigurationService.Instance
-                    .GetCurrent().General;                AppearanceTheme theme = general.Theme switch
+                    .GetSnapshot().General;
+                AppearanceTheme theme = general.Theme switch
                 {
                     PreySense.Core.Configuration.ApplicationTheme.Light => AppearanceTheme.Light,
                     PreySense.Core.Configuration.ApplicationTheme.Dark => AppearanceTheme.Dark,
@@ -370,12 +379,14 @@ namespace Predex.WinUI.Services
         {
             try
             {
-                registration.Root.RequestedTheme = Theme switch
+                ElementTheme target = Theme switch
                 {
                     AppearanceTheme.Light => ElementTheme.Light,
                     AppearanceTheme.Dark => ElementTheme.Dark,
                     _ => ElementTheme.Default,
                 };
+                if (registration.Root.RequestedTheme != target)
+                    registration.Root.RequestedTheme = target;
             }
             catch (Exception ex)
             {
@@ -399,18 +410,25 @@ namespace Predex.WinUI.Services
                 switch (material)
                 {
                     case AppearanceMaterial.Mica:
-                        registration.Window.SystemBackdrop = new MicaBackdrop
+                        if (registration.Window.SystemBackdrop is not MicaBackdrop { Kind: MicaKind.BaseAlt })
                         {
-                            Kind = MicaKind.BaseAlt,
-                        };
+                            registration.Window.SystemBackdrop = new MicaBackdrop
+                            {
+                                Kind = MicaKind.BaseAlt,
+                            };
+                        }
                         SetSurface(registration.Root, transparent: true);
                         break;
                     case AppearanceMaterial.Acrylic:
-                        registration.Window.SystemBackdrop = new DesktopAcrylicBackdrop();
+                        if (registration.Window.SystemBackdrop is not DesktopAcrylicBackdrop)
+                        {
+                            registration.Window.SystemBackdrop = new DesktopAcrylicBackdrop();
+                        }
                         SetSurface(registration.Root, transparent: true);
                         break;
                     default:
-                        registration.Window.SystemBackdrop = null;
+                        if (registration.Window.SystemBackdrop is not null)
+                            registration.Window.SystemBackdrop = null;
                         SetSurface(registration.Root, transparent: false);
                         break;
                 }
@@ -431,6 +449,11 @@ namespace Predex.WinUI.Services
                 Brush surface;
                 if (transparent)
                 {
+                    if (root is Panel { Background: SolidColorBrush { Color.A: 0 } } ||
+                        root is Control { Background: SolidColorBrush { Color.A: 0 } })
+                    {
+                        return;
+                    }
                     surface = Application.Current?.Resources.TryGetValue("TransparentBrush", out object? value) == true &&
                               value is Brush transparentBrush
                         ? transparentBrush
@@ -439,9 +462,14 @@ namespace Predex.WinUI.Services
                 else
                 {
                     // Reference values (§3.1.4): dark #202020 / light #F3F3F3.
-                    surface = new SolidColorBrush(IsLightTheme
+                    Color solidColor = IsLightTheme
                         ? Color.FromArgb(0xFF, 0xF3, 0xF3, 0xF3)
-                        : Color.FromArgb(0xFF, 0x20, 0x20, 0x20));
+                        : Color.FromArgb(0xFF, 0x20, 0x20, 0x20);
+                    if (root is Panel { Background: SolidColorBrush panelBrush } && panelBrush.Color.Equals(solidColor))
+                        return;
+                    if (root is Control { Background: SolidColorBrush controlBrush } && controlBrush.Color.Equals(solidColor))
+                        return;
+                    surface = new SolidColorBrush(solidColor);
                 }
 
                 switch (root)
@@ -521,7 +549,10 @@ namespace Predex.WinUI.Services
             foreach (KeyValuePair<object, object> entry in design.ThemeDictionaries)
             {
                 if (entry.Value is not ResourceDictionary themeDictionary) continue;
-                bool light = string.Equals(entry.Key as string, "Light", StringComparison.OrdinalIgnoreCase);
+                string? themeKey = entry.Key as string;
+                // HighContrast uses OS system highlight colours — never overwrite them with the user accent.
+                if (string.Equals(themeKey, "HighContrast", StringComparison.OrdinalIgnoreCase)) continue;
+                bool light = string.Equals(themeKey, "Light", StringComparison.OrdinalIgnoreCase);
                 ApplyAccentToDictionary(themeDictionary, accent, light);
             }
         }
@@ -585,6 +616,133 @@ namespace Predex.WinUI.Services
         }
 
         // ── Resource helpers ─────────────────────────────────────────────────────
+        /// <summary>
+        /// Resolves a theme-aware <see cref="Brush"/> for <paramref name="context"/>'s active theme
+        /// (HighContrast / Light / Dark), searching <paramref name="context"/>'s resources,
+        /// <see cref="Application.Current"/>'s resources, and all merged dictionaries'
+        /// <c>ThemeDictionaries</c> (matching theme first, then <c>"Default"</c>, then root resources).
+        /// Returns a <see cref="SolidColorBrush"/> of <paramref name="fallback"/> only when the key
+        /// is genuinely missing.
+        /// </summary>
+        internal static Brush ResolveThemeBrush(FrameworkElement? context, string key, Color fallback)
+        {
+            if (string.IsNullOrEmpty(key)) return new SolidColorBrush(fallback);
+
+            try
+            {
+                string themeKey = ResolveThemeKey(context);
+                ResourceDictionary? local = context?.Resources;
+                ResourceDictionary? app = Application.Current?.Resources;
+
+                // 1. Exact theme dictionary across local -> app merged dictionary tree.
+                if (TryFindBrushInTheme(local, themeKey, key, out Brush? found) && found is not null)
+                    return found;
+                if (TryFindBrushInTheme(app, themeKey, key, out found) && found is not null)
+                    return found;
+
+                // 2. "Default" theme dictionary fallback.
+                if (!string.Equals(themeKey, "Default", StringComparison.Ordinal))
+                {
+                    if (TryFindBrushInTheme(local, "Default", key, out found) && found is not null)
+                        return found;
+                    if (TryFindBrushInTheme(app, "Default", key, out found) && found is not null)
+                        return found;
+                }
+
+                // 3. Direct / root resources (StaticResource brushes or WinUI built-in lookup).
+                if (TryFindBrushDirect(local, key, out found) && found is not null)
+                    return found;
+                if (TryFindBrushDirect(app, key, out found) && found is not null)
+                    return found;
+            }
+            catch (Exception ex)
+            {
+                ShellLog.Write("appearance", $"ResolveThemeBrush('{key}') failed: {ex.Message}");
+            }
+
+            return new SolidColorBrush(fallback);
+        }
+
+        private static bool IsHighContrast()
+        {
+            try
+            {
+                _accessibility ??= new AccessibilitySettings();
+                return _accessibility.HighContrast;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static string ResolveThemeKey(FrameworkElement? context)
+        {
+            if (IsHighContrast()) return "HighContrast";
+
+            // Walk explicit RequestedTheme on context and logical ancestors first: before a
+            // window or ContentDialog is attached to the live visual tree, ActualTheme on a
+            // child element can still report the process default instead of its ancestor's theme.
+            FrameworkElement? cursor = context;
+            for (int hops = 0; cursor is not null && hops < 8; hops++)
+            {
+                try
+                {
+                    if (cursor.RequestedTheme == ElementTheme.Light) return "Light";
+                    if (cursor.RequestedTheme == ElementTheme.Dark) return "Dark";
+                    cursor = cursor.Parent as FrameworkElement;
+                }
+                catch { break; }
+            }
+
+            if (context is not null)
+            {
+                try
+                {
+                    if (context.ActualTheme == ElementTheme.Light) return "Light";
+                    if (context.ActualTheme == ElementTheme.Dark) return "Dark";
+                }
+                catch { }
+            }
+
+            return IsLightTheme ? "Light" : "Dark";
+        }
+
+        private static bool TryFindBrushInTheme(
+            ResourceDictionary? dictionary, string themeKey, string key, out Brush? brush, int depth = 0)
+        {
+            brush = null;
+            if (dictionary is null || depth > 8) return false;
+
+            if (dictionary.ThemeDictionaries.TryGetValue(themeKey, out object? themeObj) &&
+                themeObj is ResourceDictionary themeDict &&
+                TryFindBrushDirect(themeDict, key, out brush))
+            {
+                return true;
+            }
+
+            IList<ResourceDictionary> merged = dictionary.MergedDictionaries;
+            for (int i = merged.Count - 1; i >= 0; i--)
+            {
+                if (TryFindBrushInTheme(merged[i], themeKey, key, out brush, depth + 1))
+                    return true;
+            }
+
+            return false;
+        }
+
+        private static bool TryFindBrushDirect(ResourceDictionary? dictionary, string key, out Brush? brush)
+        {
+            brush = null;
+            if (dictionary is null) return false;
+            if (dictionary.TryGetValue(key, out object? value) && value is Brush found)
+            {
+                brush = found;
+                return true;
+            }
+            return false;
+        }
+
         private static ResourceDictionary? DesignDictionary()
         {
             try

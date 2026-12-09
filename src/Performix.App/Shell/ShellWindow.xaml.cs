@@ -95,10 +95,19 @@ namespace Predex.WinUI.Shell
         // ── DIP sizes (converted with the window DPI before reaching AppWindow) ──
         private const int WindowWidth = 320;
         private const int CompactHeight = 116;
-        // H1: the home GPU row gains a 14 DIP header row + 6 DIP gap, so the expanded home is
-        // 300 DIP (collapsed stays 116). The extra 20 DIP of window height pays for it, so the
-        // version footer keeps sitting in the bottom padding band.
-        private const int ExpandedHeight = 300;
+        // Expanded Home height is computed from AppearanceService.UiPanels so hiding rows in
+        // Personalisation → Interface resizes the window with zero dead empty space:
+        //   40 title + 8 top pad + 52 mode tiles + 6 gap + (38 entry or 30 settings bar) + 12 bottom pad
+        //   + StatusSection (18 telemetry + 6 gap + 1 rule + 6 gap = 31)
+        //   + GpuSection    (18 header + 6 gap + 44 tiles + 6 gap + 1 rule + 6 gap = 81)
+        //   + DisplaySection (30 controls + 6 gap + 1 rule + 6 gap = 43)
+        private const int ExpandedBaseWithWidgetsDip = 156;
+        private const int ExpandedBaseSettingsOnlyDip = 148;
+        private const int ExpandedStatusSectionDip = 31;
+        private const int ExpandedGpuSectionDip = 81;
+        private const int ExpandedDisplaySectionDip = 43;
+        private const int ExpandedDefaultHeight =
+            ExpandedBaseWithWidgetsDip + ExpandedStatusSectionDip + ExpandedGpuSectionDip + ExpandedDisplaySectionDip;
         private const int ExpandDurationMs = 220;
         private const int CollapseDurationMs = 200;
 
@@ -109,13 +118,11 @@ namespace Predex.WinUI.Shell
         /// <summary>Lower bound for an auto-height page window (title bar + a usable body).</summary>
         private const int PageMinHeightDip = 200;
         /// <summary>
-        /// Upper bound for a secondary page window (R3). Above this the page does not grow any
-        /// more: the remaining content scrolls inside the page's own ScrollViewer, so a long
-        /// page (tuning was 880 DIP, lighting 844, fans 765) can no longer stretch the window
-        /// past what is comfortable to control with a mouse wheel. The cap is the whole window
-        /// height, title bar included, i.e. 480 DIP of page body.
+        /// Upper bound for a secondary page window. Above this the page does not grow any more:
+        /// the remaining content scrolls inside the page's own ScrollViewer. The cap is the whole
+        /// window height, title bar included (i.e. 540 DIP of page body).
         /// </summary>
-        private const int SecondaryPageMaxHeightDip = 520;
+        private const int SecondaryPageMaxHeightDip = 580;
 
         public MainViewModel ViewModel { get; }
 
@@ -138,6 +145,7 @@ namespace Predex.WinUI.Shell
         /// </summary>
         private readonly List<string> _navBackStack = new();
         private readonly ShellUiState _uiState = ShellUiState.Load();
+        private readonly DispatcherQueue _uiQueue;
         private ShellServices? _services;
         private DispatcherQueueTimer? _resizeTimer;
         /// <summary>
@@ -154,9 +162,12 @@ namespace Predex.WinUI.Shell
         private DispatcherQueueTimer? _autoHideTimer;
         private DispatcherQueueTimer? _toastTimer;
         private bool _toastVisualReady;
+        private bool _toastClosing;
         private int _toastSession;
+        private int _toastCloseSession;
         private bool _isExplicitExit;
         private bool _isExpanded;
+        private bool _windowShownNotified;
         /// <summary>
         /// Chevron rotation (radians) that could not be applied yet because the glyph had no
         /// measured size (see <see cref="AnimateChevron"/>). Null = nothing deferred.
@@ -187,14 +198,17 @@ namespace Predex.WinUI.Shell
         /// </summary>
         internal bool IsExiting => _isExplicitExit;
 
-        public ShellWindow()
+        public ShellWindow(bool startHidden = false)
         {
+            _uiQueue = DispatcherQueue;
+
             // Hardware + ViewModel must exist before InitializeComponent so x:Bind resolves.
             IHardwareService hardware;
             try
             {
                 hardware = new ProductionHardwareService();
-                ShellLog.Write("hardware", $"ProductionHardwareService ready (mode={SafeReadMode(hardware)})");
+                if (ShellLog.Enabled)
+                    ShellLog.Write("hardware", $"ProductionHardwareService ready (mode={SafeReadMode(hardware)})");
             }
             catch (Exception ex)
             {
@@ -225,19 +239,28 @@ namespace Predex.WinUI.Shell
             Prompts = new ContentDialogUserPromptService(
                 () => RootGrid.XamlRoot,
                 () => RootGrid.RequestedTheme,
-                DispatcherQueue);
+                _uiQueue);
             ViewModel.UserPrompts = Prompts;
 
             SetupWindowChrome();
-            ApplyLocalizedChrome();
             SetupEscapeToHide();
-            NavigateTo("Home", allowRedirect: false);
+
+            if (!startHidden)
+            {
+                NavigateTo("Home", allowRedirect: false);
+                if (HomeIfCreated() is { } home)
+                    home.SetExpandedState(_isExpanded);
+            }
+            else
+            {
+                // Leave PageHost empty until first ShowAndActivate() restores "Home".
+                UpdateChrome();
+            }
 
             // First layout: apply the persisted density without animating.
             var (w, h) = TargetSize(_isExpanded);
             PlaceBottomRight(w, h);
-            ApplyDensity(_isExpanded, animate: false);
-            UpdateChrome();
+            AnimateChevron(_isExpanded);
 
             // ── Persisted window behaviour (Settings → General) ───────────────────
             // Before the tray/hotkey services exist, so the very first key press already obeys
@@ -246,16 +269,16 @@ namespace Predex.WinUI.Shell
 
             // ── Shell services (tray / hotkeys / HID / memory) ───────────────────
             IntPtr hWnd = WindowNative.GetWindowHandle(this);
-            _services = new ShellServices(hWnd, DispatcherQueue);
+            _services = new ShellServices(hWnd, _uiQueue);
             _services.OpenRequested += ShowAndActivate;
             _services.TrayToggleRequested += TrayClicked;
             _services.ToggleRequested += OnVendorHotkeyPressed;
             _services.QuitRequested += QuitApplication;
-            _services.OverlayToggleRequested += () => DispatcherQueue.TryEnqueue(OverlayBridge.Toggle);
+            _services.OverlayToggleRequested += () => _uiQueue.TryEnqueue(OverlayBridge.Toggle);
             _services.ModeShortcutRequested += mode =>
-                DispatcherQueue.TryEnqueue(() => _ = ViewModel.SetModeAsync(mode));
+                _uiQueue.TryEnqueue(() => _ = ViewModel.SetModeAsync(mode));
             _services.ModeKeyPressed += () =>
-                DispatcherQueue.TryEnqueue(ViewModel.HandleModeKeyPressed);
+                _uiQueue.TryEnqueue(ViewModel.HandleModeKeyPressed);
 
             ViewModel.NotifyApplicationReady();
 
@@ -264,6 +287,7 @@ namespace Predex.WinUI.Shell
             Closed += OnWindowClosed;
 
             LocalizationService.LanguageChanged += OnLanguageChanged;
+            AppearanceService.UiPanelsChanged += OnUiPanelsChanged;
 
             PreySense.Frontend.Views.ModeToastWindow.Initialize(DispatcherQueue);
 
@@ -448,8 +472,22 @@ namespace Predex.WinUI.Shell
         }
 
         // ── Placement / sizing ───────────────────────────────────────────────────
-        private static (int Width, int Height) TargetSize(bool expanded) =>
-            (WindowWidth, expanded ? ExpandedHeight : CompactHeight);
+        private static (int Width, int Height) TargetSize(bool expanded)
+        {
+            if (!expanded) return (WindowWidth, CompactHeight);
+
+            UiPanelVisibility panels = AppearanceService.UiPanels;
+            bool showStatus = panels.StatusBar && panels.AnyStatusFieldVisible;
+            bool showGpu = panels.GpuBar;
+            bool showRefresh = panels.RefreshRateBar;
+            bool showWidgets = panels.WidgetBar;
+
+            int height = showWidgets ? ExpandedBaseWithWidgetsDip : ExpandedBaseSettingsOnlyDip;
+            if (showStatus) height += ExpandedStatusSectionDip;
+            if (showGpu) height += ExpandedGpuSectionDip;
+            if (showRefresh) height += ExpandedDisplaySectionDip;
+            return (WindowWidth, height);
+        }
 
         private void PlaceBottomRight(int widthDip, int heightDip)
         {
@@ -595,7 +633,7 @@ namespace Predex.WinUI.Shell
             if (expanded)
             {
                 home?.PlayExpandContent();
-                AnimateWindowSize(ExpandedHeight,
+                AnimateWindowSize(TargetSize(true).Height,
                     animate ? ExpandDurationMs : 0, 0);
             }
             else
@@ -805,7 +843,7 @@ namespace Predex.WinUI.Shell
                 page.UpdateLayout();     // realize templates / list items, then read the extent
                 ScrollViewer? sv = FindScrollViewer(page);
                 contentHeight = sv is null
-                    ? ExpandedHeight - TitleBarHeightDip
+                    ? ExpandedDefaultHeight - TitleBarHeightDip
                     : sv.ExtentHeight + sv.Padding.Top + sv.Padding.Bottom;
 
                 // X1: a page-level action bar is pinned outside the ScrollViewer (it carries
@@ -820,7 +858,7 @@ namespace Predex.WinUI.Shell
             catch (Exception ex)
             {
                 ShellLog.Write("layout", $"page height measure failed: {ex.Message}");
-                contentHeight = ExpandedHeight - TitleBarHeightDip;
+                contentHeight = ExpandedDefaultHeight - TitleBarHeightDip;
             }
 
             var work = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary).WorkArea;
@@ -906,7 +944,8 @@ namespace Predex.WinUI.Shell
             {
                 PageHost.Children.Clear();
                 PageHost.Children.Add(page);
-                PlayPageTransition();
+                if (allowRedirect && AppWindow.IsVisible)
+                    PlayPageTransition();
             }
 
             _currentTag = tag;
@@ -1034,6 +1073,10 @@ namespace Predex.WinUI.Shell
             int released = _pages.Count;
             try
             {
+                foreach (Page page in _pages.Values)
+                {
+                    if (page is IPredexPage predex) predex.Vm = null;
+                }
                 PageHost.Children.Clear();
                 _pages.Clear();
             }
@@ -1043,24 +1086,8 @@ namespace Predex.WinUI.Shell
                 return;
             }
 
-            // Let the dispatcher finish the detach (Unloaded handlers, layout queue, the
-            // telemetry subscriptions the page dropped), then collect and return the memory to
-            // the OS. MemoryManager.TrimNow() is the same GC.Collect + SetProcessWorkingSetSize
-            // pair the idle trimmer runs; calling it here makes the release immediate instead of
-            // waiting for the 8 s idle delay.
-            DispatcherQueue.TryEnqueue(() =>
-            {
-                try
-                {
-                    MemoryManager.TrimNow();
-                    System.Diagnostics.Process self = System.Diagnostics.Process.GetCurrentProcess();
-                    ShellLog.Write("mem",
-                        $"page tree released ({released} page(s), current={_currentTag}); " +
-                        $"workingSet={self.WorkingSet64 / (1024 * 1024)}MB " +
-                        $"private={self.PrivateMemorySize64 / (1024 * 1024)}MB");
-                }
-                catch (Exception ex) { ShellLog.Write("mem", $"trim failed: {ex.Message}"); }
-            });
+            if (ShellLog.Enabled)
+                ShellLog.Write("mem", $"page tree released ({released} page(s), current={_currentTag})");
         }
 
         /// <summary>Rebuilds the page that was open when the window hid (S6).</summary>
@@ -1080,6 +1107,7 @@ namespace Predex.WinUI.Shell
             PageChrome.Visibility = home ? Visibility.Collapsed : Visibility.Visible;
             ExpandButton.Visibility = home ? Visibility.Visible : Visibility.Collapsed;
             PageTitleText.Text = PageTitleFor(_currentTag);
+            ToolTipService.SetToolTip(ExpandButton, Loc.T(_isExpanded ? "Collapse" : "Expand"));
             UpdateBackTooltip();
         }
 
@@ -1125,7 +1153,16 @@ namespace Predex.WinUI.Shell
         // and both are read once here at startup, so a restart keeps the user's answer.
         private void LoadWindowBehavior()
         {
-            WindowBehaviorSettings settings = WindowBehaviorStore.Read(PreySense.Core.Configuration.ConfigurationService.Instance);
+            WindowBehaviorSettings settings;
+            try
+            {
+                settings = WindowBehaviorStore.Read(
+                    PreySense.Core.Configuration.ConfigurationService.Instance.GetSnapshot());
+            }
+            catch
+            {
+                settings = new WindowBehaviorSettings();
+            }
             _specialKeyWake = settings.SpecialKeyWake;
             ApplyAlwaysOnTop(settings.AlwaysOnTop);
             ShellLog.Write("window",
@@ -1251,6 +1288,14 @@ namespace Predex.WinUI.Shell
             ToggleVisibility();
         }
 
+        private void NotifyWindowShownOnce()
+        {
+            if (_windowShownNotified) return;
+            _windowShownNotified = true;
+            _services?.NotifyWindowShown();
+            ViewModel.SetMainWindowTelemetryVisible(true);
+        }
+
         // ── Show / hide / quit ───────────────────────────────────────────────────
         public void ShowAndActivate()
         {
@@ -1260,7 +1305,7 @@ namespace Predex.WinUI.Shell
             // queue marshalling below.
             _hideGate.CancelPending();
 
-            DispatcherQueue.TryEnqueue(() =>
+            _uiQueue.TryEnqueue(() =>
             {
                 if (_isExplicitExit) return;
                 // S6: the page tree is dropped while hidden. Rebuild the page the user left
@@ -1279,8 +1324,7 @@ namespace Predex.WinUI.Shell
                 Activate();
                 ForceForeground();
                 PlayShowAnimation();
-                _services?.NotifyWindowShown();
-                ViewModel.SetMainWindowTelemetryVisible(true);
+                NotifyWindowShownOnce();
                 _ignoreDeactivateUntil = DateTime.UtcNow.AddMilliseconds(700);
                 ResetShellFocus();
                 ShellLog.Write("window", "shown");
@@ -1291,6 +1335,7 @@ namespace Predex.WinUI.Shell
         {
             // Created hidden: the tray icon lives on this window's HWND, so only hide the
             // chrome. Telemetry stays off until the user opens the window.
+            _windowShownNotified = false;
             AppWindow.Hide();
             ViewModel.SetMainWindowTelemetryVisible(false);
             ShellLog.Write("window", "started hidden (tray only)");
@@ -1298,7 +1343,7 @@ namespace Predex.WinUI.Shell
 
         public void ToggleVisibility()
         {
-            DispatcherQueue.TryEnqueue(() =>
+            _uiQueue.TryEnqueue(() =>
             {
                 if (_isExplicitExit) return;
                 if (AppWindow.IsVisible && IsAppForeground()) HideWindow("toggle");
@@ -1314,7 +1359,7 @@ namespace Predex.WinUI.Shell
         /// </summary>
         public void TrayClicked()
         {
-            DispatcherQueue.TryEnqueue(() =>
+            _uiQueue.TryEnqueue(() =>
             {
                 if (_isExplicitExit) return;
                 if (AppWindow.IsVisible) HideWindow("tray-toggle");
@@ -1338,6 +1383,7 @@ namespace Predex.WinUI.Shell
                     return false;
                 }
                 AppWindow.Hide();
+                _windowShownNotified = false;
                 _services?.NotifyWindowHidden();
                 ViewModel.SetMainWindowTelemetryVisible(false);
                 ReleasePageTree();
@@ -1348,11 +1394,12 @@ namespace Predex.WinUI.Shell
 
         public void QuitApplication()
         {
-            DispatcherQueue.TryEnqueue(() =>
+            _uiQueue.TryEnqueue(() =>
             {
                 if (_isExplicitExit) return;
                 _isExplicitExit = true;
                 ShellLog.Write("window", "quit");
+                DetachShellResources();
                 try { ViewModel.PersistSessionSettings(); } catch { }
                 PreySense.Frontend.Views.ModeToastWindow.Shutdown();
                 _services?.Dispose();
@@ -1382,7 +1429,8 @@ namespace Predex.WinUI.Shell
                 return;
             }
 
-            _ignoreDeactivateUntil = DateTime.UtcNow.AddMilliseconds(400);
+            DateTime minIgnore = DateTime.UtcNow.AddMilliseconds(400);
+            if (minIgnore > _ignoreDeactivateUntil) _ignoreDeactivateUntil = minIgnore;
             // Self-healing "Always on Top". Writing the flag while the window is still hidden
             // does not survive the first Show() (the presenter re-applies its own z-order as
             // the HWND becomes visible), and the re-assert inside ShowAndActivate runs one
@@ -1391,8 +1439,7 @@ namespace Predex.WinUI.Shell
             // Re-asserting here is idempotent, costs nothing when the bit is already right,
             // and covers every show path (startup, tray toggle, hotkey) instead of one.
             if (_alwaysOnTop && !IsTopmostNow(Hwnd)) ApplyAlwaysOnTop(true);
-            _services?.NotifyWindowShown();
-            ViewModel.SetMainWindowTelemetryVisible(true);
+            NotifyWindowShownOnce();
         }
 
         /// <summary>
@@ -1401,47 +1448,79 @@ namespace Predex.WinUI.Shell
         /// </summary>
         private void QueueAutoHide()
         {
-            _autoHideTimer ??= DispatcherQueue.CreateTimer();
-            _autoHideTimer.Stop();
-            _autoHideTimer.Interval = TimeSpan.FromMilliseconds(220);
-            _autoHideTimer.IsRepeating = false;
-            _autoHideTimer.Tick += AutoHideTick;
-            _autoHideTimer.Start();
-
-            void AutoHideTick(DispatcherQueueTimer timer, object args)
+            if (_autoHideTimer is null)
             {
-                timer.Stop();
-                timer.Tick -= AutoHideTick;
-                // One decision, shared with the Deactivated branch above: "on top" and
-                // --no-autohide both suppress the hide, a foreground window or an open
-                // drop-down/dialog suppresses it too (WindowBehaviorPolicy has the whole rule).
-                if (!WindowBehaviorPolicy.ShouldHideAfterDeactivate(
-                        _alwaysOnTop,
-                        Predex.WinUI.App.NoAutoHide,
-                        _isExplicitExit,
-                        AppWindow.IsVisible,
-                        IsAppForeground(),
-                        HasOpenPopup()))
-                {
-                    return;
-                }
-                HideWindow("deactivated");
+                _autoHideTimer = _uiQueue.CreateTimer();
+                _autoHideTimer.Interval = TimeSpan.FromMilliseconds(220);
+                _autoHideTimer.IsRepeating = false;
+                _autoHideTimer.Tick += OnAutoHideTimerTick;
             }
+            _autoHideTimer.Stop();
+            _autoHideTimer.Start();
         }
 
+        private void OnAutoHideTimerTick(DispatcherQueueTimer timer, object args)
+        {
+            timer.Stop();
+            // One decision, shared with the Deactivated branch above: "on top" and
+            // --no-autohide both suppress the hide, a foreground window or an open
+            // drop-down/dialog suppresses it too (WindowBehaviorPolicy has the whole rule).
+            if (!WindowBehaviorPolicy.ShouldHideAfterDeactivate(
+                    _alwaysOnTop,
+                    Predex.WinUI.App.NoAutoHide,
+                    _isExplicitExit,
+                    AppWindow.IsVisible,
+                    IsAppForeground(),
+                    HasOpenPopup()))
+            {
+                return;
+            }
+            HideWindow("deactivated");
+        }
+
+        private void DetachShellResources()
+        {
+            LocalizationService.LanguageChanged -= OnLanguageChanged;
+            AppearanceService.UiPanelsChanged -= OnUiPanelsChanged;
+            StopSizeAnimation();
+            _autoHideTimer?.Stop();
+            _toastTimer?.Stop();
+        }
 
         private void OnWindowClosed(object sender, WindowEventArgs args)
         {
-            if (_isExplicitExit) return;
+            if (_isExplicitExit)
+            {
+                DetachShellResources();
+                return;
+            }
             args.Handled = true;      // close = hide to tray, never exit
             HideWindow("close");
+        }
+
+        private void OnUiPanelsChanged(object? sender, EventArgs e)
+        {
+            void RefreshHomeHeight()
+            {
+                if (_isExplicitExit) return;
+                if (_isExpanded && string.Equals(_currentTag, "Home", StringComparison.Ordinal))
+                {
+                    AnimateWindowSize(
+                        TargetSize(true).Height,
+                        AppWindow.IsVisible ? ExpandDurationMs : 0,
+                        0);
+                }
+            }
+
+            if (_uiQueue.HasThreadAccess) RefreshHomeHeight();
+            else _uiQueue.TryEnqueue(RefreshHomeHeight);
         }
 
         private void OnLanguageChanged(object? sender, EventArgs e) => ApplyLocalizedChrome();
 
         private void ApplyLocalizedChrome()
         {
-            PageTitleText.Text = Loc.T(PageTitleKeys[_currentTag]);
+            PageTitleText.Text = PageTitleFor(_currentTag);
             ToolTipService.SetToolTip(ExpandButton, Loc.T(_isExpanded ? "Collapse" : "Expand"));
             UpdateBackTooltip();
         }
@@ -1462,11 +1541,12 @@ namespace Predex.WinUI.Shell
         /// </summary>
         internal void ShowToast(InfoBarSeverity severity, string title, string? message = null)
         {
-            DispatcherQueue.TryEnqueue(() =>
+            _uiQueue.TryEnqueue(() =>
             {
                 try
                 {
                     _toastSession++;
+                    _toastClosing = false;
                     ShellInfoBar.Severity = severity;
                     ShellInfoBar.Title = title;
                     ShellInfoBar.Message = message ?? string.Empty;
@@ -1476,7 +1556,7 @@ namespace Predex.WinUI.Shell
 
                     if (_toastTimer is null)
                     {
-                        _toastTimer = DispatcherQueue.CreateTimer();
+                        _toastTimer = _uiQueue.CreateTimer();
                         _toastTimer.IsRepeating = false;
                         _toastTimer.Tick += ToastTimer_Tick;
                     }
@@ -1491,8 +1571,19 @@ namespace Predex.WinUI.Shell
         private void ToastTimer_Tick(DispatcherQueueTimer timer, object args)
         {
             timer.Stop();
-            ShellLog.Write("toast", "auto-dismiss after 3 s");
-            AnimateToast(show: false, session: _toastSession);
+            if (!_toastClosing)
+            {
+                ShellLog.Write("toast", "auto-dismiss after 3 s");
+                AnimateToast(show: false, session: _toastSession);
+                return;
+            }
+
+            _toastClosing = false;
+            if (_toastCloseSession != _toastSession) return;
+            ShellInfoBar.IsOpen = false;
+            Visual visual = ElementCompositionPreview.GetElementVisual(ShellInfoBar);
+            visual.Opacity = 1f;
+            visual.Properties.InsertVector3("Translation", Vector3.Zero);
         }
 
         private void AnimateToast(bool show, int session)
@@ -1506,8 +1597,16 @@ namespace Predex.WinUI.Shell
 
             if (!MotionEnabled())
             {
-                visual.Opacity = show ? 1f : 0f;
-                if (!show) ShellInfoBar.IsOpen = false;
+                visual.Properties.InsertVector3("Translation", Vector3.Zero);
+                if (show)
+                {
+                    visual.Opacity = 1f;
+                }
+                else
+                {
+                    ShellInfoBar.IsOpen = false;
+                    visual.Opacity = 1f;
+                }
                 return;
             }
 
@@ -1531,19 +1630,17 @@ namespace Predex.WinUI.Shell
 
             if (show) return;
 
-            var close = DispatcherQueue.CreateTimer();
-            close.Interval = TimeSpan.FromMilliseconds(duration + 20);
-            close.IsRepeating = false;
-            close.Tick += (DispatcherQueueTimer t, object _) =>
+            _toastClosing = true;
+            _toastCloseSession = session;
+            if (_toastTimer is null)
             {
-                t.Stop();
-                // A newer toast may have replaced this one while it was fading out.
-                if (session != _toastSession) return;
-                ShellInfoBar.IsOpen = false;
-                visual.Opacity = 1f;
-                visual.Properties.InsertVector3("Translation", Vector3.Zero);
-            };
-            close.Start();
+                _toastTimer = _uiQueue.CreateTimer();
+                _toastTimer.IsRepeating = false;
+                _toastTimer.Tick += ToastTimer_Tick;
+            }
+            _toastTimer.Stop();
+            _toastTimer.Interval = TimeSpan.FromMilliseconds(duration + 20);
+            _toastTimer.Start();
         }
 
         /// <summary>

@@ -27,15 +27,20 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
-using Microsoft.UI;
+using System.Threading.Tasks;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using Predex.WinUI.Services;
 using PreySense.Core.Driver;
+using PreySense.Frontend.Services;
 using PreySense.Frontend.ViewModels;
 using PreySense.Gpu;
 using PreySense.Mode;
+using Windows.UI;
 
 namespace Predex.WinUI.Pages
 {
@@ -44,12 +49,17 @@ namespace Predex.WinUI.Pages
         // PERFBOOSTMODE 0..6, the same table the WPF window filled its dropdown with.
         private static readonly string[] BoostModes = MainViewModel.CpuBoostModeNames;
 
+        private readonly DispatcherQueue? _dispatcher;
+        private readonly PropertyChangedSubscription _vmSubscription = new();
         private MainViewModel? _vm;
         private bool _loading;
+        private bool _externalTunerDismissed;
+        private bool? _lastStatusSuccess;
 
         public TuningPage()
         {
             InitializeComponent();
+            _dispatcher = DispatcherQueue ?? DispatcherQueue.GetForCurrentThread();
             Loaded += OnLoaded;
             Unloaded += OnUnloaded;
         }
@@ -73,9 +83,14 @@ namespace Predex.WinUI.Pages
             set
             {
                 if (ReferenceEquals(_vm, value)) return;
-                if (_vm is not null) _vm.PropertyChanged -= OnVmPropertyChanged;
                 _vm = value;
-                if (_vm is not null) _vm.PropertyChanged += OnVmPropertyChanged;
+                if (_vm is null)
+                {
+                    _vmSubscription.Detach();
+                    try { Bindings.StopTracking(); } catch { }
+                    return;
+                }
+                _vmSubscription.Attach(_vm, OnVmPropertyChanged);
                 Raise(nameof(Vm));
                 ReloadFromVm();
             }
@@ -144,6 +159,20 @@ namespace Predex.WinUI.Pages
 
         private double _cpuMaxState = 100;
         public double CpuMaxState { get => _cpuMaxState; set => Set(ref _cpuMaxState, Clamp(value, 0, 100)); }
+
+        private double _cpuMaxFreqMhz;
+        public double CpuMaxFreqMhz
+        {
+            get => _cpuMaxFreqMhz;
+            set
+            {
+                if (Set(ref _cpuMaxFreqMhz, Clamp(value, 0, 6000)))
+                    Raise(nameof(CpuMaxFreqUnlimitedVisibility));
+            }
+        }
+
+        public Visibility CpuMaxFreqUnlimitedVisibility =>
+            _cpuMaxFreqMhz <= 0 ? Visibility.Visible : Visibility.Collapsed;
 
         private double _cpuEpp;
         public double CpuEpp { get => _cpuEpp; set => Set(ref _cpuEpp, Clamp(value, 0, 100)); }
@@ -215,24 +244,102 @@ namespace Predex.WinUI.Pages
 
         private void OnLoaded(object sender, RoutedEventArgs e)
         {
-            if (_vm is not null) _vm.PropertyChanged -= OnVmPropertyChanged;
             if (_vm is null) Vm = App.CurrentShell?.ViewModel;      // host did not assign it
-            if (_vm is not null) _vm.PropertyChanged += OnVmPropertyChanged;
+            _vmSubscription.Attach(_vm, OnVmPropertyChanged);
+            LocalizationService.LanguageChanged -= OnLanguageChanged;
+            LocalizationService.LanguageChanged += OnLanguageChanged;
+            ActualThemeChanged -= OnActualThemeChanged;
+            ActualThemeChanged += OnActualThemeChanged;
             ReloadFromVm();
             StartLiveStamp();
+            _ = CheckExternalTunersAsync();
         }
 
         private void OnUnloaded(object sender, RoutedEventArgs e)
         {
-            if (_vm is not null) _vm.PropertyChanged -= OnVmPropertyChanged;
+            _vmSubscription.Detach();
+            LocalizationService.LanguageChanged -= OnLanguageChanged;
+            ActualThemeChanged -= OnActualThemeChanged;
             StopLiveStamp();
+        }
+
+        private void OnActualThemeChanged(FrameworkElement sender, object args)
+        {
+            RefreshLiveStamp();
+            if (_lastStatusSuccess is { } success && StatusText is not null && !string.IsNullOrEmpty(StatusText.Text))
+                ApplyStatusBrush(success);
+        }
+
+        private void OnLanguageChanged(object? sender, EventArgs e)
+        {
+            Raise(nameof(BoostModeNames));
+            Bindings.Update();
+            ReloadFromVm();
+        }
+
+        private async Task CheckExternalTunersAsync()
+        {
+            if (_externalTunerDismissed) return;
+            bool detected = await Task.Run(() =>
+            {
+                try
+                {
+                    return HasRunningProcess("ThrottleStop") || HasRunningProcess("XtuService");
+                }
+                catch
+                {
+                    return false;
+                }
+            });
+
+            if (!detected) return;
+            _dispatcher?.TryEnqueue(() =>
+            {
+                if (!IsLoaded || _externalTunerDismissed || ExternalTunerInfoBar is null) return;
+                ExternalTunerInfoBar.IsOpen = true;
+                ExternalTunerInfoBar.Visibility = Visibility.Visible;
+                App.CurrentShell?.RefitCurrentPageHeight();
+            });
+        }
+
+        private static bool HasRunningProcess(string name)
+        {
+            Process[] processes = Process.GetProcessesByName(name);
+            try
+            {
+                return processes.Length > 0;
+            }
+            finally
+            {
+                foreach (Process process in processes)
+                    process.Dispose();
+            }
+        }
+
+        private void ExternalTunerInfoBar_Closed(InfoBar sender, InfoBarClosedEventArgs args)
+        {
+            _externalTunerDismissed = true;
+            sender.Visibility = Visibility.Collapsed;
+            _dispatcher?.TryEnqueue(() => App.CurrentShell?.RefitCurrentPageHeight());
         }
 
         private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e)
         {
+            if (_dispatcher is { } queue && !queue.HasThreadAccess)
+            {
+                queue.TryEnqueue(() => HandleVmPropertyChanged(e.PropertyName));
+                return;
+            }
+            HandleVmPropertyChanged(e.PropertyName);
+        }
+
+        private void HandleVmPropertyChanged(string? propertyName)
+        {
+            if (_vm is null) return;
+
             // A changed reading is freshness evidence too (the snapshot event can be missed while
             // the page is being rebuilt), and it re-renders the freshness line.
-            if (e.PropertyName is nameof(MainViewModel.CpuTemperatureText)
+            if (propertyName is nameof(MainViewModel.CpuTemperatureText)
                 or nameof(MainViewModel.GpuTemperatureText)
                 or nameof(MainViewModel.CpuFanText)
                 or nameof(MainViewModel.GpuFanText))
@@ -243,7 +350,7 @@ namespace Predex.WinUI.Pages
             }
 
             // The page edits the active mode, so a mode switch re-seeds every block.
-            if (e.PropertyName is nameof(MainViewModel.ActivePowerMode)
+            if (propertyName is nameof(MainViewModel.ActivePowerMode)
                 or nameof(MainViewModel.GpuClockTuningState)
                 or nameof(MainViewModel.IsGpuClockTuningAvailable)
                 or nameof(MainViewModel.IsGpuProfileTuningAvailable))
@@ -287,6 +394,7 @@ namespace Predex.WinUI.Pages
                 var schedule = _vm.CpuScheduleForMode(CurrentModeByte);
                 var values = schedule.For(CpuPowerSourceIndex != 1);
                 CpuMaxState = values.MaxProcessorState;
+                CpuMaxFreqMhz = Math.Clamp(values.MaxFrequencyMhz, 0, 6000);
                 CpuEpp = values.Epp;
                 CpuCoreParkMin = values.CoreParkingMin;
                 CpuCoreParkMax = values.CoreParkingMax;
@@ -397,14 +505,18 @@ namespace Predex.WinUI.Pages
                 int coreMin = Math.Clamp((int)Math.Round(CpuCoreParkMin), 0, 100);
                 int coreMax = Math.Clamp((int)Math.Round(CpuCoreParkMax), 0, 100);
                 if (coreMax < coreMin) coreMax = coreMin;   // powercfg rejects min > max
+                int maxFreq = Math.Clamp((int)Math.Round(CpuMaxFreqMhz), 0, 6000);
 
                 // CpuScheduleValues is nested in CpuScheduling (PreySense.Mode) — not a top-level type.
                 var values = CpuScheduling.CpuScheduleValues.Default(
-                    (int)Math.Round(CpuMaxState), CpuBoostIndex, (int)Math.Round(CpuEpp), coreMin, coreMax);
+                    (int)Math.Round(CpuMaxState), CpuBoostIndex, (int)Math.Round(CpuEpp), coreMin, coreMax, maxFreq);
 
-                var schedule = _vm.CpuScheduleForMode(mode);
-                if (CpuPowerSourceIndex == 1) schedule.Dc = values;
-                else schedule.Ac = values;
+                var existing = _vm.CpuScheduleForMode(mode);
+                var schedule = new CpuScheduling.CpuScheduleConfig
+                {
+                    Ac = CpuPowerSourceIndex == 1 ? existing.For(true) : values,
+                    Dc = CpuPowerSourceIndex == 1 ? values : existing.For(false),
+                };
 
                 _vm.SaveCpuScheduleForMode(mode, schedule);
                 var result = await _vm.ApplyCpuScheduleForModeAsync(mode);
@@ -427,7 +539,11 @@ namespace Predex.WinUI.Pages
             try
             {
                 var result = await _vm.ResetCpuScheduleToWindowsDefaultsAsync();
-                ReloadFromVm();
+                if (result.Success)
+                {
+                    CpuMaxFreqMhz = 0;
+                    ReloadFromVm();
+                }
                 SetStatus(result.Success
                         ? Loc.T("CPU scheduling restored to Windows defaults.")
                         : Loc.T(result.Status),
@@ -575,8 +691,20 @@ namespace Predex.WinUI.Pages
         private void SetStatus(string message, bool success)
         {
             if (StatusText is null) return;
+            _lastStatusSuccess = success;
             StatusText.Text = message;
-            StatusText.Foreground = new SolidColorBrush(success ? Colors.LightGreen : Colors.OrangeRed);
+            ApplyStatusBrush(success);
+        }
+
+        private void ApplyStatusBrush(bool success)
+        {
+            if (StatusText is null) return;
+            StatusText.Foreground = success
+                ? new SolidColorBrush(ActualTheme == ElementTheme.Light
+                    ? Color.FromArgb(0xFF, 0x15, 0x80, 0x3D)
+                    : Color.FromArgb(0xFF, 0x4A, 0xDE, 0x80))
+                : AppearanceService.ResolveThemeBrush(this, "DangerTextBrush",
+                    Color.FromArgb(0xFF, 0xFF, 0x99, 0xA4));
         }
 
         // ─────────────────────────────────────────────────────────────────────────
@@ -630,7 +758,7 @@ namespace Predex.WinUI.Pages
         private void OnTelemetrySnapshot(PreySense.Core.Services.TelemetrySnapshot snapshot)
         {
             bool invalid = !snapshot.IsValid;
-            DispatcherQueue.TryEnqueue(() =>
+            _dispatcher?.TryEnqueue(() =>
             {
                 _lastTelemetryAt = DateTimeOffset.Now;
                 _telemetryInvalid = invalid;
@@ -638,7 +766,7 @@ namespace Predex.WinUI.Pages
             });
         }
 
-        private void OnLiveStampTick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
+        private void OnLiveStampTick(DispatcherQueueTimer sender, object args)
             => RefreshLiveStamp();
 
         private void RefreshLiveStamp()
@@ -648,23 +776,26 @@ namespace Predex.WinUI.Pages
             if (_telemetryInvalid || AllTelemetryMissing())
             {
                 TxtLiveStamp.Text = Loc.T("No live data: the sensor read failed.");
-                TxtLiveStamp.Foreground = Brush("DangerTextBrush");
+                TxtLiveStamp.Foreground = AppearanceService.ResolveThemeBrush(
+                    this, "DangerTextBrush", Color.FromArgb(0xFF, 0xFF, 0x99, 0xA4));
                 return;
             }
 
             int age = (int)Math.Max(0, Math.Round((DateTimeOffset.Now - _lastTelemetryAt).TotalSeconds));
             if (age > StaleAfterSeconds)
             {
-                TxtLiveStamp.Text = PreySense.Frontend.Services.LocalizationService.Format(
+                TxtLiveStamp.Text = LocalizationService.Format(
                     "Last update {0} s ago · data may be stale", age);
-                TxtLiveStamp.Foreground = Brush("PageTextSecondaryBrush");
+                TxtLiveStamp.Foreground = AppearanceService.ResolveThemeBrush(
+                    this, "PageTextSecondaryBrush", Color.FromArgb(0xFF, 0xA8, 0xA8, 0xBC));
                 return;
             }
 
             TxtLiveStamp.Text = age <= 2
                 ? Loc.T("Updated just now")
-                : PreySense.Frontend.Services.LocalizationService.Format("Updated {0} s ago", age);
-            TxtLiveStamp.Foreground = Brush("TextMutedBrush");
+                : LocalizationService.Format("Updated {0} s ago", age);
+            TxtLiveStamp.Foreground = AppearanceService.ResolveThemeBrush(
+                this, "TileTextMutedBrush", Color.FromArgb(0xFF, 0x7C, 0x7C, 0x90));
         }
 
         private bool AllTelemetryMissing()
@@ -673,12 +804,6 @@ namespace Predex.WinUI.Pages
 
         private static bool IsMissing(string? text)
             => string.IsNullOrWhiteSpace(text) || text == "N/A";
-
-        private static Brush Brush(string key)
-            => Application.Current?.Resources.TryGetValue(key, out object? value) == true &&
-               value is Brush brush
-                ? brush
-                : new SolidColorBrush(Colors.Transparent);
 
         private static double Clamp(double value, double minimum, double maximum) =>
             double.IsNaN(value) ? minimum : Math.Clamp(value, minimum, maximum);

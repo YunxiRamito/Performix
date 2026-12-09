@@ -20,6 +20,7 @@ namespace Predex.WinUI.Shell
         private Compositor? _compositor;
         private Visual? _rootVisual;
         private Visual? _pageVisual;
+        private bool _pageTranslationEnabled;
 
         private void EnsureCompositor()
         {
@@ -52,6 +53,20 @@ namespace Predex.WinUI.Shell
         internal void PlayShowAnimation()
         {
             EnsureCompositor();
+
+            if (!MotionEnabled())
+            {
+                _rootVisual!.Offset = Vector3.Zero;
+                var reducedFade = _compositor!.CreateScalarKeyFrameAnimation();
+                reducedFade.InsertKeyFrame(0f, 0f);
+                reducedFade.InsertKeyFrame(1f, 1f,
+                    _compositor.CreateCubicBezierEasingFunction(
+                        new Vector2(0.23f, 1f), new Vector2(0.32f, 1f)));
+                reducedFade.Duration = TimeSpan.FromMilliseconds(120);
+                _rootVisual.StartAnimation("Opacity", reducedFade);
+                return;
+            }
+
             float lift = 24f;
 
             var slide = _compositor!.CreateVector3KeyFrameAnimation();
@@ -75,25 +90,40 @@ namespace Predex.WinUI.Shell
         internal void PlayHideAnimation(Func<bool>? onComplete = null)
         {
             EnsureCompositor();
-            float lift = 18f;
 
-            var slide = _compositor!.CreateVector3KeyFrameAnimation();
-            slide.InsertKeyFrame(0f, Vector3.Zero);
-            slide.InsertKeyFrame(1f, new Vector3(0, lift, 0),
-                _compositor.CreateCubicBezierEasingFunction(
-                    new Vector2(0.4f, 0f), new Vector2(1f, 1f)));
-            slide.Duration = TimeSpan.FromMilliseconds(160);
+            var batch = _compositor!.CreateScopedBatch(CompositionBatchTypes.Animation);
+            if (!MotionEnabled())
+            {
+                _rootVisual!.Offset = Vector3.Zero;
+                var reducedFade = _compositor.CreateScalarKeyFrameAnimation();
+                reducedFade.InsertKeyFrame(0f, 1f);
+                reducedFade.InsertKeyFrame(1f, 0f,
+                    _compositor.CreateCubicBezierEasingFunction(
+                        new Vector2(0.23f, 1f), new Vector2(0.32f, 1f)));
+                reducedFade.Duration = TimeSpan.FromMilliseconds(100);
+                _rootVisual.StartAnimation("Opacity", reducedFade);
+            }
+            else
+            {
+                float lift = 18f;
 
-            var fade = _compositor.CreateScalarKeyFrameAnimation();
-            fade.InsertKeyFrame(0f, 1f);
-            fade.InsertKeyFrame(1f, 0f,
-                _compositor.CreateCubicBezierEasingFunction(
-                    new Vector2(0.4f, 0f), new Vector2(1f, 1f)));
-            fade.Duration = TimeSpan.FromMilliseconds(140);
+                var slide = _compositor.CreateVector3KeyFrameAnimation();
+                slide.InsertKeyFrame(0f, Vector3.Zero);
+                slide.InsertKeyFrame(1f, new Vector3(0, lift, 0),
+                    _compositor.CreateCubicBezierEasingFunction(
+                        new Vector2(0.4f, 0f), new Vector2(1f, 1f)));
+                slide.Duration = TimeSpan.FromMilliseconds(160);
 
-            var batch = _compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
-            _rootVisual!.StartAnimation("Offset", slide);
-            _rootVisual.StartAnimation("Opacity", fade);
+                var fade = _compositor.CreateScalarKeyFrameAnimation();
+                fade.InsertKeyFrame(0f, 1f);
+                fade.InsertKeyFrame(1f, 0f,
+                    _compositor.CreateCubicBezierEasingFunction(
+                        new Vector2(0.4f, 0f), new Vector2(1f, 1f)));
+                fade.Duration = TimeSpan.FromMilliseconds(140);
+
+                _rootVisual!.StartAnimation("Offset", slide);
+                _rootVisual.StartAnimation("Opacity", fade);
+            }
             batch.End();
 
             batch.Completed += (_, _) =>
@@ -109,23 +139,47 @@ namespace Predex.WinUI.Shell
             };
         }
 
-        /// <summary>Cross-fade when the page host swaps content.</summary>
+        /// <summary>Cross-fade + subtle lift when the page host swaps content.</summary>
         internal void PlayPageTransition()
         {
             EnsureCompositor();
             _pageVisual ??= ElementCompositionPreview.GetElementVisual(PageHost);
+            if (!_pageTranslationEnabled)
+            {
+                ElementCompositionPreview.SetIsTranslationEnabled(PageHost, true);
+                _pageTranslationEnabled = true;
+            }
 
-            // Opacity only: animating "Offset" on this visual would override the layout
-            // offset of the host (y = title bar height) and drag the page up into the
-            // title bar. Layout offsets must be left alone unless the element sits at (0,0).
-            var fade = _compositor!.CreateScalarKeyFrameAnimation();
+            var ease = _compositor!.CreateCubicBezierEasingFunction(
+                new Vector2(0.23f, 1.0f), new Vector2(0.32f, 1.0f));
+
+            if (!MotionEnabled())
+            {
+                _pageVisual.Properties.InsertVector3("Translation", Vector3.Zero);
+
+                var reducedFade = _compositor.CreateScalarKeyFrameAnimation();
+                reducedFade.InsertKeyFrame(0f, 0f);
+                reducedFade.InsertKeyFrame(1f, 1f, ease);
+                reducedFade.Duration = TimeSpan.FromMilliseconds(120);
+
+                _pageVisual.StartAnimation("Opacity", reducedFade);
+                return;
+            }
+
+            // Translation (not Offset): composes additively with PageHost's layout offset (y = 40)
+            // so the page never drifts into the title bar.
+            var fade = _compositor.CreateScalarKeyFrameAnimation();
             fade.InsertKeyFrame(0f, 0f);
-            fade.InsertKeyFrame(1f, 1f,
-                _compositor.CreateCubicBezierEasingFunction(
-                    new Vector2(0.16f, 1.0f), new Vector2(0.30f, 1.0f)));
-            fade.Duration = TimeSpan.FromMilliseconds(160);
+            fade.InsertKeyFrame(1f, 1f, ease);
+            fade.Duration = TimeSpan.FromMilliseconds(150);
+
+            var slide = _compositor.CreateVector3KeyFrameAnimation();
+            slide.InsertKeyFrame(0f, new Vector3(0f, 6f, 0f));
+            slide.InsertKeyFrame(1f, Vector3.Zero, ease);
+            slide.Duration = TimeSpan.FromMilliseconds(150);
 
             _pageVisual.StartAnimation("Opacity", fade);
+            _pageVisual.StartAnimation("Translation", slide);
         }
     }
 }

@@ -29,21 +29,10 @@
     AutomationProperties.AutomationId="PageAbout"
     AutomationProperties.Name="{x:Bind local:Loc.T('About')}">
 
-  <Page.Resources>
-    <Style x:Key="MetaValueStyle" TargetType="TextBlock">
-      <Setter Property="FontSize" Value="{StaticResource FontSizeBody}"/>
-      <Setter Property="Foreground" Value="{ThemeResource PageTextPrimaryBrush}"/>
-      <Setter Property="VerticalAlignment" Value="Center"/>
-      <Setter Property="TextAlignment" Value="Right"/>
-      <Setter Property="TextWrapping" Value="Wrap"/>
-      <Setter Property="Typography.NumeralAlignment" Value="Tabular"/>
-    </Style>
-  </Page.Resources>
-
-  <ScrollViewer Padding="12,10,12,12"
+  <ScrollViewer Padding="12,12,12,12"
                 HorizontalScrollBarVisibility="Disabled"
                 VerticalScrollBarVisibility="Auto">
-    <StackPanel Spacing="4" MaxWidth="640" HorizontalAlignment="Stretch">
+    <StackPanel Spacing="8" MaxWidth="640" HorizontalAlignment="Stretch">
 
       <Border Style="{StaticResource CardStyle}">
         <StackPanel Spacing="0">
@@ -61,6 +50,7 @@
                        Style="{StaticResource SettingLabelStyle}"/>
             <TextBlock Grid.Column="1" Text="{x:Bind VersionText}"
                        Style="{StaticResource MetaValueStyle}"
+                       HorizontalAlignment="Right" TextAlignment="Right"
                        AutomationProperties.AutomationId="TxtAboutVersion"/>
           </Grid>
 
@@ -73,6 +63,7 @@
                        Style="{StaticResource SettingLabelStyle}"/>
             <TextBlock Grid.Column="1" Text="{x:Bind BuildTimeText}"
                        Style="{StaticResource MetaValueStyle}"
+                       HorizontalAlignment="Right" TextAlignment="Right"
                        AutomationProperties.AutomationId="TxtAboutBuildTime"/>
           </Grid>
 
@@ -87,25 +78,31 @@
                        Style="{StaticResource SettingLabelStyle}"/>
             <TextBlock Grid.Column="1" Text="{x:Bind ArchitectureText}"
                        Style="{StaticResource MetaValueStyle}"
+                       HorizontalAlignment="Right" TextAlignment="Right"
                        AutomationProperties.AutomationId="TxtAboutArchitecture"/>
           </Grid>
 
           <!-- Repository: a real link, not a paragraph the user has to retype. -->
           <Grid Style="{StaticResource SettingRowStyle}">
             <Grid.ColumnDefinitions>
-              <ColumnDefinition Width="*"/>
               <ColumnDefinition Width="Auto"/>
+              <ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
             <TextBlock Grid.Column="0" Text="{x:Bind local:Loc.T('Repository')}"
                        Style="{StaticResource SettingLabelStyle}"/>
             <HyperlinkButton Grid.Column="1"
-                             Content="{x:Bind RepositoryLabel}"
                              NavigateUri="{x:Bind RepositoryUrl}"
-                             Padding="0" MinHeight="0"
+                             Padding="0,4" MinHeight="28"
+                             HorizontalAlignment="Right"
+                             HorizontalContentAlignment="Right"
                              FontSize="{StaticResource FontSizeCaption}"
                              AutomationProperties.AutomationId="BtnAboutRepository"
                              AutomationProperties.Name="{x:Bind local:Loc.T('Open repository')}"
-                             ToolTipService.ToolTip="{x:Bind RepositoryUrl}"/>
+                             ToolTipService.ToolTip="{x:Bind RepositoryUrl}">
+              <TextBlock Text="{x:Bind RepositoryLabel}"
+                         TextTrimming="CharacterEllipsis"
+                         MaxLines="1"/>
+            </HyperlinkButton>
           </Grid>
 
           <TextBlock Text="{x:Bind local:Loc.T('GPL-3.0. Performix is free software; third-party components are listed in THIRD-PARTY-NOTICES.md.')}"

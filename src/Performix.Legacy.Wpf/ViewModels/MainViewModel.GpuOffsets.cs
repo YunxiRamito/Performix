@@ -18,7 +18,7 @@ public partial class MainViewModel
     public GpuPowerOffsets? GpuOffsetsForMode(int modeIndex)
     {
         if (_gpuOffsets.TryGetValue(modeIndex, out var draft)) return draft;
-        var tuning = (TuningConfigurationReader?.Invoke() ?? TuningStore.GetCurrent()).Tuning;
+        var tuning = (TuningConfigurationReader?.Invoke() ?? TuningStore.GetSnapshot()).Tuning;
         var profile = modeIndex switch
         {
             0 => tuning.Eco, 1 => tuning.Quiet, 2 => tuning.Balanced,

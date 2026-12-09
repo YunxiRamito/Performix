@@ -4,7 +4,6 @@ using Predex.WinUI.Services.Update;
 using PreySense.Frontend.Services;
 using System;
 using System.Linq;
-using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -198,7 +197,11 @@ namespace Predex.WinUI
                 a.Equals("--hidden", StringComparison.OrdinalIgnoreCase) ||
                 a.Equals("--tray", StringComparison.OrdinalIgnoreCase));
 
-            try { _shell = new Shell.ShellWindow(); }
+            // Suppress MainViewModel's legacy TurboKeyWatcher mode-key handler before constructing
+            // the shell so AcerHotkeyWatcher below is the single owner (power-source handling stays).
+            PreySense.Frontend.ViewModels.MainViewModel.SuppressLegacyTurboKeyHandler = true;
+
+            try { _shell = new Shell.ShellWindow(startHidden); }
             catch (Exception ex) { LogCrash("new ShellWindow()", ex); throw; }
 
             if (!startHidden)
@@ -212,9 +215,7 @@ namespace Predex.WinUI
             NotifyUpdatedLaunch(commandLine);
 
             // ── Acer ACPI-WMI hotkeys (Turbo / extreme mode key) ─────────────────
-            // Started after the shell exists: the action must go through the shell's
-            // ViewModel, and the takeover below needs a constructed MainViewModel.
-            TakeOverViewModelModeKey();
+            // Started after the shell exists: the action must go through the shell's ViewModel.
             StartAcerHotkeyWatcher();
 
             // Verification only: replay the Turbo key N times through the real handler.
@@ -223,8 +224,6 @@ namespace Predex.WinUI
             // Crash investigation only (--crash-test=...): deliberately throw,
             // off the UI thread, or in an async-void dispatcher callback. Inert otherwise.
             Diagnostics.CrashDoctor.MaybeRunSelfTest(commandLine, _shell);
-
-            _ = UpdateCheckService.CheckForUpdatesAsync();
 
             // ── S6 UI demo hooks (verification only; never touch hardware) ────────
             //   --demo=notify   ContentDialogUserPromptService.NotifyAsync (GPU power-cycle text)
@@ -484,49 +483,6 @@ namespace Predex.WinUI
         }
 
         /// <summary>
-        /// Takeover: MainViewModel (linked from the WPF frontend) still starts its own
-        /// TurboKeyWatcher from PreySense.Core, and that one treats <em>every</em> APGeEvent
-        /// with detail[0]==7 as the mode key — on this firmware that includes the profile
-        /// notify (7/1) and the custom key (7/2) — and it cycles the mode instead of
-        /// selecting Turbo (KEY-EVENT-SOURCES §4: ModeKeyId 0x05 is wrong here, it is 0x04).
-        /// Two consumers of one ACPI event would switch the mode twice per press, so the
-        /// shell detaches only that handler. Its power-source subscription (detail[0]==8)
-        /// stays attached, and nothing inside PreySense.Core / PreySense.Frontend is edited.
-        /// </summary>
-        private static void TakeOverViewModelModeKey()
-        {
-            try
-            {
-                PreySense.Frontend.ViewModels.MainViewModel? viewModel = CurrentShell?.ViewModel;
-                if (viewModel is null)
-                {
-                    ShellLog.Write("acer hotkey", "takeover skipped: ViewModel not created");
-                    return;
-                }
-
-                const BindingFlags Flags = BindingFlags.Instance | BindingFlags.NonPublic;
-                object? watcher = viewModel.GetType().GetField("_turboKeyWatcher", Flags)?.GetValue(viewModel);
-                MethodInfo? onTurboKeyPressed = viewModel.GetType().GetMethod("OnTurboKeyPressed", Flags);
-                if (watcher is null || onTurboKeyPressed is null)
-                {
-                    ShellLog.Write("acer hotkey",
-                        "WARNING takeover failed (MainViewModel._turboKeyWatcher / OnTurboKeyPressed moved) — the old watcher still cycles the mode on the same key press");
-                    return;
-                }
-
-                var handler = (EventHandler<PreySense.HotKeyEventArgs>)Delegate.CreateDelegate(
-                    typeof(EventHandler<PreySense.HotKeyEventArgs>), viewModel, onTurboKeyPressed);
-                watcher.GetType().GetEvent("TurboKeyPressed")?.RemoveEventHandler(watcher, handler);
-                ShellLog.Write("acer hotkey",
-                    "took over turbo key: detached MainViewModel.OnTurboKeyPressed (power-source handler kept)");
-            }
-            catch (Exception ex)
-            {
-                ShellLog.Write("acer hotkey", $"takeover failed: {ex.GetType().Name}: {ex.Message}");
-            }
-        }
-
-        /// <summary>
         /// 判定本进程是否为主实例，并持有 mutex。
         ///
         /// 只信 <c>createdNew</c> 是不够的：上一个实例被强杀后，只要还有别的进程
@@ -621,6 +577,7 @@ namespace Predex.WinUI
             // must not be left behind as a stray HWND).
             try { UpdateAutoRunner.Stop(); } catch { }
             try { Views.UpdateInfoWindow.Shutdown(); } catch { }
+            try { Views.ModeOsdWindow.Shutdown(); } catch { }
             _acerHotkeys?.Dispose();
             _acerHotkeys = null;
             try { _showEvent?.Set(); } catch { }

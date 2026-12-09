@@ -1,5 +1,6 @@
 using System;
 using System.Drawing;
+using System.Threading.Tasks;
 using PreySense.Battery;
 using PreySense.Core.Hardware;
 using PreySense.Core.Services;
@@ -55,8 +56,9 @@ namespace PreySense.Frontend.Services
             }, true);
             // Force attach before any WMI lighting path can lazy-create a second engine.
             _ = LightingEngine;
-            // Hardwired Acer targets: probe HID/EC once at process start, never again.
-            _ = _wmi.OemLighting.Discover();
+            // Hardwired Acer targets: probe HID/EC once at process start asynchronously,
+            // never blocking the UI thread on HID/WMI/ServiceController scans.
+            _ = Task.Run(() => { try { _wmi.OemLighting.Discover(); } catch { } });
             TelemetryCoordinator.ConfigureMetricSampler(SampleTelemetrySnapshot);
         }
 
@@ -135,7 +137,14 @@ namespace PreySense.Frontend.Services
             bool active = (requested & TelemetryMetrics.CpuClock) != 0;
             bool effective = (requested & TelemetryMetrics.CpuEffectiveClock) != 0;
             if (!active && !effective) return default;
-            var sample = PreySense.Core.Hardware.CpuDriverRuntime.Telemetry?.SampleTopologyClocks(includeEffective: effective);
+            var telemetry = PreySense.Core.Hardware.CpuDriverRuntime.Telemetry;
+            if (telemetry is null)
+            {
+                if (!active) return default;
+                int? mhz = CpuClockMonitor.ReadCurrentFrequencyMhz();
+                return new(PerformanceMhz: mhz, EfficiencyMhz: null, ActiveMhz: mhz, EffectiveMhz: null);
+            }
+            var sample = telemetry.SampleTopologyClocks(includeEffective: effective);
             if (sample is not { } clocks) return default;
             static int? Max(int? a, int? b) => a.HasValue && b.HasValue ? Math.Max(a.Value, b.Value) : a ?? b;
             return new(active ? clocks.PCoreActiveMhz : null, active ? clocks.ECoreActiveMhz : null,
@@ -172,6 +181,15 @@ namespace PreySense.Frontend.Services
             return (memory?.UsedPercent, memory?.UsedMb);
         }
 
+        private (int? Rpm, SensorSource Source) ReadFanRpmChannel(int sensorId, Func<int> wmiFallback)
+        {
+            if (_pipeSensors.TryReadFanRpm(sensorId, out int? pipeRpm))
+                return (pipeRpm, SensorSource.AcerPipe);
+
+            var readout = ThermalReadout.FanRpm(_pipeSensors, sensorId, wmiFallback);
+            return (readout.Value, readout.Source);
+        }
+
         (int? Cpu, int? Gpu) ITelemetrySources.ReadFanRpms(bool cpu, bool gpu)
         {
             // Fan RPM: Predator pipe first. Acer WMI is only accepted when its answer is
@@ -181,20 +199,10 @@ namespace PreySense.Frontend.Services
             int? gpuRpm = null;
 
             if (cpu)
-            {
-                var readout = ThermalReadout.FanRpm(
-                    _pipeSensors, AcerPipeSensorSource.SensorCpuFanRpm, () => _wmi.CpuFanRpm);
-                CpuFanSource = readout.Source;
-                cpuRpm = readout.Value;
-            }
+                (cpuRpm, CpuFanSource) = ReadFanRpmChannel(AcerPipeSensorSource.SensorCpuFanRpm, () => _wmi.CpuFanRpm);
 
             if (gpu)
-            {
-                var readout = ThermalReadout.FanRpm(
-                    _pipeSensors, AcerPipeSensorSource.SensorGpuFanRpm, () => _wmi.GpuFanRpm);
-                GpuFanSource = readout.Source;
-                gpuRpm = readout.Value;
-            }
+                (gpuRpm, GpuFanSource) = ReadFanRpmChannel(AcerPipeSensorSource.SensorGpuFanRpm, () => _wmi.GpuFanRpm);
 
             return (cpuRpm, gpuRpm);
         }

@@ -23,6 +23,7 @@
 // PSSvc stays protected: OemBrandCatalog.ProtectedServices plus Core's own exclusion list keep it
 // out of the managed set, and the page states that instead of leaving it in a code comment.
 
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -33,6 +34,7 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Threading.Tasks;
+using Windows.UI;
 
 namespace Predex.WinUI.Pages
 {
@@ -42,6 +44,8 @@ namespace Predex.WinUI.Pages
     /// </summary>
     public sealed partial class ServicesPage : Page, INotifyPropertyChanged, IPredexPage
     {
+        private readonly DispatcherQueue? _dispatcher;
+        private readonly PropertyChangedSubscription _vmSubscription = new();
         private readonly OemIdentity _identity = OemBrandProbe.Detect();
         private List<OemServiceEntry> _services = [];
 
@@ -59,6 +63,7 @@ namespace Predex.WinUI.Pages
         public ServicesPage()
         {
             InitializeComponent();
+            _dispatcher = DispatcherQueue ?? DispatcherQueue.GetForCurrentThread();
             Loaded += OnLoaded;
             Unloaded += OnUnloaded;
         }
@@ -72,9 +77,14 @@ namespace Predex.WinUI.Pages
             set
             {
                 if (ReferenceEquals(_vm, value)) return;
-                if (_vm is not null) _vm.PropertyChanged -= OnVmPropertyChanged;
                 _vm = value;
-                if (_vm is not null) _vm.PropertyChanged += OnVmPropertyChanged;
+                if (_vm is null)
+                {
+                    _vmSubscription.Detach();
+                    try { Bindings.StopTracking(); } catch { }
+                    return;
+                }
+                _vmSubscription.Attach(_vm, OnVmPropertyChanged);
                 OnPropertyChanged(nameof(Vm));
             }
         }
@@ -198,13 +208,23 @@ namespace Predex.WinUI.Pages
         // ── Lifetime ─────────────────────────────────────────────────────────────
         private void OnLoaded(object sender, RoutedEventArgs e)
         {
+            _vmSubscription.Attach(_vm, OnVmPropertyChanged);
             LocalizationService.LanguageChanged -= OnLanguageChanged;
             LocalizationService.LanguageChanged += OnLanguageChanged;
+            ActualThemeChanged -= OnActualThemeChanged;
+            ActualThemeChanged += OnActualThemeChanged;
             ReloadServices();
         }
 
         private void OnUnloaded(object sender, RoutedEventArgs e)
-            => LocalizationService.LanguageChanged -= OnLanguageChanged;
+        {
+            _vmSubscription.Detach();
+            LocalizationService.LanguageChanged -= OnLanguageChanged;
+            ActualThemeChanged -= OnActualThemeChanged;
+        }
+
+        private void OnActualThemeChanged(FrameworkElement sender, object args)
+            => RenderServices();
 
         private void OnLanguageChanged(object? sender, EventArgs e)
         {
@@ -214,7 +234,18 @@ namespace Predex.WinUI.Pages
 
         private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e)
         {
-            if (e.PropertyName is nameof(MainViewModel.IsAcerServicesEnabled)
+            if (_dispatcher is { } queue && !queue.HasThreadAccess)
+            {
+                queue.TryEnqueue(() => HandleVmPropertyChanged(e.PropertyName));
+                return;
+            }
+            HandleVmPropertyChanged(e.PropertyName);
+        }
+
+        private void HandleVmPropertyChanged(string? propertyName)
+        {
+            if (_vm is null) return;
+            if (propertyName is nameof(MainViewModel.IsAcerServicesEnabled)
                 or nameof(MainViewModel.IsAcerServicesDebloated))
             {
                 Bindings.Update();
@@ -242,9 +273,23 @@ namespace Predex.WinUI.Pages
             if (PnlServices is null) return;
             PnlServices.Children.Clear();
 
-            foreach (OemServiceEntry service in _services)
+            var dividerBrush = AppearanceService.ResolveThemeBrush(
+                this, "BorderSubtleBrush", Color.FromArgb(0x20, 0xFF, 0xFF, 0xFF));
+
+            for (int i = 0; i < _services.Count; i++)
             {
-                var row = new Grid { Margin = new Thickness(0, 4, 0, 4), ColumnSpacing = 8 };
+                if (i > 0)
+                {
+                    PnlServices.Children.Add(new Border
+                    {
+                        Height = 1,
+                        Background = dividerBrush,
+                        HorizontalAlignment = HorizontalAlignment.Stretch,
+                    });
+                }
+
+                OemServiceEntry service = _services[i];
+                var row = new Grid { Margin = new Thickness(0, 6, 0, 6), ColumnSpacing = 8 };
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
@@ -357,6 +402,11 @@ namespace Predex.WinUI.Pages
         /// </summary>
         private async Task<bool> ConfirmStopServicesAsync()
         {
+            var primaryBrush = AppearanceService.ResolveThemeBrush(
+                this, "PageTextPrimaryBrush", Color.FromArgb(0xFF, 0xF2, 0xF2, 0xF2));
+            var secondaryBrush = AppearanceService.ResolveThemeBrush(
+                this, "PageTextSecondaryBrush", Color.FromArgb(0xFF, 0xA8, 0xA8, 0xBC));
+
             var body = new StackPanel { Spacing = 6, MaxWidth = 320 };
 
             body.Children.Add(new TextBlock
@@ -364,26 +414,27 @@ namespace Predex.WinUI.Pages
                 Text = ConsequenceText,
                 FontSize = 12,
                 TextWrapping = TextWrapping.Wrap,
-                Foreground = ThemeBrush("PageTextPrimaryBrush"),
+                Foreground = primaryBrush,
             });
             body.Children.Add(new TextBlock
             {
                 Text = Loc.T("PSSvc is never stopped or disabled: fan RPM and mode switching depend on it."),
                 FontSize = 11,
                 TextWrapping = TextWrapping.Wrap,
-                Foreground = ThemeBrush("PageTextSecondaryBrush"),
+                Foreground = secondaryBrush,
             });
             body.Children.Add(new TextBlock
             {
                 Text = Loc.T("You can turn them back on from this page at any time."),
                 FontSize = 11,
                 TextWrapping = TextWrapping.Wrap,
-                Foreground = ThemeBrush("PageTextSecondaryBrush"),
+                Foreground = secondaryBrush,
             });
 
             var dialog = new ContentDialog
             {
                 XamlRoot = XamlRoot,
+                RequestedTheme = ActualTheme,
                 Title = LocalizationService.Format("Stop {0} services?", BrandName ?? Loc.T("Vendor services")),
                 Content = body,
                 PrimaryButtonText = Loc.T("Stop services"),
@@ -411,11 +462,5 @@ namespace Predex.WinUI.Pages
                 return false;
             }
         }
-
-        private static Microsoft.UI.Xaml.Media.Brush ThemeBrush(string key)
-            => Application.Current?.Resources.TryGetValue(key, out object? value) == true &&
-               value is Microsoft.UI.Xaml.Media.Brush brush
-                ? brush
-                : new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
     }
 }

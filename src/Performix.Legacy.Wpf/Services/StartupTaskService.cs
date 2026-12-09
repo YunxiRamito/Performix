@@ -4,6 +4,8 @@ using System.IO;
 using System.Security;
 using System.Security.Principal;
 using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Xml.Linq;
 namespace PreySense.Frontend.Services
 {
@@ -16,16 +18,146 @@ namespace PreySense.Frontend.Services
             () => Environment.ProcessPath, () => WindowsIdentity.GetCurrent().User?.Value,
             StartupPreferenceStore.Read, StartupPreferenceStore.Write);
 
+        private static readonly object StartupQueryGate = new();
+        private static Task<bool>? _inFlightResolveTask;
+        private static Task<bool>? _inFlightReconcileTask;
+        private static bool _resolveConsumedByWaiter;
+        private static long _startupQueryEpoch;
+        private static bool _hasPendingStartupResolveResult;
+        private static bool _pendingStartupResolveResult;
+        private static long _pendingStartupResolveTickMs;
+        private const long StartupResolveReuseWindowMs = 15000;
+
         public static bool IsStartupEnabled() => Registration.IsEnabled();
-        public static bool SetStartupEnabled(bool enable) => Registration.SetEnabled(enable);
-        public static bool ReconcileExistingTask() => Registration.ReconcileExisting();
+
+        public static bool SetStartupEnabled(bool enable)
+        {
+            lock (StartupQueryGate)
+            {
+                _startupQueryEpoch++;
+                _hasPendingStartupResolveResult = false;
+                _resolveConsumedByWaiter = true;
+            }
+            bool result = Registration.SetEnabled(enable);
+            lock (StartupQueryGate)
+            {
+                _startupQueryEpoch++;
+                _hasPendingStartupResolveResult = false;
+                _resolveConsumedByWaiter = true;
+            }
+            return result;
+        }
+
+        public static bool ReconcileExistingTask()
+        {
+            Task<bool>? existingTask = null;
+            TaskCompletionSource<bool>? owner = null;
+            lock (StartupQueryGate)
+            {
+                if (_hasPendingStartupResolveResult)
+                {
+                    _hasPendingStartupResolveResult = false;
+                    if (Environment.TickCount64 - _pendingStartupResolveTickMs <= StartupResolveReuseWindowMs)
+                        return _pendingStartupResolveResult;
+                }
+
+                if (_inFlightResolveTask is { IsCompleted: false } activeResolve)
+                {
+                    existingTask = activeResolve;
+                    _resolveConsumedByWaiter = true;
+                }
+                else if (_inFlightReconcileTask is { IsCompleted: false } activeReconcile)
+                {
+                    existingTask = activeReconcile;
+                }
+                else
+                {
+                    owner = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    _inFlightReconcileTask = owner.Task;
+                }
+            }
+
+            if (existingTask is not null)
+                return existingTask.GetAwaiter().GetResult();
+
+            try
+            {
+                bool result = Registration.ReconcileExisting();
+                owner!.TrySetResult(result);
+                return result;
+            }
+            catch (Exception ex)
+            {
+                owner!.TrySetException(ex);
+                throw;
+            }
+            finally
+            {
+                lock (StartupQueryGate)
+                {
+                    if (ReferenceEquals(_inFlightReconcileTask, owner!.Task))
+                        _inFlightReconcileTask = null;
+                }
+            }
+        }
 
         /// <summary>
         /// Launch-time policy. Users who never touched the switch get the logon task registered
         /// (first-run default); a saved answer always wins. Never throws: a failed registration
         /// is logged and reported as "not enabled", it cannot abort startup.
         /// </summary>
-        public static bool ResolveStartupPreference() => Registration.ResolveStartupPreference();
+        public static bool ResolveStartupPreference()
+        {
+            Task<bool>? existingResolve = null;
+            TaskCompletionSource<bool>? owner = null;
+            long epoch = 0;
+            lock (StartupQueryGate)
+            {
+                if (_inFlightResolveTask is { IsCompleted: false } active)
+                {
+                    existingResolve = active;
+                }
+                else
+                {
+                    epoch = _startupQueryEpoch;
+                    owner = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    _inFlightResolveTask = owner.Task;
+                    _resolveConsumedByWaiter = false;
+                }
+            }
+
+            if (existingResolve is not null)
+                return existingResolve.GetAwaiter().GetResult();
+
+            try
+            {
+                bool result = Registration.ResolveStartupPreference();
+                lock (StartupQueryGate)
+                {
+                    if (epoch == _startupQueryEpoch && !_resolveConsumedByWaiter)
+                    {
+                        _pendingStartupResolveResult = result;
+                        _pendingStartupResolveTickMs = Environment.TickCount64;
+                        _hasPendingStartupResolveResult = true;
+                    }
+                }
+                owner!.TrySetResult(result);
+                return result;
+            }
+            catch (Exception ex)
+            {
+                owner!.TrySetException(ex);
+                throw;
+            }
+            finally
+            {
+                lock (StartupQueryGate)
+                {
+                    if (ReferenceEquals(_inFlightResolveTask, owner!.Task))
+                        _inFlightResolveTask = null;
+                }
+            }
+        }
 
         /// <summary>Remembers that the user operated the switch, so we never overrule them again.</summary>
         public static void RecordStartupChoice(bool enable) => Registration.RecordUserChoice(enable);

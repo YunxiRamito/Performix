@@ -1,13 +1,15 @@
 // Idle-time memory trimmer.
-// When the popup has been hidden for IdleTrimDelay, aggressively collects
-// garbage and releases the working set back to the OS.
+// When the popup has been hidden for IdleTrimDelay, performs a lightweight
+// background GC and releases the working set back to the OS without ever
+// blocking the UI thread or keyboard hotkeys.
 // This keeps Predex's RAM footprint near ~25–35 MB while in the tray.
 
 using Microsoft.UI.Dispatching;
 using System;
 using System.Diagnostics;
-using System.Runtime;
 using System.Runtime.InteropServices;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace Predex.WinUI.Services
 {
@@ -19,6 +21,8 @@ namespace Predex.WinUI.Services
         [DllImport("kernel32.dll")]
         private static extern bool SetProcessWorkingSetSize(
             IntPtr hProcess, nint minWorkingSet, nint maxWorkingSet);
+
+        private static int _trimming;
 
         private readonly DispatcherQueueTimer _timer;
         private DateTime _hiddenAt = DateTime.MinValue;
@@ -36,6 +40,7 @@ namespace Predex.WinUI.Services
         // Call when the popup window becomes hidden.
         public void OnWindowHidden()
         {
+            if (_disposed) return;
             _hiddenAt = DateTime.UtcNow;
             _pendingTrim = true;
             _timer.Start();
@@ -44,13 +49,14 @@ namespace Predex.WinUI.Services
         // Call when the popup window becomes visible.
         public void OnWindowShown()
         {
+            if (_disposed) return;
             _pendingTrim = false;
             _timer.Stop();
         }
 
         private void OnTimerTick(DispatcherQueueTimer _, object __)
         {
-            if (!_pendingTrim) { _timer.Stop(); return; }
+            if (_disposed || !_pendingTrim) { _timer.Stop(); return; }
             if (DateTime.UtcNow - _hiddenAt < IdleTrimDelay) return;
 
             _pendingTrim = false;
@@ -59,16 +65,30 @@ namespace Predex.WinUI.Services
         }
 
         // Can be called manually from tests or diagnostics.
+        // Runs off the UI thread with single-flight protection so hiding the window
+        // or releasing pages never stalls the dispatcher or global hotkeys.
         public static void TrimNow()
         {
-            // Full generational GC pass — compaction + LOH compaction.
-            GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
-            GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
-            GC.WaitForPendingFinalizers();
-            GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+            if (Interlocked.CompareExchange(ref _trimming, 1, 0) != 0)
+                return;
 
-            // Release unused pages back to the OS — same trick used by Chrome/Edge.
-            SetProcessWorkingSetSize(Process.GetCurrentProcess().Handle, -1, -1);
+            _ = Task.Run(() =>
+            {
+                try
+                {
+                    GC.Collect(GC.MaxGeneration, GCCollectionMode.Optimized, blocking: false, compacting: false);
+                    using Process current = Process.GetCurrentProcess();
+                    SetProcessWorkingSetSize(current.Handle, -1, -1);
+                }
+                catch
+                {
+                    // Best-effort memory trim must never take down the process.
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref _trimming, 0);
+                }
+            });
         }
 
         public void Dispose()
@@ -76,6 +96,7 @@ namespace Predex.WinUI.Services
             if (_disposed) return;
             _disposed = true;
             _timer.Stop();
+            _timer.Tick -= OnTimerTick;
         }
     }
 }

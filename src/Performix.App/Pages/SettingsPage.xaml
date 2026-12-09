@@ -62,10 +62,10 @@
     </Style>
   </Page.Resources>
 
-  <ScrollViewer Padding="12,10,12,12"
+  <ScrollViewer Padding="12,12,12,12"
                 HorizontalScrollBarVisibility="Disabled"
                 VerticalScrollBarVisibility="Auto">
-    <StackPanel Spacing="4" MaxWidth="640" HorizontalAlignment="Stretch">
+    <StackPanel Spacing="8" MaxWidth="640" HorizontalAlignment="Stretch">
 
       <!-- Version only: the shell title bar already says 设置, and the six names below say what
            is in here. No explanatory sentence. -->
@@ -81,6 +81,7 @@
 
           <Button x:Name="BtnSettingsGeneral"
                   Style="{StaticResource SettingRowButtonStyle}"
+                  Padding="8,0"
                   MinHeight="40" Click="OpenGeneral_Click"
                   AutomationProperties.AutomationId="BtnSettingsGeneral"
                   AutomationProperties.Name="{x:Bind local:Loc.T('General')}">
@@ -100,6 +101,7 @@
 
           <Button x:Name="BtnSettingsPersonalize"
                   Style="{StaticResource SettingRowButtonStyle}"
+                  Padding="8,0"
                   MinHeight="40" Click="OpenPersonalize_Click"
                   AutomationProperties.AutomationId="BtnSettingsPersonalize"
                   AutomationProperties.Name="{x:Bind local:Loc.T('Personalisation')}">
@@ -119,6 +121,7 @@
 
           <Button x:Name="BtnSettingsTuning"
                   Style="{StaticResource SettingRowButtonStyle}"
+                  Padding="8,0"
                   MinHeight="40" Click="OpenTuning_Click"
                   AutomationProperties.AutomationId="BtnSettingsTuning"
                   AutomationProperties.Name="{x:Bind local:Loc.T('Tuning')}">
@@ -138,6 +141,7 @@
 
           <Button x:Name="BtnSettingsServices"
                   Style="{StaticResource SettingRowButtonStyle}"
+                  Padding="8,0"
                   MinHeight="40" Click="OpenServices_Click"
                   AutomationProperties.AutomationId="BtnSettingsServices"
                   AutomationProperties.Name="{x:Bind ServicesLabel, Mode=OneWay}">
@@ -157,6 +161,7 @@
 
           <Button x:Name="BtnSettingsUpdate"
                   Style="{StaticResource SettingRowButtonStyle}"
+                  Padding="8,0"
                   MinHeight="40" Click="OpenUpdate_Click"
                   AutomationProperties.AutomationId="BtnSettingsUpdate"
                   AutomationProperties.Name="{x:Bind local:Loc.T('Update')}">
@@ -176,6 +181,7 @@
 
           <Button x:Name="BtnSettingsAbout"
                   Style="{StaticResource SettingRowButtonStyle}"
+                  Padding="8,0"
                   MinHeight="40" Click="OpenAbout_Click"
                   AutomationProperties.AutomationId="BtnSettingsAbout"
                   AutomationProperties.Name="{x:Bind local:Loc.T('About')}">

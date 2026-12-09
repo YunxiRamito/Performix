@@ -19,8 +19,9 @@ public partial class MainViewModel
     private bool _sentMaxFanMode, _fanOverrideActive, _autoFanModeApplied, _fanWriteFailed;
     private long _fanModeSettlesAt;
     private long _fanWriteSuspendUntil;
-    private long _lastFanWriteMs;
     private bool _fanSnapshotsSubscribed;
+    private object? _foregroundBindingsGate;
+    private System.Collections.Generic.IReadOnlyDictionary<string, byte>? _foregroundFanBindingsCache;
     private HardwareTelemetry _lastFanTelemetry;
     private bool _hasLastFanTelemetry;
 
@@ -30,7 +31,7 @@ public partial class MainViewModel
         {
             lock (_fanControlGate)
             {
-                return !_fanWriteFailed && _runningFanProfile?.ControlMode == FanControlMode.Custom;
+                return !_fanWriteFailed && _runningFanProfile?.ControlMode is FanControlMode.Custom or FanControlMode.Curve;
             }
         }
     }
@@ -111,12 +112,16 @@ public partial class MainViewModel
 
             // Per-process fan-curve binding: run another mode's curve without switching hardware mode.
             byte profileMode = mode;
-            string? foreground = ForegroundProcessReader.GetForegroundProcessName();
-            if (foreground is not null
-                && FanCurveStorage.LoadForegroundBindings().TryGetValue(foreground, out byte boundMode)
-                && ProfileManager.IsSupportedMode(boundMode))
+            var foregroundBindings = GetCachedForegroundFanBindings();
+            if (foregroundBindings.Count > 0)
             {
-                profileMode = boundMode;
+                string? foreground = ForegroundProcessReader.GetForegroundProcessName();
+                if (foreground is not null
+                    && foregroundBindings.TryGetValue(foreground, out byte boundMode)
+                    && ProfileManager.IsSupportedMode(boundMode))
+                {
+                    profileMode = boundMode;
+                }
             }
 
             if (_runningFanProfile == null || _runningFanProfileMode != mode || _fanBoundProfileMode != profileMode)
@@ -182,19 +187,12 @@ public partial class MainViewModel
                         _runningFanProfile.Scheduler.ClosedLoopTrimPercent);
                 }
 
-                if (_fanOverrideActive && _sentCpuFan is not null && nowCurve - _lastFanWriteMs >= 5000)
-                {
-                    AppLogger.Log("[Fan] watchdog re-assert (curve)");
-                    _hw.InvalidateFanTargets();
-                    _sentCpuFan = _sentGpuFan = null;
-                }
                 if (_sentCpuFan == cpuDuty && _sentGpuFan == gpuDuty) return;
                 _fanOverrideActive = true;
                 if (_hw.SetFanSpeeds((byte)cpuDuty, (byte)gpuDuty))
                 {
                     _sentCpuFan = cpuDuty; _sentGpuFan = gpuDuty;
                     _autoFanModeApplied = _sentMaxFanMode = false;
-                    _lastFanWriteMs = Environment.TickCount64;
                     AppLogger.Log($"[Fan] curve duty {cpuDuty}/{gpuDuty}%");
                 }
                 else FanWriteFailed();
@@ -216,15 +214,6 @@ public partial class MainViewModel
             int cpu = scheduled.CpuDuty;
             int gpu = scheduled.GpuDuty;
 
-            // Watchdog: the firmware reclaims the fans after a mode switch. Re-assert at most once
-            // per 5 s (never every tick — the EC would whine/oscillate).
-            if (_fanOverrideActive && _sentCpuFan is not null && now - _lastFanWriteMs >= 5000)
-            {
-                AppLogger.Log($"[Fan] watchdog re-assert ({scheduled.Reason})");
-                _hw.InvalidateFanTargets();
-                _sentCpuFan = _sentGpuFan = null;
-            }
-
             if (_sentCpuFan == cpu && _sentGpuFan == gpu) return;
             _fanOverrideActive = true;
             if (_hw.SetFanSpeeds((byte)cpu, (byte)gpu))
@@ -232,7 +221,6 @@ public partial class MainViewModel
                 _sentCpuFan = cpu; _sentGpuFan = gpu;
                 _fanOverrideActive = true;
                 _autoFanModeApplied = _sentMaxFanMode = false;
-                _lastFanWriteMs = Environment.TickCount64;
                 AppLogger.Log($"[Fan] duty {cpu}/{gpu}% ({scheduled.Reason})");
             }
             else FanWriteFailed();
@@ -265,7 +253,6 @@ public partial class MainViewModel
             }
             _hw.InvalidateFanTargets();
             _sentCpuFan = _sentGpuFan = null;
-            _lastFanWriteMs = 0;
             UpdateFanDemand();
         }
         _ = ReassertFanAfterDelayAsync();
@@ -284,13 +271,29 @@ public partial class MainViewModel
         catch (Exception ex) { AppLogger.Log($"Fan re-assert after mode switch failed: {ex.Message}"); }
     }
 
+    private System.Collections.Generic.IReadOnlyDictionary<string, byte> GetCachedForegroundFanBindings()
+    {
+        var gate = System.Threading.LazyInitializer.EnsureInitialized(ref _foregroundBindingsGate);
+        lock (gate)
+        {
+            return _foregroundFanBindingsCache ??= FanCurveStorage.LoadForegroundBindings();
+        }
+    }
+
     /// <summary>Saved per-process fan-curve bindings (exe name → operating mode).</summary>
     internal System.Collections.Generic.IReadOnlyDictionary<string, byte> GetForegroundFanBindings() =>
-        FanCurveStorage.LoadForegroundBindings();
+        GetCachedForegroundFanBindings();
 
     /// <summary>Persists per-process fan-curve bindings.</summary>
-    internal void SaveForegroundFanBindings(System.Collections.Generic.IEnumerable<System.Collections.Generic.KeyValuePair<string, byte>> bindings) =>
-        FanCurveStorage.SaveForegroundBindings(bindings);
+    internal void SaveForegroundFanBindings(System.Collections.Generic.IEnumerable<System.Collections.Generic.KeyValuePair<string, byte>> bindings)
+    {
+        var gate = System.Threading.LazyInitializer.EnsureInitialized(ref _foregroundBindingsGate);
+        lock (gate)
+        {
+            FanCurveStorage.SaveForegroundBindings(bindings);
+            _foregroundFanBindingsCache = null;
+        }
+    }
     private void FanWriteFailed()
     {
         _fanWriteFailed = true;

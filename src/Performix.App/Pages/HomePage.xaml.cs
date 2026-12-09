@@ -1,4 +1,5 @@
 using Microsoft.UI.Composition;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -24,13 +25,21 @@ namespace Predex.WinUI.Pages
     /// </summary>
     public sealed partial class HomePage : Page
     {
-        private static readonly TimeSpan FadeInDuration = TimeSpan.FromMilliseconds(160);
+        private static readonly TimeSpan FadeInDuration = TimeSpan.FromMilliseconds(150);
         private static readonly TimeSpan FadeOutDuration = TimeSpan.FromMilliseconds(100);
+        private const int StaggerStepMs = 30;
+        private const float SlideOffsetDip = -4f;
+
+        private readonly DispatcherQueue _dispatcher;
+        private bool _sectionTranslationReady;
+        private bool _collapseInProgress;
+        private int _densityAnimId;
 
         public MainViewModel ViewModel => App.CurrentShell!.ViewModel;
 
         public HomePage()
         {
+            _dispatcher = DispatcherQueue.GetForCurrentThread();
             InitializeComponent();
             Loaded += OnLoaded;
             Unloaded += OnUnloaded;
@@ -73,6 +82,8 @@ namespace Predex.WinUI.Pages
 
         private void OnUnloaded(object sender, RoutedEventArgs e)
         {
+            _densityAnimId++;
+            _collapseInProgress = false;
             ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
             Predex.WinUI.Services.AppearanceService.UiPanelsChanged -= OnUiPanelsChanged;
             TelemetryCoordinator.SnapshotAvailable -= OnTelemetrySnapshot;
@@ -81,7 +92,11 @@ namespace Predex.WinUI.Pages
         }
 
         // ── Personalisation → Interface (the four panel switches) ────────────────
-        private void OnUiPanelsChanged(object? sender, EventArgs e) => ApplyInterfacePanels();
+        private void OnUiPanelsChanged(object? sender, EventArgs e)
+        {
+            if (_dispatcher.HasThreadAccess) ApplyInterfacePanels();
+            else _dispatcher.TryEnqueue(ApplyInterfacePanels);
+        }
 
         /// <summary>
         /// Shows / hides the four hideable rows. The Settings entry of the widget row is
@@ -100,23 +115,34 @@ namespace Predex.WinUI.Pages
                 Predex.WinUI.Services.UiPanel.WidgetBar);
 
             // All four status-bar fields off means the row would print two bare device labels:
-            // an empty row is not worth 14 DIP (UI-DESIGN-RULES §5), so it leaves with them.
+            // an empty row is not worth 18 DIP (UI-DESIGN-RULES §5), so it leaves with them.
             bool statusFields = Predex.WinUI.Services.AppearanceService.UiPanels.AnyStatusFieldVisible;
 
-            SetRowVisible(TelemetryRow, status && statusFields);
-            SetRowVisible(RuleStatusBar, status && statusFields);
-
-            SetRowVisible(GpuHeaderRow, gpu);
-            SetRowVisible(GpuGroup, gpu);
-            SetRowVisible(RuleGpuBar, gpu);
-
-            SetRowVisible(DisplayGroup, refreshRate);
-            SetRowVisible(RuleRefreshRateBar, refreshRate);
+            SetRowVisible(StatusSection, status && statusFields);
+            SetRowVisible(GpuSection, gpu);
+            SetRowVisible(DisplaySection, refreshRate);
 
             SetRowVisible(EntryLighting, widgets);
             SetRowVisible(EntryOverlay, widgets);
             SetRowVisible(EntryFans, widgets);
             SetRowVisible(EntryTuning, widgets);
+
+            if (widgets)
+            {
+                Grid.SetColumn(EntrySettings, 4);
+                Grid.SetColumnSpan(EntrySettings, 1);
+                EntrySettings.Height = 38;
+                EntrySettingsContent.Orientation = Orientation.Vertical;
+                EntrySettingsContent.Spacing = 2;
+            }
+            else
+            {
+                Grid.SetColumn(EntrySettings, 0);
+                Grid.SetColumnSpan(EntrySettings, 5);
+                EntrySettings.Height = 30;
+                EntrySettingsContent.Orientation = Orientation.Horizontal;
+                EntrySettingsContent.Spacing = 6;
+            }
 
             ApplyStatusBarDemand();
             RenderStatusBar(TelemetryCoordinator.CurrentSnapshot);
@@ -162,7 +188,7 @@ namespace Predex.WinUI.Pages
         private void OnTelemetrySnapshot(TelemetrySnapshot snapshot)
         {
             // SnapshotAvailable is raised on the sampling thread.
-            DispatcherQueue.TryEnqueue(() => RenderStatusBar(snapshot));
+            _dispatcher.TryEnqueue(() => RenderStatusBar(snapshot));
         }
 
         private void RenderStatusBar(TelemetrySnapshot snapshot)
@@ -258,87 +284,159 @@ namespace Predex.WinUI.Pages
         /// <summary>Switches the density state without any animation.</summary>
         public void SetExpandedState(bool expanded)
         {
+            _densityAnimId++;
+            _collapseInProgress = false;
             _isExpanded = expanded;
             VisualStateManager.GoToState(this, expanded ? "Expanded" : "Collapsed", false);
+            ResetSectionVisuals();
         }
 
         /// <summary>
-        /// Collapsed → expanded: reveal the groups, then fade them in so they do not appear
-        /// fully opaque for a frame before the animation starts.
+        /// Collapsed → expanded: reveal all visible sections and stagger them in with
+        /// Opacity + Translation.Y (0 / 30 / 60 / 90 ms, 150 ms each, 240 ms total).
         /// </summary>
         public void PlayExpandContent()
         {
-            foreach (UIElement group in GroupElements())
-                ElementCompositionPreview.GetElementVisual(group).Opacity = 0f;
+            int animId = ++_densityAnimId;
+            bool interruptedCollapse = _collapseInProgress;
+            _collapseInProgress = false;
+            _isExpanded = true;
 
-            SetExpandedState(true);
+            EnsureSectionTranslation();
+            List<UIElement> sections = VisibleSections();
 
-            if (!MotionEnabled())
+            if (!MotionEnabled() || sections.Count == 0)
             {
-                foreach (UIElement group in GroupElements())
-                    ElementCompositionPreview.GetElementVisual(group).Opacity = 1f;
+                VisualStateManager.GoToState(this, "Expanded", false);
+                ResetSectionVisuals();
                 return;
             }
 
-            int index = 0;
-            foreach (UIElement group in GroupElements())
+            if (!interruptedCollapse)
             {
-                Visual visual = ElementCompositionPreview.GetElementVisual(group);
-                Compositor compositor = visual.Compositor;
+                foreach (UIElement section in sections)
+                {
+                    Visual v = ElementCompositionPreview.GetElementVisual(section);
+                    v.Opacity = 0f;
+                    v.Properties.InsertVector3("Translation", new Vector3(0f, SlideOffsetDip, 0f));
+                }
+            }
 
-                // Opacity only. Animating "Offset" here would overwrite each group's
-                // layout offset (they sit below the mode row) and pile them up at the top.
+            VisualStateManager.GoToState(this, "Expanded", false);
+
+            for (int i = 0; i < sections.Count; i++)
+            {
+                Visual visual = ElementCompositionPreview.GetElementVisual(sections[i]);
+                Compositor compositor = visual.Compositor;
+                var ease = compositor.CreateCubicBezierEasingFunction(
+                    new Vector2(0.23f, 1f), new Vector2(0.32f, 1f));
+
+                TimeSpan delay = interruptedCollapse
+                    ? TimeSpan.Zero
+                    : TimeSpan.FromMilliseconds(i * StaggerStepMs);
+
+                // Translation (not Offset): composes additively with StackPanel layout so the
+                // sections stay in flow. When interrupting a collapse, omit keyframe 0 so the
+                // compositor smoothly reverses from the live in-flight opacity & position.
                 var fade = compositor.CreateScalarKeyFrameAnimation();
-                fade.InsertKeyFrame(0f, 0f);
-                fade.InsertKeyFrame(1f, 1f,
-                    compositor.CreateCubicBezierEasingFunction(
-                        new Vector2(0.23f, 1f), new Vector2(0.32f, 1f)));
+                if (!interruptedCollapse) fade.InsertKeyFrame(0f, 0f);
+                fade.InsertKeyFrame(1f, 1f, ease);
                 fade.Duration = FadeInDuration;
-                fade.DelayTime = TimeSpan.FromMilliseconds(60 + (index * 40));
+                fade.DelayTime = delay;
+
+                var slide = compositor.CreateVector3KeyFrameAnimation();
+                if (!interruptedCollapse) slide.InsertKeyFrame(0f, new Vector3(0f, SlideOffsetDip, 0f));
+                slide.InsertKeyFrame(1f, Vector3.Zero, ease);
+                slide.Duration = FadeInDuration;
+                slide.DelayTime = delay;
 
                 visual.StartAnimation("Opacity", fade);
-                index++;
+                visual.StartAnimation("Translation", slide);
             }
         }
 
-        /// <summary>Expanded → collapsed: the content leaves first (100 ms), then the shell shrinks.</summary>
+        /// <summary>Expanded → collapsed: all visible sections leave together (100 ms), then the shell shrinks.</summary>
         public void PlayCollapseContent(Action? onComplete = null)
         {
-            if (!MotionEnabled())
+            int animId = ++_densityAnimId;
+            _isExpanded = false;
+            EnsureSectionTranslation();
+            List<UIElement> sections = VisibleSections();
+
+            if (!MotionEnabled() || sections.Count == 0)
             {
-                SetExpandedState(false);
+                _collapseInProgress = false;
+                VisualStateManager.GoToState(this, "Collapsed", false);
+                ResetSectionVisuals();
                 onComplete?.Invoke();
                 return;
             }
 
-            int pending = 3;
-            foreach (UIElement group in GroupElements())
+            _collapseInProgress = true;
+            int pending = sections.Count;
+            foreach (UIElement section in sections)
             {
-                Visual visual = ElementCompositionPreview.GetElementVisual(group);
+                Visual visual = ElementCompositionPreview.GetElementVisual(section);
                 Compositor compositor = visual.Compositor;
+                var ease = compositor.CreateCubicBezierEasingFunction(
+                    new Vector2(0.23f, 1f), new Vector2(0.32f, 1f));
 
+                // Omit keyframe 0 so interrupting an expand fades down from the live value.
                 var fade = compositor.CreateScalarKeyFrameAnimation();
-                fade.InsertKeyFrame(0f, visual.Opacity);
-                fade.InsertKeyFrame(1f, 0f,
-                    compositor.CreateCubicBezierEasingFunction(
-                        new Vector2(0.23f, 1f), new Vector2(0.32f, 1f)));
+                fade.InsertKeyFrame(1f, 0f, ease);
                 fade.Duration = FadeOutDuration;
+
+                var slide = compositor.CreateVector3KeyFrameAnimation();
+                slide.InsertKeyFrame(1f, new Vector3(0f, SlideOffsetDip, 0f), ease);
+                slide.Duration = FadeOutDuration;
 
                 var batch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
                 visual.StartAnimation("Opacity", fade);
+                visual.StartAnimation("Translation", slide);
                 batch.End();
                 batch.Completed += (_, _) =>
                 {
                     if (--pending > 0) return;
-                    SetExpandedState(false);
-                    foreach (UIElement element in GroupElements())
-                        ElementCompositionPreview.GetElementVisual(element).Opacity = 1f;
+                    if (animId != _densityAnimId) return;
+                    _collapseInProgress = false;
+                    VisualStateManager.GoToState(this, "Collapsed", false);
+                    ResetSectionVisuals();
                     onComplete?.Invoke();
                 };
             }
         }
 
-        private UIElement[] GroupElements() => [GpuGroup, DisplayGroup, EntryGroup];
+        private void EnsureSectionTranslation()
+        {
+            if (_sectionTranslationReady) return;
+            _sectionTranslationReady = true;
+            foreach (UIElement section in AllSections())
+                ElementCompositionPreview.SetIsTranslationEnabled(section, true);
+        }
+
+        private void ResetSectionVisuals()
+        {
+            EnsureSectionTranslation();
+            foreach (UIElement section in AllSections())
+            {
+                Visual visual = ElementCompositionPreview.GetElementVisual(section);
+                visual.Opacity = 1f;
+                visual.Properties.InsertVector3("Translation", Vector3.Zero);
+            }
+        }
+
+        private UIElement[] AllSections() => [StatusSection, GpuSection, DisplaySection, EntrySection];
+
+        private List<UIElement> VisibleSections()
+        {
+            var visible = new List<UIElement>(4);
+            foreach (UIElement section in AllSections())
+            {
+                if (section.Visibility == Visibility.Visible)
+                    visible.Add(section);
+            }
+            return visible;
+        }
 
         private static bool MotionEnabled()
         {
@@ -356,14 +454,20 @@ namespace Predex.WinUI.Pages
 
             // One line of evidence per run: prove CPU and GPU fan come from separate properties
             // (a review flagged "both 4109 RPM" as a possible double binding).
-            if (!_telemetryLogged && e.PropertyName == nameof(MainViewModel.CpuFanText))
-            {
-                _telemetryLogged = true;
-                Predex.WinUI.Services.ShellLog.Write("home",
-                    $"telemetry cpu={ViewModel.CpuTemperatureText}/{ViewModel.CpuFanText} " +
-                    $"gpu={ViewModel.GpuTemperatureText}/{ViewModel.GpuFanText} " +
-                    $"display={ViewModel.ActiveGpuDisplayMode} muxMode={ViewModel.ActiveGpuMuxMode}");
-            }
+            if (_telemetryLogged || e.PropertyName != nameof(MainViewModel.CpuFanText)) return;
+
+            if (_dispatcher.HasThreadAccess) LogTelemetryOnce();
+            else _dispatcher.TryEnqueue(LogTelemetryOnce);
+        }
+
+        private void LogTelemetryOnce()
+        {
+            if (_telemetryLogged) return;
+            _telemetryLogged = true;
+            Predex.WinUI.Services.ShellLog.Write("home",
+                $"telemetry cpu={ViewModel.CpuTemperatureText}/{ViewModel.CpuFanText} " +
+                $"gpu={ViewModel.GpuTemperatureText}/{ViewModel.GpuFanText} " +
+                $"display={ViewModel.ActiveGpuDisplayMode} muxMode={ViewModel.ActiveGpuMuxMode}");
         }
 
         /// <summary>

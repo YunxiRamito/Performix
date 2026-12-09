@@ -46,38 +46,14 @@
       <Setter Property="HorizontalAlignment" Value="Stretch"/>
     </Style>
 
-    <Style x:Key="OverlayLabelStyle" TargetType="TextBlock">
-      <Setter Property="FontSize" Value="12"/>
-      <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}"/>
-      <Setter Property="VerticalAlignment" Value="Center"/>
-      <Setter Property="TextWrapping" Value="Wrap"/>
-      <Setter Property="MaxLines" Value="2"/>
-    </Style>
-
     <!-- Slider / combo rows: the value sits right of the label, 12 SemiBold tabular. -->
     <Style x:Key="OverlayValueStyle" TargetType="TextBlock">
       <Setter Property="FontSize" Value="12"/>
       <Setter Property="FontWeight" Value="SemiBold"/>
-      <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}"/>
+      <Setter Property="Foreground" Value="{ThemeResource PageTextPrimaryBrush}"/>
       <Setter Property="VerticalAlignment" Value="Center"/>
       <Setter Property="HorizontalAlignment" Value="Right"/>
       <Setter Property="Typography.NumeralAlignment" Value="Tabular"/>
-    </Style>
-
-    <Style x:Key="OverlayComboStyle" TargetType="ComboBox">
-      <Setter Property="Height" Value="30"/>
-      <Setter Property="CornerRadius" Value="4"/>
-      <Setter Property="FontSize" Value="11"/>
-      <Setter Property="HorizontalAlignment" Value="Stretch"/>
-      <Setter Property="VerticalAlignment" Value="Center"/>
-    </Style>
-
-    <Style x:Key="OverlaySwitchStyle" TargetType="ToggleSwitch">
-      <Setter Property="MinWidth" Value="0"/>
-      <Setter Property="FontSize" Value="11"/>
-      <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}"/>
-      <Setter Property="HorizontalAlignment" Value="Right"/>
-      <Setter Property="VerticalAlignment" Value="Center"/>
     </Style>
 
     <Style x:Key="OverlaySliderStyle" TargetType="Slider">
@@ -85,21 +61,12 @@
       <Setter Property="FontSize" Value="11"/>
       <Setter Property="HorizontalAlignment" Value="Stretch"/>
     </Style>
-
-    <Style x:Key="OverlayCaptionStyle" TargetType="TextBlock">
-      <Setter Property="FontSize" Value="11"/>
-      <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}"/>
-      <Setter Property="TextWrapping" Value="Wrap"/>
-    </Style>
   </Page.Resources>
 
-  <ScrollViewer Padding="12,10,12,12"
+  <ScrollViewer Padding="12,12,12,12"
                 HorizontalScrollBarVisibility="Disabled"
                 VerticalScrollBarVisibility="Auto">
-    <StackPanel Spacing="12" MaxWidth="640" HorizontalAlignment="Stretch">
-
-      <!-- No page subtitle: the shell title bar already names the page
-           (docs\UI-DESIGN-RULES.md §7 — no description text used to fill a layout). -->
+    <StackPanel Spacing="8" MaxWidth="640" HorizontalAlignment="Stretch">
 
       <!-- ═══════════════════════════════════════════════════════════════════
            OVERLAY METRIC SLOTS (first: this is what the page is for)
@@ -111,8 +78,8 @@
                        Style="{StaticResource SectionTitleStyle}"
                        VerticalAlignment="Center"/>
             <Button x:Name="BtnAddOverlaySlot" Content="{x:Bind local:Loc.T('Add Slot')}"
-                    HorizontalAlignment="Right" Height="28" Padding="8,0" FontSize="11"
-                    CornerRadius="4"
+                    HorizontalAlignment="Right" Height="28" Padding="10,0" FontSize="11"
+                    CornerRadius="{ThemeResource AppControlCornerRadius}"
                     AutomationProperties.AutomationId="BtnAddOverlaySlot"
                     AutomationProperties.Name="{x:Bind local:Loc.T('Add Slot')}"
                     Click="AddSlot_Click"/>
@@ -120,7 +87,7 @@
 
           <TextBlock x:Name="SlotEmptyHint"
                      Text="{x:Bind local:Loc.T('No overlay slots configured. Click + Add Slot to add metrics.')}"
-                     Style="{StaticResource OverlayCaptionStyle}"
+                     Style="{StaticResource SettingHintStyle}"
                      Margin="0,8,0,8"
                      Visibility="Collapsed"/>
 
@@ -144,9 +111,9 @@
               <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
             <TextBlock Text="{x:Bind local:Loc.T('Enable Metrics Overlay')}"
-                       Style="{StaticResource OverlayLabelStyle}"/>
+                       Style="{StaticResource SettingLabelStyle}"/>
             <ToggleSwitch x:Name="ChkEnableOverlay" Grid.Column="1"
-                          Style="{StaticResource OverlaySwitchStyle}"
+                          Style="{StaticResource SettingSwitchStyle}"
                           OnContent="{x:Bind local:Loc.T('On')}"
                           OffContent="{x:Bind local:Loc.T('Off')}"
                           AutomationProperties.AutomationId="ChkEnableOverlay"
@@ -161,9 +128,9 @@
               <ColumnDefinition Width="132"/>
             </Grid.ColumnDefinitions>
             <TextBlock Text="{x:Bind local:Loc.T('Theme')}"
-                       Style="{StaticResource OverlayLabelStyle}"/>
+                       Style="{StaticResource SettingLabelStyle}"/>
             <ComboBox x:Name="CmbOverlayTheme" Grid.Column="1"
-                      Style="{StaticResource OverlayComboStyle}"
+                      Style="{StaticResource SettingComboStyle}"
                       AutomationProperties.AutomationId="CmbOverlayTheme"
                       AutomationProperties.Name="{x:Bind local:Loc.T('Theme')}"
                       SelectionChanged="OverlayTheme_SelectionChanged">
@@ -180,7 +147,7 @@
                 <ColumnDefinition Width="Auto"/>
               </Grid.ColumnDefinitions>
               <TextBlock Text="{x:Bind local:Loc.T('HUD Scale')}"
-                         Style="{StaticResource OverlayLabelStyle}"/>
+                         Style="{StaticResource SettingLabelStyle}"/>
               <TextBlock x:Name="LabelHudScale" Grid.Column="1" Text="100%"
                          Style="{StaticResource OverlayValueStyle}"
                          AutomationProperties.AutomationId="LabelHudScale"/>
@@ -200,7 +167,7 @@
                 <ColumnDefinition Width="Auto"/>
               </Grid.ColumnDefinitions>
               <TextBlock Text="{x:Bind local:Loc.T('Background Opacity')}"
-                         Style="{StaticResource OverlayLabelStyle}"/>
+                         Style="{StaticResource SettingLabelStyle}"/>
               <TextBlock x:Name="LabelOpacity" Grid.Column="1" Text="100%"
                          Style="{StaticResource OverlayValueStyle}"
                          AutomationProperties.AutomationId="LabelOpacity"/>
@@ -220,7 +187,7 @@
                 <ColumnDefinition Width="Auto"/>
               </Grid.ColumnDefinitions>
               <TextBlock Text="{x:Bind local:Loc.T('Text Opacity')}"
-                         Style="{StaticResource OverlayLabelStyle}"/>
+                         Style="{StaticResource SettingLabelStyle}"/>
               <TextBlock x:Name="LabelTextOpacity" Grid.Column="1" Text="100%"
                          Style="{StaticResource OverlayValueStyle}"
                          AutomationProperties.AutomationId="LabelTextOpacity"/>
@@ -232,23 +199,16 @@
                     ValueChanged="TextOpacity_ValueChanged"/>
           </StackPanel>
 
-          <!-- ── Refresh interval (read-only) ────────────────────────────────
-               The WPF MetricsWindow has no refresh-interval control and OverlayConfig has
-               no such field: the overlay is repainted from PreySense.Core's
-               TelemetryCoordinator, whose master timer is fixed at 1 s (see
-               TelemetryCoordinator.cs: MasterTimer = new(1000), MinDemandPollIntervalSeconds
-               = 1.0). Showing the real value read-only is honest; a slider here would write
-               a setting that nothing reads. Both Core and the Overlay project are outside
-               this stage's write scope. -->
+          <!-- ── Refresh interval (read-only) ──────────────────────────────── -->
           <Grid Style="{StaticResource OverlayRowStyle}" Margin="0,4,0,0">
             <Grid.ColumnDefinitions>
               <ColumnDefinition Width="*"/>
               <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
             <TextBlock Text="{x:Bind local:Loc.T('Refresh interval')}"
-                       Style="{StaticResource OverlayLabelStyle}"/>
+                       Style="{StaticResource SettingLabelStyle}"/>
             <TextBlock Grid.Column="1" Text="{x:Bind local:Loc.T('1 s (fixed)')}"
-                       FontSize="11" Foreground="{StaticResource TextMutedBrush}"
+                       FontSize="11" Foreground="{ThemeResource TileTextMutedBrush}"
                        VerticalAlignment="Center"
                        ToolTipService.ToolTip="{x:Bind local:Loc.T('Fixed by the telemetry coordinator: the overlay samples once per second.')}"
                        AutomationProperties.AutomationId="TxtOverlayRefresh"/>
@@ -271,9 +231,9 @@
               <ColumnDefinition Width="132"/>
             </Grid.ColumnDefinitions>
             <TextBlock Text="{x:Bind local:Loc.T('Horizontal Position')}"
-                       Style="{StaticResource OverlayLabelStyle}"/>
+                       Style="{StaticResource SettingLabelStyle}"/>
             <ComboBox x:Name="CmbHorizontalPos" Grid.Column="1"
-                      Style="{StaticResource OverlayComboStyle}"
+                      Style="{StaticResource SettingComboStyle}"
                       AutomationProperties.AutomationId="CmbHorizontalPos"
                       AutomationProperties.Name="{x:Bind local:Loc.T('Horizontal Position')}"
                       SelectionChanged="Position_SelectionChanged">
@@ -289,9 +249,9 @@
               <ColumnDefinition Width="132"/>
             </Grid.ColumnDefinitions>
             <TextBlock Text="{x:Bind local:Loc.T('Vertical Position')}"
-                       Style="{StaticResource OverlayLabelStyle}"/>
+                       Style="{StaticResource SettingLabelStyle}"/>
             <ComboBox x:Name="CmbVerticalPos" Grid.Column="1"
-                      Style="{StaticResource OverlayComboStyle}"
+                      Style="{StaticResource SettingComboStyle}"
                       AutomationProperties.AutomationId="CmbVerticalPos"
                       AutomationProperties.Name="{x:Bind local:Loc.T('Vertical Position')}"
                       SelectionChanged="Position_SelectionChanged">
@@ -307,9 +267,9 @@
               <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
             <TextBlock Text="{x:Bind local:Loc.T('Show FPS')}"
-                       Style="{StaticResource OverlayLabelStyle}"/>
+                       Style="{StaticResource SettingLabelStyle}"/>
             <ToggleSwitch x:Name="ChkShowFps" Grid.Column="1"
-                          Style="{StaticResource OverlaySwitchStyle}"
+                          Style="{StaticResource SettingSwitchStyle}"
                           OnContent="{x:Bind local:Loc.T('On')}"
                           OffContent="{x:Bind local:Loc.T('Off')}"
                           AutomationProperties.AutomationId="ChkShowFps"
@@ -320,7 +280,7 @@
       </Border>
 
       <!-- Inline error line (a failed config write must not open a dialog from a page). -->
-      <TextBlock x:Name="ErrorText" FontSize="11" Foreground="#FFFF6B6B"
+      <TextBlock x:Name="ErrorText" FontSize="11" Foreground="{ThemeResource DangerTextBrush}"
                  TextWrapping="Wrap" Visibility="Collapsed"
                  AutomationProperties.AutomationId="TxtOverlayError"/>
     </StackPanel>

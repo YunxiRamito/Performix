@@ -9,10 +9,10 @@ public sealed class CpuSchedulingTests
     [TestMethod]
     public void ApplyArgumentsUseTheProbedGuidsAndSetactive()
     {
-        var values = CpuScheduling.CpuScheduleValues.Default(95, 2, 30, 100, 100);
+        var values = CpuScheduling.CpuScheduleValues.Default(95, 2, 30, 100, 100, 4400);
         var ac = CpuScheduling.BuildApplyArguments(values, ac: true).ToArray();
 
-        Assert.HasCount(6, ac);
+        Assert.HasCount(7, ac);
         CollectionAssert.AreEqual(
             new[] { "/setacvalueindex", "SCHEME_CURRENT", "SUB_PROCESSOR", "bc5038f7-23e0-4960-96da-33abaf5935ec", "95" },
             ac[0]);
@@ -21,7 +21,9 @@ public sealed class CpuSchedulingTests
         Assert.AreEqual("36687f9e-e3a5-4dbf-b1dc-15eb381c6863", ac[2][3]);
         Assert.AreEqual("0cc5b647-c1df-4637-891a-dec35c318583", ac[3][3]);
         Assert.AreEqual("ea062031-0e34-4ff1-9b6d-eb1059334028", ac[4][3]);
-        CollectionAssert.AreEqual(new[] { "/setactive", "SCHEME_CURRENT" }, ac[5]);
+        Assert.AreEqual("75b0ae3f-bce9-45a7-8c89-c9611c25e100", ac[5][3]);
+        Assert.AreEqual("4400", ac[5][4]);
+        CollectionAssert.AreEqual(new[] { "/setactive", "SCHEME_CURRENT" }, ac[6]);
     }
 
     [TestMethod]
@@ -42,6 +44,12 @@ public sealed class CpuSchedulingTests
         Assert.AreEqual(0, values.Epp);
         Assert.AreEqual(100, values.CoreParkingMin);
         Assert.AreEqual(0, values.CoreParkingMax);
+        Assert.AreEqual(0, values.MaxFrequencyMhz);
+
+        var clampedHigh = new CpuScheduling.CpuScheduleValues(100, 2, 0, 100, 100, 9999).Clamp();
+        Assert.AreEqual(8000, clampedHigh.MaxFrequencyMhz);
+        var clampedLow = new CpuScheduling.CpuScheduleValues(100, 2, 0, 100, 100, -100).Clamp();
+        Assert.AreEqual(0, clampedLow.MaxFrequencyMhz);
     }
 
     [TestMethod]
@@ -62,6 +70,8 @@ public sealed class CpuSchedulingTests
         Assert.AreEqual("bc5038f7-23e0-4960-96da-33abaf5935ec", CpuScheduling.MaxProcessorState.Guid.ToString());
         Assert.AreEqual("be337238-0d82-4146-a960-4f3749d470c7", CpuScheduling.BoostMode.Guid.ToString());
         Assert.AreEqual("36687f9e-e3a5-4dbf-b1dc-15eb381c6863", CpuScheduling.Epp.Guid.ToString());
+        Assert.AreEqual("75b0ae3f-bce9-45a7-8c89-c9611c25e100", CpuScheduling.MaxProcessorFrequency.Guid.ToString());
+        Assert.AreEqual("893dee8e-2bef-41e0-89c6-b55d0929964c", CpuScheduling.MinProcessorState.Guid.ToString());
         Assert.AreEqual("54533251-82be-4824-96c1-47b60b740d00", CpuScheduling.SubProcessorGuid);
     }
 }

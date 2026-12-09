@@ -25,14 +25,16 @@ using Microsoft.UI.Xaml.Media;
 using Predex.WinUI.Services;
 using PreySense.Core.Configuration;
 using PreySense.Frontend.Services;
+using PreySense.Frontend.ViewModels;
 using PreySense.Overlay;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Windows.UI;
 
 namespace Predex.WinUI.Pages
 {
-    public sealed partial class OverlayPage : Page
+    public sealed partial class OverlayPage : Page, IPredexPage
     {
         // ── Metric catalogue (same ids/labels as MetricsWindow.xaml.cs) ─────────
         private sealed class MetricChoice
@@ -81,9 +83,22 @@ namespace Predex.WinUI.Pages
         private readonly List<OverlaySlotConfig> _slots = new();
         private bool _loading = true;
 
+        public MainViewModel? Vm
+        {
+            set
+            {
+                if (value is null)
+                {
+                    try { Bindings.StopTracking(); } catch { }
+                }
+            }
+        }
+
         public OverlayPage()
         {
             InitializeComponent();
+            Loaded += OnLoaded;
+            Unloaded += OnUnloaded;
             try
             {
                 LoadSettings();
@@ -106,6 +121,29 @@ namespace Predex.WinUI.Pages
                 $"pos={AppConfig.GetString("overlay_pos_horizontal", "Left")}/{AppConfig.GetString("overlay_pos_vertical", "Top")} " +
                 $"showFps={AppConfig.Get("overlay_show_fps", 1) == 1}");
         }
+
+        private void OnLoaded(object sender, RoutedEventArgs e)
+        {
+            LocalizationService.LanguageChanged -= OnLanguageChanged;
+            LocalizationService.LanguageChanged += OnLanguageChanged;
+            ActualThemeChanged -= OnActualThemeChanged;
+            ActualThemeChanged += OnActualThemeChanged;
+        }
+
+        private void OnUnloaded(object sender, RoutedEventArgs e)
+        {
+            LocalizationService.LanguageChanged -= OnLanguageChanged;
+            ActualThemeChanged -= OnActualThemeChanged;
+        }
+
+        private void OnLanguageChanged(object? sender, EventArgs e)
+        {
+            Bindings.Update();
+            BuildSlots();
+        }
+
+        private void OnActualThemeChanged(FrameworkElement sender, object args)
+            => BuildSlots();
 
         private static bool SafeIsOverlay()
         {
@@ -208,21 +246,25 @@ namespace Predex.WinUI.Pages
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
+            CornerRadius controlRadius = ControlCornerRadius();
+
             var title = new TextBlock
             {
                 Text = LocalizationService.Format("Slot #{0}", index + 1),
                 FontSize = 11,
-                Foreground = Brush("TextSecondaryBrush"),
+                Foreground = AppearanceService.ResolveThemeBrush(
+                    this, "PageTextSecondaryBrush", Color.FromArgb(0xFF, 0xA8, 0xA8, 0xBC)),
                 VerticalAlignment = VerticalAlignment.Center,
             };
             header.Children.Add(title);
 
             var graph = new ToggleSwitch
             {
+                Style = Application.Current?.Resources.TryGetValue("SettingSwitchStyle", out object? swStyle) == true
+                    && swStyle is Style switchStyle ? switchStyle : null,
                 IsOn = slot.ShowGraph,
                 MinWidth = 0,
                 FontSize = 11,
-                Foreground = Brush("TextSecondaryBrush"),
                 OnContent = Loc.T("Graph"),
                 OffContent = Loc.T("Graph"),
                 VerticalAlignment = VerticalAlignment.Center,
@@ -245,7 +287,7 @@ namespace Predex.WinUI.Pages
                 Height = 28,
                 Padding = new Thickness(0),
                 FontSize = 14,
-                CornerRadius = new CornerRadius(4),
+                CornerRadius = controlRadius,
                 VerticalAlignment = VerticalAlignment.Center,
             };
             AutomationProperties.SetAutomationId(remove, $"BtnRemoveSlot{index + 1}");
@@ -277,14 +319,15 @@ namespace Predex.WinUI.Pages
             {
                 Text = tag,
                 FontSize = 11,
-                Foreground = Brush("TextMutedBrush"),
+                Foreground = AppearanceService.ResolveThemeBrush(
+                    this, "TileTextMutedBrush", Color.FromArgb(0xFF, 0x7C, 0x7C, 0x90)),
                 VerticalAlignment = VerticalAlignment.Center,
             });
 
             var combo = new ComboBox
             {
                 Height = 30,
-                CornerRadius = new CornerRadius(4),
+                CornerRadius = ControlCornerRadius(),
                 FontSize = 11,
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 VerticalAlignment = VerticalAlignment.Center,
@@ -461,18 +504,19 @@ namespace Predex.WinUI.Pages
             ShellLog.Write("overlay", $"ERROR {message}");
         }
 
-        private static Border Hairline() => new()
+        private Border Hairline() => new()
         {
             Height = 1,
             Margin = new Thickness(0, 0, 0, 0),
-            Background = Brush("BorderSubtleBrush"),
+            Background = AppearanceService.ResolveThemeBrush(
+                this, "BorderSubtleBrush", Color.FromArgb(0x20, 0xFF, 0xFF, 0xFF)),
             HorizontalAlignment = HorizontalAlignment.Stretch,
         };
 
-        /// <summary>Resolves a brush from the app resources; a missing token must not throw.</summary>
-        private static Brush Brush(string key) =>
-            Application.Current.Resources.TryGetValue(key, out object? value) && value is Brush brush
-                ? brush
-                : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        private static CornerRadius ControlCornerRadius()
+            => Application.Current?.Resources.TryGetValue("AppControlCornerRadius", out object? value) == true
+               && value is CornerRadius radius
+                ? radius
+                : new CornerRadius(4);
     }
 }

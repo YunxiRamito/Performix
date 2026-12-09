@@ -193,6 +193,11 @@ public class FanModeRuntimeTests
             TelemetryCoordinator.Poll();
             Assert.AreEqual(1, samples);
             CollectionAssert.AreEqual(new[] { "curve:50/50" }, hardware.Calls);
+            Select(vm, FanControlMode.Curve);
+            Run(vm, "UpdateFanDemand");
+            Assert.AreEqual(TelemetryMetrics.Temperatures, TelemetryCoordinator.RequestedMetrics);
+            TelemetryCoordinator.Poll();
+            Assert.AreEqual(2, samples);
             Select(vm, FanControlMode.Max);
             Run(vm, "UpdateFanDemand");
             Assert.AreEqual(TelemetryMetrics.None, TelemetryCoordinator.RequestedMetrics);

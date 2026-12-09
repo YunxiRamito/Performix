@@ -199,8 +199,8 @@ public static class FanCurveStorage
                 ClosedLoopIntervalMs: 1000);
             profile.Curve = new ContinuousFanCurve
             {
-                CpuCurve = GHelperCurveFrom(fanMode.CurveCpuTemps, fanMode.CurveCpuDuties, mode),
-                GpuCurve = GHelperCurveFrom(fanMode.CurveGpuTemps, fanMode.CurveGpuDuties, mode),
+                CpuCurve = GHelperCurveFrom(fanMode.CurveCpuTemps, fanMode.CurveCpuDuties, mode, isGpu: false),
+                GpuCurve = GHelperCurveFrom(fanMode.CurveGpuTemps, fanMode.CurveGpuDuties, mode, isGpu: true),
                 RampUpPercentPerSecond = fanMode.CurveRampUpPercentPerSecond,
                 RampDownPercentPerSecond = fanMode.CurveRampDownPercentPerSecond,
                 HysteresisCelsius = fanMode.CurveHysteresisCelsius
@@ -218,12 +218,19 @@ public static class FanCurveStorage
     }
 
     /// <summary>Builds an 8-point GHelper curve from stored arrays, falling back to the mode default.</summary>
-    private static GHelperFanCurve GHelperCurveFrom(int[]? temps, int[]? duties, byte mode)
+    private static GHelperFanCurve GHelperCurveFrom(int[]? temps, int[]? duties, byte mode, bool isGpu)
     {
         var curve = GHelperFanCurve.Default(mode);
-        if (temps is { Length: GHelperFanCurve.PointCount }) curve.Temps = GHelperFanCurve.FixTemperatures(temps);
-        if (duties is { Length: GHelperFanCurve.PointCount }) curve.Duties = GHelperFanCurve.FixDuties(duties);
-        if (temps is { Length: GHelperFanCurve.PointCount }) curve.GpuTemps = GHelperFanCurve.FixTemperatures(temps);
+        if (isGpu)
+        {
+            if (temps is { Length: GHelperFanCurve.PointCount }) curve.GpuTemps = GHelperFanCurve.FixTemperatures(temps);
+            if (duties is { Length: GHelperFanCurve.PointCount }) curve.GpuDuties = GHelperFanCurve.FixDuties(duties);
+        }
+        else
+        {
+            if (temps is { Length: GHelperFanCurve.PointCount }) curve.Temps = GHelperFanCurve.FixTemperatures(temps);
+            if (duties is { Length: GHelperFanCurve.PointCount }) curve.Duties = GHelperFanCurve.FixDuties(duties);
+        }
         return curve;
     }
 
@@ -266,7 +273,7 @@ public static class FanCurveStorage
     public static FanControlMode DecodeControlMode(int? saved, bool legacyEnabled, bool legacyMax, int? legacyGlobalMode)
     {
         if (saved.HasValue)
-            return saved.Value is >= 0 and <= 2 ? (FanControlMode)saved.Value : FanControlMode.Auto;
+            return saved.Value is >= 0 and <= 3 ? (FanControlMode)saved.Value : FanControlMode.Auto;
         if (legacyGlobalMode == 0 || !legacyEnabled) return FanControlMode.Auto;
         return legacyMax ? FanControlMode.Max : FanControlMode.Custom;
     }

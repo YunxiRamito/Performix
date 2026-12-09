@@ -78,6 +78,10 @@ namespace Predex.WinUI.Controls
             nameof(DotFillBrush), typeof(Brush), typeof(FanCurveCanvas),
             new PropertyMetadata(null, OnVisualPropertyChanged));
 
+        public static readonly DependencyProperty CurrentTemperatureProperty = DependencyProperty.Register(
+            nameof(CurrentTemperature), typeof(double), typeof(FanCurveCanvas),
+            new PropertyMetadata(0.0, OnLiveTemperatureChanged));
+
         /// <summary>8 temperatures in °C (20..110, strictly increasing, ≥6 °C apart). Not copied.</summary>
         public int[]? Temperatures
         {
@@ -131,6 +135,13 @@ namespace Predex.WinUI.Controls
             set => SetValue(DotFillBrushProperty, value);
         }
 
+        /// <summary>Live sensor temperature in °C (20..110 shows the vertical indicator + live dot).</summary>
+        public double CurrentTemperature
+        {
+            get => (double)GetValue(CurrentTemperatureProperty);
+            set => SetValue(CurrentTemperatureProperty, value);
+        }
+
         private int _selectedIndex = -1;
 
         /// <summary>-1 = nothing selected. Dragging a point selects it.</summary>
@@ -169,7 +180,12 @@ namespace Predex.WinUI.Controls
         private readonly List<Line> _gridLines = new();
         private readonly List<TextBlock> _labels = new();
         private readonly List<Ellipse> _dots = new();
+        private Polygon? _areaPolygon;
         private Polyline? _polyline;
+        private Ellipse? _hoverHalo;
+        private Line? _liveLine;
+        private Ellipse? _liveHalo;
+        private Ellipse? _liveDot;
 
         private double _builtWidth = double.NaN;
         private double _builtHeight = double.NaN;
@@ -177,8 +193,10 @@ namespace Predex.WinUI.Controls
 
         private Pointer? _dragPointer;
         private int _dragIndex = -1;
+        private int _hoverIndex = -1;
 
-        private static readonly Brush FallbackAccent = new SolidColorBrush(Color.FromArgb(0xFF, 0x3B, 0x82, 0xF6));
+        private static readonly Color FallbackAccentColor = Color.FromArgb(0xFF, 0x3B, 0x82, 0xF6);
+        private static readonly Brush FallbackAccent = new SolidColorBrush(FallbackAccentColor);
         private static readonly Brush FallbackGrid = new SolidColorBrush(Color.FromArgb(0x33, 0xFF, 0xFF, 0xFF));
         private static readonly Brush FallbackLabel = new SolidColorBrush(Color.FromArgb(0xFF, 0x7C, 0x7C, 0x90));
         private static readonly Brush FallbackDotFill = new SolidColorBrush(Color.FromArgb(0xFF, 0x0A, 0x0A, 0x12));
@@ -191,13 +209,23 @@ namespace Predex.WinUI.Controls
 
             SizeChanged += (_, _) => Redraw();
             Loaded += (_, _) => Redraw();
+            ActualThemeChanged += (_, _) => RefreshVisuals();
+            IsEnabledChanged += (_, _) => UpdateGeometry();
 
             PointerPressed += OnPointerPressed;
             PointerMoved += OnPointerMoved;
             PointerReleased += OnPointerReleased;
             PointerCaptureLost += OnPointerCaptureLost;
             PointerCanceled += OnPointerCanceled;
+            PointerExited += OnPointerExited;
             KeyDown += OnKeyDown;
+        }
+
+        /// <summary>Rebuilds visual brushes/layers cleanly after theme or accent changes.</summary>
+        public void RefreshVisuals()
+        {
+            _builtCount = -1;
+            Redraw();
         }
 
         private static void OnVisualPropertyChanged(DependencyObject sender, DependencyPropertyChangedEventArgs args)
@@ -205,6 +233,11 @@ namespace Predex.WinUI.Controls
             var control = (FanCurveCanvas)sender;
             control._builtCount = -1;   // brushes/count may have changed → rebuild the child tree
             control.Redraw();
+        }
+
+        private static void OnLiveTemperatureChanged(DependencyObject sender, DependencyPropertyChangedEventArgs args)
+        {
+            ((FanCurveCanvas)sender).UpdateLiveIndicator();
         }
 
         private int PointCount => Temperatures is { } t && Duties is { } d ? Math.Min(t.Length, d.Length) : 0;
@@ -231,6 +264,7 @@ namespace Predex.WinUI.Controls
 
             _dragPointer = e.Pointer;
             _dragIndex = index;
+            _hoverIndex = index;
             SelectedIndex = index;
             CapturePointer(e.Pointer);        // keeps the stream even when the pointer leaves the plot
             ApplyPoint(point.Position);
@@ -239,22 +273,54 @@ namespace Predex.WinUI.Controls
 
         private void OnPointerMoved(object sender, PointerRoutedEventArgs e)
         {
-            if (_dragIndex < 0 || _dragPointer is null || e.Pointer.PointerId != _dragPointer.PointerId) return;
-            ApplyPoint(e.GetCurrentPoint(this).Position);
-            e.Handled = true;
+            if (_dragIndex >= 0 && _dragPointer is not null && e.Pointer.PointerId == _dragPointer.PointerId)
+            {
+                ApplyPoint(e.GetCurrentPoint(this).Position);
+                e.Handled = true;
+                return;
+            }
+
+            if (!IsEnabled) return;
+            Point pos = e.GetCurrentPoint(this).Position;
+            int hovered = FanCurveMath.NearestPoint(
+                Temperatures, Duties, pos.X, pos.Y, ActualWidth, ActualHeight, HitTolerance);
+            if (hovered != _hoverIndex)
+            {
+                _hoverIndex = hovered;
+                UpdateHoverHalo();
+            }
+        }
+
+        private void OnPointerExited(object sender, PointerRoutedEventArgs e)
+        {
+            if (_dragIndex >= 0 || _hoverIndex == -1) return;
+            _hoverIndex = -1;
+            UpdateHoverHalo();
         }
 
         private void OnPointerReleased(object sender, PointerRoutedEventArgs e)
         {
             if (_dragIndex < 0 || _dragPointer is null || e.Pointer.PointerId != _dragPointer.PointerId) return;
+            Point pos = e.GetCurrentPoint(this).Position;
             ReleasePointerCapture(e.Pointer);
+            _hoverIndex = IsEnabled
+                ? FanCurveMath.NearestPoint(Temperatures, Duties, pos.X, pos.Y, ActualWidth, ActualHeight, HitTolerance)
+                : -1;
             EndDrag();
             e.Handled = true;
         }
 
-        private void OnPointerCaptureLost(object sender, PointerRoutedEventArgs e) => EndDrag();
+        private void OnPointerCaptureLost(object sender, PointerRoutedEventArgs e)
+        {
+            _hoverIndex = -1;
+            EndDrag();
+        }
 
-        private void OnPointerCanceled(object sender, PointerRoutedEventArgs e) => EndDrag();
+        private void OnPointerCanceled(object sender, PointerRoutedEventArgs e)
+        {
+            _hoverIndex = -1;
+            EndDrag();
+        }
 
         private void ApplyPoint(Point position)
         {
@@ -332,7 +398,12 @@ namespace Predex.WinUI.Controls
                 _gridLines.Clear();
                 _labels.Clear();
                 _dots.Clear();
+                _areaPolygon = null;
                 _polyline = null;
+                _hoverHalo = null;
+                _liveLine = null;
+                _liveHalo = null;
+                _liveDot = null;
                 _builtCount = -1;
                 return;
             }
@@ -358,7 +429,12 @@ namespace Predex.WinUI.Controls
             _gridLines.Clear();
             _labels.Clear();
             _dots.Clear();
+            _areaPolygon = null;
             _polyline = null;
+            _hoverHalo = null;
+            _liveLine = null;
+            _liveHalo = null;
+            _liveDot = null;
 
             Brush grid = GridBrush ?? FallbackGrid;
             Brush label = LabelBrush ?? FallbackLabel;
@@ -378,7 +454,7 @@ namespace Predex.WinUI.Controls
 
                 // 11 px text: label 0/50/100 only, 25/75 stay unlabelled or they collide.
                 if (percent % 50 != 0) continue;
-                AddLabel($"{percent}%", left - 30, y - 8, label);
+                AddLabel($"{percent}%", 0, Math.Max(2, y - 7), label, Math.Max(24, left - 6), TextAlignment.Right);
             }
 
             foreach (int celsius in XGridCelsius)
@@ -391,8 +467,25 @@ namespace Predex.WinUI.Controls
                 };
                 _plot.Children.Add(line);
                 _gridLines.Add(line);
-                AddLabel($"{celsius}°", x - 8, top + plotHeight + 4, label);
+                AddLabel($"{celsius}°", x - 14, top + plotHeight + 4, label, 28, TextAlignment.Center);
             }
+
+            _areaPolygon = new Polygon
+            {
+                Points = new PointCollection(),
+                IsHitTestVisible = false
+            };
+            _plot.Children.Add(_areaPolygon);
+
+            _liveLine = new Line
+            {
+                X1 = left, X2 = left, Y1 = top, Y2 = top + plotHeight,
+                StrokeThickness = 1,
+                StrokeDashArray = new DoubleCollection { 3, 3 },
+                IsHitTestVisible = false,
+                Visibility = Visibility.Collapsed
+            };
+            _plot.Children.Add(_liveLine);
 
             var polyline = new Polyline
             {
@@ -403,6 +496,31 @@ namespace Predex.WinUI.Controls
             };
             _plot.Children.Add(polyline);
             _polyline = polyline;
+
+            _liveHalo = new Ellipse
+            {
+                Width = 12, Height = 12,
+                IsHitTestVisible = false,
+                Visibility = Visibility.Collapsed
+            };
+            _plot.Children.Add(_liveHalo);
+
+            _liveDot = new Ellipse
+            {
+                Width = 6, Height = 6,
+                StrokeThickness = 1,
+                IsHitTestVisible = false,
+                Visibility = Visibility.Collapsed
+            };
+            _plot.Children.Add(_liveDot);
+
+            _hoverHalo = new Ellipse
+            {
+                StrokeThickness = 1,
+                IsHitTestVisible = false,
+                Visibility = Visibility.Collapsed
+            };
+            _plot.Children.Add(_hoverHalo);
 
             for (int i = 0; i < count; i++)
             {
@@ -421,13 +539,15 @@ namespace Predex.WinUI.Controls
             _builtCount = count;
         }
 
-        private void AddLabel(string text, double x, double y, Brush brush)
+        private void AddLabel(string text, double x, double y, Brush brush, double labelWidth, TextAlignment alignment)
         {
             var label = new TextBlock
             {
                 Text = text,
                 FontSize = AxisFontSize,
                 Foreground = brush,
+                Width = labelWidth,
+                TextAlignment = alignment,
                 IsHitTestVisible = false
             };
             Canvas.SetLeft(label, Math.Max(0, x));
@@ -436,7 +556,10 @@ namespace Predex.WinUI.Controls
             _labels.Add(label);
         }
 
-        /// <summary>Moves the polyline and the 8 dots to match the current arrays.</summary>
+        private Color ResolveAccentColor(Brush accent)
+            => accent is SolidColorBrush solid ? solid.Color : FallbackAccentColor;
+
+        /// <summary>Moves the area fill, polyline, dots, hover halo and live indicator to match current state.</summary>
         private void UpdateGeometry()
         {
             if (_polyline is null || Temperatures is not { } temps || Duties is not { } duties) return;
@@ -447,17 +570,38 @@ namespace Predex.WinUI.Controls
             if (temps.Length != _dots.Count || duties.Length != _dots.Count) return;
 
             Brush accent = AccentBrush ?? FallbackAccent;
+            Color accentColor = ResolveAccentColor(accent);
             Brush dotFill = DotFillBrush ?? FallbackDotFill;
             var points = _polyline.Points;
+            var areaPoints = _areaPolygon?.Points;
+
+            if (_areaPolygon is not null && areaPoints is not null)
+            {
+                byte fillAlpha = (byte)Math.Round(255 * (IsEnabled ? 0.15 : 0.06));
+                _areaPolygon.Fill = new SolidColorBrush(Color.FromArgb(fillAlpha, accentColor.R, accentColor.G, accentColor.B));
+                areaPoints.Clear();
+            }
+
+            double bottomY = FanCurveMath.DutyToY(0, width, height);
+            double firstX = 0;
+            double lastX = 0;
 
             for (int i = 0; i < _dots.Count; i++)
             {
                 double x = FanCurveMath.TemperatureToX(temps[i], width, height);
                 double y = FanCurveMath.DutyToY(duties[i], width, height);
 
+                if (i == 0)
+                {
+                    firstX = x;
+                    areaPoints?.Add(new Point(firstX, bottomY));
+                }
+                lastX = x;
+
                 var point = new Point(x, y);
                 if (i < points.Count) points[i] = point;
                 else points.Add(point);
+                areaPoints?.Add(point);
 
                 bool selected = i == SelectedIndex;
                 double radius = selected ? SelectedDotRadius : DotRadius;
@@ -470,6 +614,85 @@ namespace Predex.WinUI.Controls
                 Canvas.SetTop(dot, y - radius);
                 ToolTipService.SetToolTip(dot, $"{temps[i]} °C · {duties[i]} %");
             }
+
+            if (_dots.Count > 0)
+                areaPoints?.Add(new Point(lastX, bottomY));
+
+            UpdateHoverHalo();
+            UpdateLiveIndicator();
+        }
+
+        private void UpdateHoverHalo()
+        {
+            if (_hoverHalo is null || Temperatures is not { } temps || Duties is not { } duties) return;
+
+            double width = ActualWidth;
+            double height = ActualHeight;
+            int active = _dragIndex >= 0 ? _dragIndex : _hoverIndex;
+            if (!IsEnabled || width < 40 || height < 40 || active < 0 || active >= Math.Min(temps.Length, duties.Length))
+            {
+                _hoverHalo.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            Brush accent = AccentBrush ?? FallbackAccent;
+            Color accentColor = ResolveAccentColor(accent);
+            double x = FanCurveMath.TemperatureToX(temps[active], width, height);
+            double y = FanCurveMath.DutyToY(duties[active], width, height);
+            double dotRadius = active == SelectedIndex ? SelectedDotRadius : DotRadius;
+            double haloRadius = dotRadius + 4.5;
+
+            _hoverHalo.Width = haloRadius * 2;
+            _hoverHalo.Height = haloRadius * 2;
+            _hoverHalo.Fill = new SolidColorBrush(Color.FromArgb(0x33, accentColor.R, accentColor.G, accentColor.B));
+            _hoverHalo.Stroke = new SolidColorBrush(Color.FromArgb(0x66, accentColor.R, accentColor.G, accentColor.B));
+            Canvas.SetLeft(_hoverHalo, x - haloRadius);
+            Canvas.SetTop(_hoverHalo, y - haloRadius);
+            _hoverHalo.Visibility = Visibility.Visible;
+        }
+
+        private void UpdateLiveIndicator()
+        {
+            if (_liveLine is null || _liveHalo is null || _liveDot is null) return;
+
+            double width = ActualWidth;
+            double height = ActualHeight;
+            double temp = CurrentTemperature;
+            if (width < 40 || height < 40 || PointCount == 0
+                || double.IsNaN(temp) || temp < FanCurveMath.MinTemperature || temp > FanCurveMath.MaxTemperature)
+            {
+                _liveLine.Visibility = Visibility.Collapsed;
+                _liveHalo.Visibility = Visibility.Collapsed;
+                _liveDot.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            Brush accent = AccentBrush ?? FallbackAccent;
+            Color accentColor = ResolveAccentColor(accent);
+            Brush dotFill = DotFillBrush ?? FallbackDotFill;
+
+            var (_, top, _, plotHeight) = FanCurveMath.Plot(width, height);
+            double liveX = FanCurveMath.TemperatureToX(temp, width, height);
+            double liveDuty = FanCurveMath.InterpolateDuty(Temperatures, Duties, temp);
+            double liveY = FanCurveMath.DutyToY(liveDuty, width, height);
+
+            _liveLine.X1 = liveX;
+            _liveLine.X2 = liveX;
+            _liveLine.Y1 = top;
+            _liveLine.Y2 = top + plotHeight;
+            _liveLine.Stroke = new SolidColorBrush(Color.FromArgb(0x73, accentColor.R, accentColor.G, accentColor.B));
+            _liveLine.Visibility = Visibility.Visible;
+
+            _liveHalo.Fill = new SolidColorBrush(Color.FromArgb(0x47, accentColor.R, accentColor.G, accentColor.B));
+            Canvas.SetLeft(_liveHalo, liveX - (_liveHalo.Width / 2));
+            Canvas.SetTop(_liveHalo, liveY - (_liveHalo.Height / 2));
+            _liveHalo.Visibility = Visibility.Visible;
+
+            _liveDot.Fill = accent;
+            _liveDot.Stroke = dotFill;
+            Canvas.SetLeft(_liveDot, liveX - (_liveDot.Width / 2));
+            Canvas.SetTop(_liveDot, liveY - (_liveDot.Height / 2));
+            _liveDot.Visibility = Visibility.Visible;
         }
     }
 }
@@ -493,9 +716,9 @@ namespace Predex.WinUI.Controls.Pure
         public const int DutyStepPercent = 5;
 
         // Plot box inside the control, in DIP: left gutter for "%" labels, bottom strip for "°C".
-        public const double PadLeft = 34;
-        public const double PadTop = 8;
-        public const double PadRight = 10;
+        public const double PadLeft = 36;
+        public const double PadTop = 12;
+        public const double PadRight = 14;
         public const double PadBottom = 22;
 
         /// <summary>Plot rectangle (left, top, width, height) for a control of the given size.</summary>
@@ -507,15 +730,24 @@ namespace Predex.WinUI.Controls.Pure
         public static int ClampTemperature(int celsius) => Math.Clamp(celsius, MinTemperature, MaxTemperature);
 
         /// <summary>°C → x (DIP). Clamped, so out-of-range points hug the plot edge.</summary>
-        public static double TemperatureToX(int celsius, double width, double height)
+        public static double TemperatureToX(int celsius, double width, double height) =>
+            TemperatureToX((double)ClampTemperature(celsius), width, height);
+
+        /// <summary>Continuous °C → x (DIP) for the live sensor marker.</summary>
+        public static double TemperatureToX(double celsius, double width, double height)
         {
             var (left, _, plotWidth, _) = Plot(width, height);
-            double fraction = (ClampTemperature(celsius) - MinTemperature) / (double)(MaxTemperature - MinTemperature);
+            double clamped = Math.Clamp(celsius, MinTemperature, MaxTemperature);
+            double fraction = (clamped - MinTemperature) / (double)(MaxTemperature - MinTemperature);
             return left + (plotWidth * fraction);
         }
 
         /// <summary>duty % → y (DIP), y grows downwards.</summary>
-        public static double DutyToY(int duty, double width, double height)
+        public static double DutyToY(int duty, double width, double height) =>
+            DutyToY((double)Math.Clamp(duty, 0, 100), width, height);
+
+        /// <summary>Continuous duty % → y (DIP), y grows downwards.</summary>
+        public static double DutyToY(double duty, double width, double height)
         {
             var (_, top, _, plotHeight) = Plot(width, height);
             return top + (plotHeight * (1 - (Math.Clamp(duty, 0, 100) / 100.0)));
@@ -623,6 +855,24 @@ namespace Predex.WinUI.Controls.Pure
                 double fraction = (temperature - temperatures[i - 1]) / (double)span;
                 int value = (int)Math.Round(duties[i - 1] + ((duties[i] - duties[i - 1]) * fraction), MidpointRounding.AwayFromZero);
                 return Math.Clamp(value, Math.Min(duties[i - 1], duties[i]), Math.Max(duties[i - 1], duties[i]));
+            }
+            return Math.Clamp(duties[count - 1], 0, 100);
+        }
+
+        public static double InterpolateDuty(int[]? temperatures, int[]? duties, double temperature)
+        {
+            if (temperatures is null || duties is null) return 0;
+            int count = Math.Min(temperatures.Length, duties.Length);
+            if (count == 0) return 0;
+            if (temperature <= temperatures[0]) return Math.Clamp(duties[0], 0, 100);
+            if (temperature >= temperatures[count - 1]) return Math.Clamp(duties[count - 1], 0, 100);
+
+            for (int i = 1; i < count; i++)
+            {
+                if (temperature > temperatures[i]) continue;
+                int span = Math.Max(1, temperatures[i] - temperatures[i - 1]);
+                double fraction = (temperature - temperatures[i - 1]) / (double)span;
+                return Math.Clamp(duties[i - 1] + ((duties[i] - duties[i - 1]) * fraction), 0, 100);
             }
             return Math.Clamp(duties[count - 1], 0, 100);
         }

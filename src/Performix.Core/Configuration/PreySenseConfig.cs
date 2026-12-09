@@ -624,16 +624,28 @@ namespace PreySense.Core.Configuration
         /// <summary>Dynamic collection of overlay metric slots.</summary>
         public System.Collections.Generic.List<OverlaySlotConfig> Slots { get; set; } = CreateDefaultSlots();
 
-        public static System.Collections.Generic.List<OverlaySlotConfig> CreateDefaultSlots() => new()
-        {
-            new() { CpuMetric = "Usage", GpuMetric = "Usage", ShowGraph = false },
-            new() { CpuMetric = "Temperature", GpuMetric = "Temperature", ShowGraph = false },
-            new() { CpuMetric = "Effective Clock", GpuMetric = "Clock", ShowGraph = false },
-            new() { CpuMetric = "Voltage", GpuMetric = "Voltage", ShowGraph = false },
-            new() { CpuMetric = "Power", GpuMetric = "Power", ShowGraph = true },
-            new() { CpuMetric = "Memory", GpuMetric = "Memory", ShowGraph = false },
-            new() { CpuMetric = "Memory Speed", GpuMetric = "Memory Speed", ShowGraph = false }
-        };
+        public static System.Collections.Generic.List<OverlaySlotConfig> CreateDefaultSlots() =>
+#if PREYSENSE_NO_DRIVER
+            new()
+            {
+                new() { CpuMetric = "Usage", GpuMetric = "Usage", ShowGraph = true },
+                new() { CpuMetric = "Temperature", GpuMetric = "Temperature", ShowGraph = false },
+                new() { CpuMetric = "Active Clock", GpuMetric = "Clock", ShowGraph = false },
+                new() { CpuMetric = "Fan Speed", GpuMetric = "Fan Speed", ShowGraph = false },
+                new() { CpuMetric = "Memory", GpuMetric = "Memory", ShowGraph = false }
+            };
+#else
+            new()
+            {
+                new() { CpuMetric = "Usage", GpuMetric = "Usage", ShowGraph = false },
+                new() { CpuMetric = "Temperature", GpuMetric = "Temperature", ShowGraph = false },
+                new() { CpuMetric = "Effective Clock", GpuMetric = "Clock", ShowGraph = false },
+                new() { CpuMetric = "Voltage", GpuMetric = "Voltage", ShowGraph = false },
+                new() { CpuMetric = "Power", GpuMetric = "Power", ShowGraph = true },
+                new() { CpuMetric = "Memory", GpuMetric = "Memory", ShowGraph = false },
+                new() { CpuMetric = "Memory Speed", GpuMetric = "Memory Speed", ShowGraph = false }
+            };
+#endif
     }
 
     public sealed class OverlaySlotConfig

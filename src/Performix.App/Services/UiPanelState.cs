@@ -170,7 +170,7 @@ namespace Predex.WinUI.Services
             }
         }
 
-        private static UiPanelVisibility FromNode(JsonNode? node)
+        internal static UiPanelVisibility FromNode(JsonNode? node)
         {
             var panels = new UiPanelVisibility();
             if (node is not JsonObject obj) return panels;
@@ -231,7 +231,7 @@ namespace Predex.WinUI.Services
             {
                 if (JsonNode.Parse(appearanceJson) is not JsonObject root) return new UiPanelVisibility();
                 if (!root.TryGetPropertyValue(MemberName, out JsonNode? value)) return new UiPanelVisibility();
-                return value is null ? new UiPanelVisibility() : UiPanelVisibility.FromJson(value.ToJsonString());
+                return UiPanelVisibility.FromNode(value);
             }
             catch (JsonException)
             {

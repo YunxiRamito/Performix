@@ -111,6 +111,7 @@ namespace PreySense.Frontend.Services
         // Window subclassing so we can intercept WM_TRAY_CALLBACK on the WinUI 3 HWND.
         private delegate IntPtr WndProcDelegate(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
         [DllImport("user32.dll")] private static extern IntPtr SetWindowLongPtr(IntPtr hWnd, int nIndex, WndProcDelegate lpfn);
+        [DllImport("user32.dll")] private static extern IntPtr SetWindowLongPtr(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
         [DllImport("user32.dll")] private static extern IntPtr CallWindowProc(IntPtr lpPrevWndFunc, IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
         private const int GWLP_WNDPROC = -4;
 
@@ -182,7 +183,8 @@ namespace PreySense.Frontend.Services
                     }
                 }
             }
-            return CallWindowProc(_prevWndProc, hWnd, msg, wParam, lParam);
+            IntPtr prev = _prevWndProc;
+            return prev != IntPtr.Zero ? CallWindowProc(prev, hWnd, msg, wParam, lParam) : IntPtr.Zero;
         }
 
         /// <summary>True when Shell_NotifyIcon(NIM_ADD) succeeded (used by the S1 trace log).</summary>
@@ -241,6 +243,12 @@ namespace PreySense.Frontend.Services
         {
             if (_disposed) return;
             _disposed = true;
+            if (_prevWndProc != IntPtr.Zero && _hWnd != IntPtr.Zero)
+            {
+                try { SetWindowLongPtr(_hWnd, GWLP_WNDPROC, _prevWndProc); } catch { }
+                _prevWndProc = IntPtr.Zero;
+            }
+            _wndProcDelegate = null;
             if (_isCreated) { Shell_NotifyIcon(NIM_DELETE, ref _nid); _isCreated = false; }
             if (_hIcon != IntPtr.Zero) { DestroyIcon(_hIcon); _hIcon = IntPtr.Zero; }
         }

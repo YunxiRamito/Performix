@@ -517,7 +517,7 @@ New-PayloadZip $badPayloadPath (2 * 1024 * 1024)
 $payloadHash = (Get-FileHash -LiteralPath $payloadPath -Algorithm SHA256).Hash.ToLowerInvariant()
 $payloadSize = (Get-Item -LiteralPath $payloadPath).Length
 $badPayloadSize = (Get-Item -LiteralPath $badPayloadPath).Length
-$wrongHash = '0' * 64
+$wrongHash = 'f' * 64
 Zz ("payload: {0} bytes sha256={1}" -f $payloadSize, $payloadHash)
 Zz ("bad payload: {0} bytes (the manifest will publish a wrong sha256)" -f $badPayloadSize)
 

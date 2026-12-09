@@ -366,8 +366,6 @@ namespace PreySense.Frontend.ViewModels
                 }
             }
             NotifyConfirmedPowerMode(mode);
-            if (!await ApplyCpuBoostForModeAsync(mode))
-                DiagnosticMessage = "Mode selected, but CPU boost failed.";
             // OnPowerModeChanged skips RestoreFanMode while the mode-switch gate is held — load here.
             await Task.Run(RestoreFanMode).ConfigureAwait(true);
             PersistSessionSettings();
@@ -375,12 +373,8 @@ namespace PreySense.Frontend.ViewModels
             ScheduleHotkeyLightingRestoreAfterModeSwitch();
             // The mode switch made the firmware reclaim the fans — take them back immediately.
             ReassertFanControlAfterModeSwitch();
-            // Per-mode CPU scheduling (powercfg SUB_PROCESSOR AC/DC values) follows the mode.
-            if (HasCpuSchedule(mode))
-            {
-                var cpuSchedule = await ApplyCpuScheduleForModeAsync(mode);
-                if (!cpuSchedule.Success) DiagnosticMessage = cpuSchedule.Status;
-            }
+            // Per-mode CPU scheduling (powercfg SUB_PROCESSOR AC/DC values) or legacy boost follows the mode.
+            await ApplyCpuSchedulingOrBoostForModeAsync(mode);
             return true;
         }
 
@@ -517,6 +511,8 @@ namespace PreySense.Frontend.ViewModels
                     };
                     profile.CpuBoostMode = boost;
                     profile.CpuBoost = boost > 0;
+                    if (cfg.Tuning.CpuSchedules.TryGetValue(ModeName(mode), out var existing) && existing is not null)
+                        existing.Ac = existing.Ac with { BoostMode = boost };
                 });
             }
             catch { }

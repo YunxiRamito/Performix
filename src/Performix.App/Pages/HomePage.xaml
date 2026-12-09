@@ -54,7 +54,6 @@
         <VisualState x:Name="Expanded">
           <VisualState.Setters>
             <Setter Target="ExpandedArea.Visibility" Value="Visible"/>
-            <Setter Target="ExpandHint.Visibility" Value="Collapsed"/>
           </VisualState.Setters>
         </VisualState>
       </VisualStateGroup>
@@ -129,9 +128,6 @@
         </Button>
       </Grid>
 
-      <!-- Hint only visible while collapsed (row lives out of the way of the 116 DIP budget) -->
-      <TextBlock x:Name="ExpandHint" Visibility="Collapsed" Style="{StaticResource CaptionTextStyle}"/>
-
       <!-- ═══ EXPANDED AREA ═══ -->
       <StackPanel x:Name="ExpandedArea" Visibility="Collapsed"
                   Spacing="{StaticResource GapTight}">
@@ -144,169 +140,174 @@
              "switch off" stay distinguishable.
 
              WIDTH DISCIPLINE (320 DIP window, 296 DIP content): one line, never a second row —
-             the expanded density is a fixed 300 DIP and there is no ScrollViewer under it. Each
+             the expanded density is sized dynamically and there is no ScrollViewer under it. Each
              device column is a label + a star-sized value that trims with an ellipsis, and the
              untruncated reading lives in the tooltip. The compact units (°, %, G/M, plain RPM)
-             are what keeps all four fields inside one column at that width.
-
-             No Margin: the parent's Spacing already gives this row the same 6 DIP above and
-             below as every other group in the expanded area. -->
-        <Grid x:Name="TelemetryRow" Height="14" ColumnSpacing="{StaticResource GapTight}">
-          <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="*"/>
-            <ColumnDefinition Width="*"/>
-          </Grid.ColumnDefinitions>
-
-          <Grid ColumnSpacing="{StaticResource GapInline}" VerticalAlignment="Center">
+             are what keeps all four fields inside one column at that width. -->
+        <StackPanel x:Name="StatusSection" Spacing="{StaticResource GapTight}">
+          <Grid x:Name="TelemetryRow" MinHeight="18" ColumnSpacing="{StaticResource GapTight}">
             <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*"/>
+              <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+
+            <Grid ColumnSpacing="{StaticResource GapInline}" VerticalAlignment="Center">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+              </Grid.ColumnDefinitions>
+              <TextBlock Text="CPU" Style="{StaticResource CaptionTextStyle}"/>
+              <TextBlock x:Name="TxtStatusCpu" Grid.Column="1" Text="—"
+                         Style="{StaticResource StatusTextStyle}"
+                         MaxLines="1" TextTrimming="CharacterEllipsis"
+                         AutomationProperties.AutomationId="TxtHomeCpuStatus"/>
+            </Grid>
+
+            <Grid Grid.Column="1" ColumnSpacing="{StaticResource GapInline}"
+                  VerticalAlignment="Center" HorizontalAlignment="Right">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+              </Grid.ColumnDefinitions>
+              <TextBlock Text="GPU" Style="{StaticResource CaptionTextStyle}"/>
+              <TextBlock x:Name="TxtStatusGpu" Grid.Column="1" Text="—"
+                         Style="{StaticResource StatusTextStyle}"
+                         MaxLines="1" TextTrimming="CharacterEllipsis"
+                         AutomationProperties.AutomationId="TxtHomeGpuStatus"/>
+            </Grid>
+          </Grid>
+
+          <Border x:Name="RuleStatusBar" Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}"/>
+        </StackPanel>
+
+        <!-- GPU MODE header + 3-tile selector + divider -->
+        <StackPanel x:Name="GpuSection" Spacing="{StaticResource GapTight}">
+          <Grid x:Name="GpuHeaderRow" MinHeight="18" ColumnSpacing="6">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*"/>
+              <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <TextBlock Grid.Column="0" Text="{x:Bind local:Loc.T('GPU Mode')}"
+                       Style="{StaticResource SectionTitleStyle}"
+                       MaxLines="1" TextTrimming="CharacterEllipsis"
+                       AutomationProperties.AutomationId="TxtGpuModeHeader"/>
+            <!-- R4 bug 1 + the three-mode rework: the value used to read "N/A" whenever DDS was
+                 missing, even on a machine whose panel is plainly driven by the iGPU. The ViewModel
+                 now identifies a plain Optimus wiring as Hybrid, so "—" genuinely means "nothing
+                 could be read". Converters.Telemetry maps N/A to the em dash (UI-DESIGN-RULES §5). -->
+            <TextBlock Grid.Column="1"
+                       Text="{x:Bind local:Converters.Telemetry(ViewModel.GpuModeDisplayName), Mode=OneWay}"
+                       Style="{StaticResource CaptionTextStyle}" HorizontalAlignment="Right"
+                       MaxLines="1" TextTrimming="CharacterEllipsis"
+                       ToolTipService.ToolTip="{x:Bind local:Loc.T(ViewModel.GpuModeDisplayToolTip), Mode=OneWay}"
+                       AutomationProperties.AutomationId="TxtGpuModeValue"/>
+          </Grid>
+
+          <!-- GPU MODE: three tiles, one per state the panel can be in — Hybrid (the iGPU drives the
+               panel and the dGPU renders for apps that ask), Integrated (iGPU only) and dGPU Only
+               (the panel is wired straight to the discrete GPU).
+
+               A mode this machine cannot enter stays VISIBLE but DISABLED: the existing
+               ModeTileButtonStyle Disabled state dims it, and the reason lives in
+               ToolTipService.ToolTip + AutomationProperties.HelpText (UI-DESIGN-RULES §7.2
+               exception 3 — a greyed control has to say why). Hiding the tile instead would read as
+               "the app forgot to draw it". -->
+          <Grid x:Name="GpuGroup" Height="44" ColumnSpacing="{StaticResource GapTight}">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*"/>
+              <ColumnDefinition Width="*"/>
+              <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+
+            <Button x:Name="GpuHybridTile" Grid.Column="0" Style="{x:Bind local:Converters.BoolToStyle(ViewModel.IsGpuHybridModeActive, 'ModeTileButtonSelectedStyle', 'ModeTileButtonStyle'), Mode=OneWay}"
+                    Height="44" Padding="4,4"
+                    IsEnabled="{x:Bind ViewModel.IsGpuHybridModeAvailable, Mode=OneWay}"
+                    Command="{x:Bind ViewModel.SetGpuMuxModeCommand}" CommandParameter="0"
+                    AutomationProperties.AutomationId="BtnGpuHybrid"
+                    AutomationProperties.Name="{x:Bind local:Loc.T('Hybrid')}"
+                    AutomationProperties.HelpText="{x:Bind local:Loc.T(ViewModel.GpuHybridModeToolTip), Mode=OneWay}"
+                    ToolTipService.ToolTip="{x:Bind local:Loc.T(ViewModel.GpuHybridModeToolTip), Mode=OneWay}">
+              <StackPanel Style="{StaticResource ModeTileStackStyle}">
+                <FontIcon Style="{x:Bind local:Converters.BoolToStyle(ViewModel.IsGpuHybridModeActive, 'ModeTileIconSelectedStyle', 'ModeTileIconStyle'), Mode=OneWay}" Glyph="&#xE977;"/>
+                <TextBlock Text="{x:Bind local:Loc.T('Hybrid')}" Style="{x:Bind local:Converters.BoolToStyle(ViewModel.IsGpuHybridModeActive, 'ModeTileLabelSelectedStyle', 'ModeTileLabelStyle'), Mode=OneWay}"/>
+              </StackPanel>
+            </Button>
+
+            <Button x:Name="GpuIntegratedTile" Grid.Column="1" Style="{x:Bind local:Converters.BoolToStyle(ViewModel.IsGpuIntegratedModeActive, 'ModeTileButtonSelectedStyle', 'ModeTileButtonStyle'), Mode=OneWay}"
+                    Height="44" Padding="4,4"
+                    IsEnabled="{x:Bind ViewModel.IsGpuIntegratedModeAvailable, Mode=OneWay}"
+                    Command="{x:Bind ViewModel.SetIntegratedGpuModeCommand}"
+                    AutomationProperties.AutomationId="BtnGpuIntegrated"
+                    AutomationProperties.Name="{x:Bind local:Loc.T('Integrated')}"
+                    AutomationProperties.HelpText="{x:Bind local:Loc.T(ViewModel.GpuIntegratedModeToolTip), Mode=OneWay}"
+                    ToolTipService.ToolTip="{x:Bind local:Loc.T(ViewModel.GpuIntegratedModeToolTip), Mode=OneWay}">
+              <StackPanel Style="{StaticResource ModeTileStackStyle}">
+                <FontIcon Style="{x:Bind local:Converters.BoolToStyle(ViewModel.IsGpuIntegratedModeActive, 'ModeTileIconSelectedStyle', 'ModeTileIconStyle'), Mode=OneWay}" Glyph="&#xE950;"/>
+                <TextBlock Text="{x:Bind local:Loc.T('Integrated')}" Style="{x:Bind local:Converters.BoolToStyle(ViewModel.IsGpuIntegratedModeActive, 'ModeTileLabelSelectedStyle', 'ModeTileLabelStyle'), Mode=OneWay}"/>
+              </StackPanel>
+            </Button>
+
+            <Button x:Name="GpuDiscreteTile" Grid.Column="2" Style="{x:Bind local:Converters.BoolToStyle(ViewModel.IsGpuDiscreteModeActive, 'ModeTileButtonSelectedStyle', 'ModeTileButtonStyle'), Mode=OneWay}"
+                    Height="44" Padding="4,4"
+                    IsEnabled="{x:Bind ViewModel.IsGpuDiscreteModeAvailable, Mode=OneWay}"
+                    Command="{x:Bind ViewModel.SetBiosDiscreteGpuCommand}"
+                    AutomationProperties.AutomationId="BtnGpuDiscrete"
+                    AutomationProperties.Name="{x:Bind local:Loc.T('dGPU Only')}"
+                    AutomationProperties.HelpText="{x:Bind local:Loc.T(ViewModel.GpuDiscreteModeToolTip), Mode=OneWay}"
+                    ToolTipService.ToolTip="{x:Bind local:Loc.T(ViewModel.GpuDiscreteModeToolTip), Mode=OneWay}">
+              <StackPanel Style="{StaticResource ModeTileStackStyle}">
+                <FontIcon Style="{x:Bind local:Converters.BoolToStyle(ViewModel.IsGpuDiscreteModeActive, 'ModeTileIconSelectedStyle', 'ModeTileIconStyle'), Mode=OneWay}" Glyph="&#xE912;"/>
+                <TextBlock Text="{x:Bind local:Loc.T('dGPU Only')}" Style="{x:Bind local:Converters.BoolToStyle(ViewModel.IsGpuDiscreteModeActive, 'ModeTileLabelSelectedStyle', 'ModeTileLabelStyle'), Mode=OneWay}"/>
+              </StackPanel>
+            </Button>
+          </Grid>
+
+          <Border x:Name="RuleGpuBar" Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}"/>
+        </StackPanel>
+
+        <!-- DISPLAY: auto-refresh chip + refresh rate + current display mode + divider -->
+        <StackPanel x:Name="DisplaySection" Spacing="{StaticResource GapTight}">
+          <Grid x:Name="DisplayGroup" Height="30" ColumnSpacing="{StaticResource GapTight}">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="Auto"/>
               <ColumnDefinition Width="Auto"/>
               <ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
-            <TextBlock Text="CPU" Style="{StaticResource CaptionTextStyle}"/>
-            <TextBlock x:Name="TxtStatusCpu" Grid.Column="1" Text="—"
-                       Style="{StaticResource StatusTextStyle}"
-                       MaxLines="1" TextTrimming="CharacterEllipsis"
-                       AutomationProperties.AutomationId="TxtHomeCpuStatus"/>
+
+            <!-- Chip button: ON = accent fill + white label, OFF = neutral fill + secondary
+                 label. It is an on/off control, so it may use the accent as a solid fill; the
+                 tiles keep the 15 % accent tint because there the accent marks a selection. -->
+            <Button Grid.Column="0" Style="{x:Bind local:Converters.BoolToStyle(ViewModel.IsAutoRefreshRateEnabled, 'ChipButtonSelectedStyle', 'ChipButtonStyle'), Mode=OneWay}"
+                    Command="{x:Bind ViewModel.ToggleAutoRefreshRateCommand}"
+                    AutomationProperties.AutomationId="BtnAutoRefresh"
+                    AutomationProperties.Name="{x:Bind local:Loc.T('Auto refresh')}"
+                    ToolTipService.ToolTip="{x:Bind local:Loc.T('Refresh rate')}">
+              <TextBlock Text="{x:Bind local:Loc.T('Auto refresh')}" Style="{x:Bind local:Converters.BoolToStyle(ViewModel.IsAutoRefreshRateEnabled, 'ChipLabelSelectedStyle', 'ChipLabelStyle'), Mode=OneWay}"/>
+            </Button>
+
+            <ComboBox Grid.Column="1" Height="30" Width="96"
+                      CornerRadius="{ThemeResource AppControlCornerRadius}"
+                      FontSize="11"
+                      UseSystemFocusVisuals="False"
+                      ItemsSource="{x:Bind ViewModel.AvailableRefreshRates}"
+                      SelectedItem="{x:Bind ViewModel.SelectedRefreshRateOption, Mode=TwoWay}"
+                      AutomationProperties.AutomationId="CmbRefreshRate"
+                      ToolTipService.ToolTip="{x:Bind local:Loc.T('Refresh rate')}"/>
+
+            <TextBlock Grid.Column="2" Text="{x:Bind ViewModel.ActiveGpuDisplayMode, Mode=OneWay}"
+                       Style="{StaticResource CaptionTextStyle}"
+                       TextTrimming="CharacterEllipsis" MaxLines="1"
+                       ToolTipService.ToolTip="{x:Bind ViewModel.ActiveGpuDisplayMode, Mode=OneWay}"/>
           </Grid>
 
-          <Grid Grid.Column="1" ColumnSpacing="{StaticResource GapInline}"
-                VerticalAlignment="Center" HorizontalAlignment="Right">
-            <Grid.ColumnDefinitions>
-              <ColumnDefinition Width="Auto"/>
-              <ColumnDefinition Width="*"/>
-            </Grid.ColumnDefinitions>
-            <TextBlock Text="GPU" Style="{StaticResource CaptionTextStyle}"/>
-            <TextBlock x:Name="TxtStatusGpu" Grid.Column="1" Text="—"
-                       Style="{StaticResource StatusTextStyle}"
-                       MaxLines="1" TextTrimming="CharacterEllipsis"
-                       AutomationProperties.AutomationId="TxtHomeGpuStatus"/>
-          </Grid>
-        </Grid>
-
-        <Border x:Name="RuleStatusBar" Height="1" Background="{StaticResource BorderSubtleBrush}"/>
-
-        <!-- GPU MODE header (H1): the row had no label and no visible selection. Left title
-             12 SemiBold Secondary, right current mode 11 Muted, 6 DIP to the tiles (the
-             ExpandedArea Spacing supplies it). Costs 20 DIP: the expanded window is 300 now
-             (280 + the header row), the collapsed density stays 116. -->
-        <Grid x:Name="GpuHeaderRow" Height="14" ColumnSpacing="6">
-          <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="*"/>
-            <ColumnDefinition Width="Auto"/>
-          </Grid.ColumnDefinitions>
-          <TextBlock Grid.Column="0" Text="{x:Bind local:Loc.T('GPU Mode')}"
-                     Style="{StaticResource SectionTitleStyle}"
-                     AutomationProperties.AutomationId="TxtGpuModeHeader"/>
-          <!-- R4 bug 1 + the three-mode rework: the value used to read "N/A" whenever DDS was
-               missing, even on a machine whose panel is plainly driven by the iGPU. The ViewModel
-               now identifies a plain Optimus wiring as Hybrid, so "—" genuinely means "nothing
-               could be read". Converters.Telemetry maps N/A to the em dash (UI-DESIGN-RULES §5). -->
-          <TextBlock Grid.Column="1"
-                     Text="{x:Bind local:Converters.Telemetry(ViewModel.GpuModeDisplayName), Mode=OneWay}"
-                     Style="{StaticResource CaptionTextStyle}" HorizontalAlignment="Right"
-                     ToolTipService.ToolTip="{x:Bind local:Loc.T(ViewModel.GpuModeDisplayToolTip), Mode=OneWay}"
-                     AutomationProperties.AutomationId="TxtGpuModeValue"/>
-        </Grid>
-
-        <!-- GPU MODE: three tiles, one per state the panel can be in — Hybrid (the iGPU drives the
-             panel and the dGPU renders for apps that ask), Integrated (iGPU only) and dGPU Only
-             (the panel is wired straight to the discrete GPU). The old row had four, two of which
-             were the same hardware state under different NVIDIA names.
-
-             A mode this machine cannot enter stays VISIBLE but DISABLED: the existing
-             ModeTileButtonStyle Disabled state dims it, and the reason lives in
-             ToolTipService.ToolTip + AutomationProperties.HelpText (UI-DESIGN-RULES §7.2
-             exception 3 — a greyed control has to say why). Hiding the tile instead would read as
-             "the app forgot to draw it". -->
-        <Grid x:Name="GpuGroup" Height="44" ColumnSpacing="{StaticResource GapTight}">
-          <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="*"/>
-            <ColumnDefinition Width="*"/>
-            <ColumnDefinition Width="*"/>
-          </Grid.ColumnDefinitions>
-
-          <Button x:Name="GpuHybridTile" Grid.Column="0" Style="{x:Bind local:Converters.BoolToStyle(ViewModel.IsGpuHybridModeActive, 'ModeTileButtonSelectedStyle', 'ModeTileButtonStyle'), Mode=OneWay}"
-                  Height="44" Padding="4,4"
-                  IsEnabled="{x:Bind ViewModel.IsGpuHybridModeAvailable, Mode=OneWay}"
-                  Command="{x:Bind ViewModel.SetGpuMuxModeCommand}" CommandParameter="0"
-                  AutomationProperties.AutomationId="BtnGpuHybrid"
-                  AutomationProperties.Name="{x:Bind local:Loc.T('Hybrid')}"
-                  AutomationProperties.HelpText="{x:Bind local:Loc.T(ViewModel.GpuHybridModeToolTip), Mode=OneWay}"
-                  ToolTipService.ToolTip="{x:Bind local:Loc.T(ViewModel.GpuHybridModeToolTip), Mode=OneWay}">
-            <StackPanel Style="{StaticResource ModeTileStackStyle}">
-              <FontIcon Style="{x:Bind local:Converters.BoolToStyle(ViewModel.IsGpuHybridModeActive, 'ModeTileIconSelectedStyle', 'ModeTileIconStyle'), Mode=OneWay}" Glyph="&#xE977;"/>
-              <TextBlock Text="{x:Bind local:Loc.T('Hybrid')}" Style="{x:Bind local:Converters.BoolToStyle(ViewModel.IsGpuHybridModeActive, 'ModeTileLabelSelectedStyle', 'ModeTileLabelStyle'), Mode=OneWay}"/>
-            </StackPanel>
-          </Button>
-
-          <Button x:Name="GpuIntegratedTile" Grid.Column="1" Style="{x:Bind local:Converters.BoolToStyle(ViewModel.IsGpuIntegratedModeActive, 'ModeTileButtonSelectedStyle', 'ModeTileButtonStyle'), Mode=OneWay}"
-                  Height="44" Padding="4,4"
-                  IsEnabled="{x:Bind ViewModel.IsGpuIntegratedModeAvailable, Mode=OneWay}"
-                  Command="{x:Bind ViewModel.SetIntegratedGpuModeCommand}"
-                  AutomationProperties.AutomationId="BtnGpuIntegrated"
-                  AutomationProperties.Name="{x:Bind local:Loc.T('Integrated')}"
-                  AutomationProperties.HelpText="{x:Bind local:Loc.T(ViewModel.GpuIntegratedModeToolTip), Mode=OneWay}"
-                  ToolTipService.ToolTip="{x:Bind local:Loc.T(ViewModel.GpuIntegratedModeToolTip), Mode=OneWay}">
-            <StackPanel Style="{StaticResource ModeTileStackStyle}">
-              <FontIcon Style="{x:Bind local:Converters.BoolToStyle(ViewModel.IsGpuIntegratedModeActive, 'ModeTileIconSelectedStyle', 'ModeTileIconStyle'), Mode=OneWay}" Glyph="&#xE950;"/>
-              <TextBlock Text="{x:Bind local:Loc.T('Integrated')}" Style="{x:Bind local:Converters.BoolToStyle(ViewModel.IsGpuIntegratedModeActive, 'ModeTileLabelSelectedStyle', 'ModeTileLabelStyle'), Mode=OneWay}"/>
-            </StackPanel>
-          </Button>
-
-          <Button x:Name="GpuDiscreteTile" Grid.Column="2" Style="{x:Bind local:Converters.BoolToStyle(ViewModel.IsGpuDiscreteModeActive, 'ModeTileButtonSelectedStyle', 'ModeTileButtonStyle'), Mode=OneWay}"
-                  Height="44" Padding="4,4"
-                  IsEnabled="{x:Bind ViewModel.IsGpuDiscreteModeAvailable, Mode=OneWay}"
-                  Command="{x:Bind ViewModel.SetBiosDiscreteGpuCommand}"
-                  AutomationProperties.AutomationId="BtnGpuDiscrete"
-                  AutomationProperties.Name="{x:Bind local:Loc.T('dGPU Only')}"
-                  AutomationProperties.HelpText="{x:Bind local:Loc.T(ViewModel.GpuDiscreteModeToolTip), Mode=OneWay}"
-                  ToolTipService.ToolTip="{x:Bind local:Loc.T(ViewModel.GpuDiscreteModeToolTip), Mode=OneWay}">
-            <StackPanel Style="{StaticResource ModeTileStackStyle}">
-              <FontIcon Style="{x:Bind local:Converters.BoolToStyle(ViewModel.IsGpuDiscreteModeActive, 'ModeTileIconSelectedStyle', 'ModeTileIconStyle'), Mode=OneWay}" Glyph="&#xE912;"/>
-              <TextBlock Text="{x:Bind local:Loc.T('dGPU Only')}" Style="{x:Bind local:Converters.BoolToStyle(ViewModel.IsGpuDiscreteModeActive, 'ModeTileLabelSelectedStyle', 'ModeTileLabelStyle'), Mode=OneWay}"/>
-            </StackPanel>
-          </Button>
-        </Grid>
-
-        <Border x:Name="RuleGpuBar" Height="1" Background="{StaticResource BorderSubtleBrush}"/>
-
-        <!-- DISPLAY: auto-refresh chip + refresh rate + current display mode -->
-        <Grid x:Name="DisplayGroup" Height="30" ColumnSpacing="{StaticResource GapTight}">
-          <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="Auto"/>
-            <ColumnDefinition Width="Auto"/>
-            <ColumnDefinition Width="*"/>
-          </Grid.ColumnDefinitions>
-
-          <!-- Chip button: ON = accent fill + white label, OFF = neutral fill + secondary
-               label. It is an on/off control, so it may use the accent as a solid fill; the
-               tiles keep the 15 % accent tint because there the accent marks a selection. -->
-          <Button Grid.Column="0" Style="{x:Bind local:Converters.BoolToStyle(ViewModel.IsAutoRefreshRateEnabled, 'ChipButtonSelectedStyle', 'ChipButtonStyle'), Mode=OneWay}"
-                  Command="{x:Bind ViewModel.ToggleAutoRefreshRateCommand}"
-                  AutomationProperties.AutomationId="BtnAutoRefresh"
-                  AutomationProperties.Name="{x:Bind local:Loc.T('Auto refresh')}"
-                  ToolTipService.ToolTip="{x:Bind local:Loc.T('Refresh rate')}">
-            <TextBlock Text="{x:Bind local:Loc.T('Auto refresh')}" Style="{x:Bind local:Converters.BoolToStyle(ViewModel.IsAutoRefreshRateEnabled, 'ChipLabelSelectedStyle', 'ChipLabelStyle'), Mode=OneWay}"/>
-          </Button>
-
-          <ComboBox Grid.Column="1" Height="30" Width="96" CornerRadius="4" FontSize="11"
-                    ItemsSource="{x:Bind ViewModel.AvailableRefreshRates}"
-                    SelectedItem="{x:Bind ViewModel.SelectedRefreshRateOption, Mode=TwoWay}"
-                    AutomationProperties.AutomationId="CmbRefreshRate"
-                    ToolTipService.ToolTip="{x:Bind local:Loc.T('Refresh rate')}"/>
-
-          <TextBlock Grid.Column="2" Text="{x:Bind ViewModel.ActiveGpuDisplayMode, Mode=OneWay}"
-                     Style="{StaticResource CaptionTextStyle}"
-                     TextTrimming="CharacterEllipsis" MaxLines="1"
-                     ToolTipService.ToolTip="{x:Bind ViewModel.ActiveGpuDisplayMode, Mode=OneWay}"/>
-        </Grid>
-
-        <Border x:Name="RuleRefreshRateBar" Height="1" Background="{StaticResource BorderSubtleBrush}"/>
+          <Border x:Name="RuleRefreshRateBar" Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}"/>
+        </StackPanel>
 
         <!-- ENTRY POINTS: every remaining page is one click away in the same window.
              5 equal columns with the same spacing as the mode row, so both 5-up rows
-             share their column lines. -->
-        <Grid x:Name="EntryGroup" Height="28" ColumnSpacing="{StaticResource GapTight}">
+             share their column lines. Vertical icon-above-label tiles give each label
+             the full ~54 DIP column width so "Lighting"/"Overlay"/"Settings" never clip. -->
+        <Grid x:Name="EntrySection" ColumnSpacing="{StaticResource GapTight}">
           <Grid.ColumnDefinitions>
             <ColumnDefinition Width="*"/>
             <ColumnDefinition Width="*"/>
@@ -315,72 +316,83 @@
             <ColumnDefinition Width="*"/>
           </Grid.ColumnDefinitions>
 
-          <Button x:Name="EntryLighting" Grid.Column="0" Style="{StaticResource EntryButtonStyle}" Height="28"
+          <Button x:Name="EntryLighting" Grid.Column="0" Style="{StaticResource EntryButtonStyle}" Height="38"
                   Click="LightingShortcut_Click"
                   AutomationProperties.AutomationId="OpenLighting"
                   AutomationProperties.Name="{x:Bind local:Loc.T('Lighting')}"
                   ToolTipService.ToolTip="{x:Bind local:Loc.T('Lighting')}">
-            <StackPanel Orientation="Horizontal" Spacing="4" HorizontalAlignment="Center">
-              <FontIcon Glyph="&#xE9A9;" FontFamily="Segoe Fluent Icons" FontSize="12"
-                        Foreground="{StaticResource TextSecondaryBrush}"/>
+            <StackPanel Orientation="Vertical" Spacing="2" HorizontalAlignment="Center" VerticalAlignment="Center">
+              <FontIcon Glyph="&#xE9A9;" FontFamily="Segoe Fluent Icons" FontSize="13"
+                        HorizontalAlignment="Center"
+                        Foreground="{ThemeResource PageTextSecondaryBrush}"/>
               <TextBlock Text="{x:Bind local:Loc.T('Lighting')}" FontSize="11"
-                         Foreground="{StaticResource TextSecondaryBrush}"
+                         Foreground="{ThemeResource PageTextSecondaryBrush}"
+                         HorizontalAlignment="Center" TextAlignment="Center"
                          MaxLines="1" TextTrimming="CharacterEllipsis"/>
             </StackPanel>
           </Button>
 
-          <Button x:Name="EntryOverlay" Grid.Column="1" Style="{StaticResource EntryButtonStyle}" Height="28"
+          <Button x:Name="EntryOverlay" Grid.Column="1" Style="{StaticResource EntryButtonStyle}" Height="38"
                   Click="OverlayShortcut_Click"
                   AutomationProperties.AutomationId="OpenOverlay"
                   AutomationProperties.Name="{x:Bind local:Loc.T('Overlay')}"
                   ToolTipService.ToolTip="{x:Bind local:Loc.T('Overlay')}">
-            <StackPanel Orientation="Horizontal" Spacing="4" HorizontalAlignment="Center">
-              <FontIcon Glyph="&#xE7C4;" FontFamily="Segoe Fluent Icons" FontSize="12"
-                        Foreground="{StaticResource TextSecondaryBrush}"/>
+            <StackPanel Orientation="Vertical" Spacing="2" HorizontalAlignment="Center" VerticalAlignment="Center">
+              <FontIcon Glyph="&#xE7C4;" FontFamily="Segoe Fluent Icons" FontSize="13"
+                        HorizontalAlignment="Center"
+                        Foreground="{ThemeResource PageTextSecondaryBrush}"/>
               <TextBlock Text="{x:Bind local:Loc.T('Overlay')}" FontSize="11"
-                         Foreground="{StaticResource TextSecondaryBrush}"
+                         Foreground="{ThemeResource PageTextSecondaryBrush}"
+                         HorizontalAlignment="Center" TextAlignment="Center"
                          MaxLines="1" TextTrimming="CharacterEllipsis"/>
             </StackPanel>
           </Button>
 
-          <Button x:Name="EntryFans" Grid.Column="2" Style="{StaticResource EntryButtonStyle}" Height="28"
+          <Button x:Name="EntryFans" Grid.Column="2" Style="{StaticResource EntryButtonStyle}" Height="38"
                   Click="FansShortcut_Click"
                   AutomationProperties.AutomationId="OpenFans"
                   AutomationProperties.Name="{x:Bind local:Loc.T('Fans')}"
                   ToolTipService.ToolTip="{x:Bind local:Loc.T('Fans')}">
-            <StackPanel Orientation="Horizontal" Spacing="4" HorizontalAlignment="Center">
-              <FontIcon Glyph="&#xE9D9;" FontFamily="Segoe Fluent Icons" FontSize="12"
-                        Foreground="{StaticResource TextSecondaryBrush}"/>
+            <StackPanel Orientation="Vertical" Spacing="2" HorizontalAlignment="Center" VerticalAlignment="Center">
+              <FontIcon Glyph="&#xE9D9;" FontFamily="Segoe Fluent Icons" FontSize="13"
+                        HorizontalAlignment="Center"
+                        Foreground="{ThemeResource PageTextSecondaryBrush}"/>
               <TextBlock Text="{x:Bind local:Loc.T('Fans')}" FontSize="11"
-                         Foreground="{StaticResource TextSecondaryBrush}"
+                         Foreground="{ThemeResource PageTextSecondaryBrush}"
+                         HorizontalAlignment="Center" TextAlignment="Center"
                          MaxLines="1" TextTrimming="CharacterEllipsis"/>
             </StackPanel>
           </Button>
 
-          <Button x:Name="EntryTuning" Grid.Column="3" Style="{StaticResource EntryButtonStyle}" Height="28"
+          <Button x:Name="EntryTuning" Grid.Column="3" Style="{StaticResource EntryButtonStyle}" Height="38"
                   Click="TuningShortcut_Click"
                   AutomationProperties.AutomationId="OpenTuning"
                   AutomationProperties.Name="{x:Bind local:Loc.T('Tuning')}"
                   ToolTipService.ToolTip="{x:Bind local:Loc.T('Tuning')}">
-            <StackPanel Orientation="Horizontal" Spacing="4" HorizontalAlignment="Center">
-              <FontIcon Glyph="&#xE9F5;" FontFamily="Segoe Fluent Icons" FontSize="12"
-                        Foreground="{StaticResource TextSecondaryBrush}"/>
+            <StackPanel Orientation="Vertical" Spacing="2" HorizontalAlignment="Center" VerticalAlignment="Center">
+              <FontIcon Glyph="&#xE9F5;" FontFamily="Segoe Fluent Icons" FontSize="13"
+                        HorizontalAlignment="Center"
+                        Foreground="{ThemeResource PageTextSecondaryBrush}"/>
               <TextBlock Text="{x:Bind local:Loc.T('Tuning')}" FontSize="11"
-                         Foreground="{StaticResource TextSecondaryBrush}"
+                         Foreground="{ThemeResource PageTextSecondaryBrush}"
+                         HorizontalAlignment="Center" TextAlignment="Center"
                          MaxLines="1" TextTrimming="CharacterEllipsis"/>
             </StackPanel>
           </Button>
 
-          <Button Grid.Column="4" Style="{StaticResource EntryButtonStyle}" Height="28"
+          <Button x:Name="EntrySettings" Grid.Column="4" Style="{StaticResource EntryButtonStyle}" Height="38"
                   Click="SettingsShortcut_Click"
                   AutomationProperties.AutomationId="OpenSettings"
                   AutomationProperties.Name="{x:Bind local:Loc.T('Settings')}"
                   ToolTipService.ToolTip="{x:Bind local:Loc.T('Settings')}">
-            <StackPanel Orientation="Horizontal" Spacing="4" HorizontalAlignment="Center">
-              <FontIcon Glyph="&#xE713;" FontFamily="Segoe Fluent Icons" FontSize="12"
-                        Foreground="{StaticResource TextSecondaryBrush}"/>
+            <StackPanel x:Name="EntrySettingsContent" Orientation="Vertical" Spacing="2"
+                        HorizontalAlignment="Center" VerticalAlignment="Center">
+              <FontIcon Glyph="&#xE713;" FontFamily="Segoe Fluent Icons" FontSize="13"
+                        HorizontalAlignment="Center" VerticalAlignment="Center"
+                        Foreground="{ThemeResource PageTextSecondaryBrush}"/>
               <TextBlock Text="{x:Bind local:Loc.T('Settings')}" FontSize="11"
-                         Foreground="{StaticResource TextSecondaryBrush}"
+                         Foreground="{ThemeResource PageTextSecondaryBrush}"
+                         HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center"
                          MaxLines="1" TextTrimming="CharacterEllipsis"/>
             </StackPanel>
           </Button>

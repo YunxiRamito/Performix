@@ -51,6 +51,11 @@ namespace Predex.WinUI.Pages
         public bool IsWin11StyleSelected => AppearanceService.WindowStyle == WindowStyleKind.Windows11;
         public bool IsWin10StyleSelected => AppearanceService.WindowStyle == WindowStyleKind.Windows10;
 
+        public Style? StyleFor(bool selected, string selectedKey, string idleKey)
+            => Resources.TryGetValue(selected ? selectedKey : idleKey, out object? value) && value is Style style
+                ? style
+                : null;
+
         // ── Lifetime ─────────────────────────────────────────────────────────────
         private void OnLoaded(object sender, RoutedEventArgs e)
         {
@@ -70,7 +75,10 @@ namespace Predex.WinUI.Pages
 
         // ── Interface: the four panel-row switches ───────────────────────────────
         private void UiStatusBar_Toggled(object sender, RoutedEventArgs e)
-            => ApplyPanelSwitch(UiPanel.StatusBar, sender);
+        {
+            ApplyPanelSwitch(UiPanel.StatusBar, sender);
+            UpdateStatusFieldAvailability();
+        }
 
         private void UiGpuBar_Toggled(object sender, RoutedEventArgs e)
             => ApplyPanelSwitch(UiPanel.GpuBar, sender);
@@ -126,8 +134,20 @@ namespace Predex.WinUI.Pages
                 ChkStatusUsage.IsChecked = AppearanceService.IsUiPanelVisible(UiPanel.StatusBarUsage);
                 ChkStatusFrequency.IsChecked = AppearanceService.IsUiPanelVisible(UiPanel.StatusBarFrequency);
                 ChkStatusFan.IsChecked = AppearanceService.IsUiPanelVisible(UiPanel.StatusBarFan);
+                UpdateStatusFieldAvailability();
             }
             finally { _syncing = false; }
+        }
+
+        private void UpdateStatusFieldAvailability()
+        {
+            if (ChkUiStatusBar is null || StatusFieldsGrid is null) return;
+            bool enabled = ChkUiStatusBar.IsOn;
+            StatusFieldsGrid.Opacity = enabled ? 1.0 : 0.72;
+            if (ChkStatusTemperature is not null) ChkStatusTemperature.IsEnabled = enabled;
+            if (ChkStatusUsage is not null) ChkStatusUsage.IsEnabled = enabled;
+            if (ChkStatusFrequency is not null) ChkStatusFrequency.IsEnabled = enabled;
+            if (ChkStatusFan is not null) ChkStatusFan.IsEnabled = enabled;
         }
 
         // ── Appearance mode ──────────────────────────────────────────────────────

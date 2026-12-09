@@ -198,12 +198,16 @@ namespace System.Windows.Threading
 
         public System.Threading.Tasks.Task InvokeAsync(Action callback, DispatcherPriority priority)
         {
-            var tcs = new System.Threading.Tasks.TaskCompletionSource();
-            _queue.TryEnqueue(MapPriority(priority), () =>
+            var tcs = new System.Threading.Tasks.TaskCompletionSource(
+                System.Threading.Tasks.TaskCreationOptions.RunContinuationsAsynchronously);
+            if (!_queue.TryEnqueue(MapPriority(priority), () =>
             {
-                try { callback(); tcs.SetResult(); }
-                catch (Exception ex) { tcs.SetException(ex); }
-            });
+                try { callback(); tcs.TrySetResult(); }
+                catch (Exception ex) { tcs.TrySetException(ex); }
+            }))
+            {
+                tcs.TrySetCanceled();
+            }
             return tcs.Task;
         }
 
@@ -214,38 +218,50 @@ namespace System.Windows.Threading
 
         public DispatcherOperation<System.Threading.Tasks.Task> InvokeAsync(Func<System.Threading.Tasks.Task> callback, DispatcherPriority priority)
         {
-            var inner = new System.Threading.Tasks.TaskCompletionSource<System.Threading.Tasks.Task>();
-            _queue.TryEnqueue(MapPriority(priority), () =>
+            var inner = new System.Threading.Tasks.TaskCompletionSource<System.Threading.Tasks.Task>(
+                System.Threading.Tasks.TaskCreationOptions.RunContinuationsAsynchronously);
+            if (!_queue.TryEnqueue(MapPriority(priority), () =>
             {
-                try { inner.SetResult(callback()); }
-                catch (Exception ex) { inner.SetException(ex); }
-            });
+                try { inner.TrySetResult(callback()); }
+                catch (Exception ex) { inner.TrySetException(ex); }
+            }))
+            {
+                inner.TrySetCanceled();
+            }
             return new DispatcherOperation<System.Threading.Tasks.Task>(inner.Task);
         }
 
         public void Invoke(Action callback)
         {
             if (CheckAccess()) { callback(); return; }
-            var done = new System.Threading.ManualResetEventSlim(false);
+            using var done = new System.Threading.ManualResetEventSlim(false);
             Exception? error = null;
-            _queue.TryEnqueue(() =>
+            if (!_queue.TryEnqueue(() =>
             {
                 try { callback(); }
                 catch (Exception ex) { error = ex; }
                 finally { done.Set(); }
-            });
+            }))
+            {
+                done.Set();
+                return;
+            }
             done.Wait();
             if (error is not null) throw error;
         }
 
         public System.Threading.Tasks.Task<T> InvokeAsync<T>(Func<T> callback)
         {
-            var tcs = new System.Threading.Tasks.TaskCompletionSource<T>();
-            _queue.TryEnqueue(() =>
+            var tcs = new System.Threading.Tasks.TaskCompletionSource<T>(
+                System.Threading.Tasks.TaskCreationOptions.RunContinuationsAsynchronously);
+            if (!_queue.TryEnqueue(() =>
             {
-                try { tcs.SetResult(callback()); }
-                catch (Exception ex) { tcs.SetException(ex); }
-            });
+                try { tcs.TrySetResult(callback()); }
+                catch (Exception ex) { tcs.TrySetException(ex); }
+            }))
+            {
+                tcs.TrySetCanceled();
+            }
             return tcs.Task;
         }
 
@@ -288,7 +304,7 @@ namespace System.Windows.Threading
             {
                 _inner = q.CreateTimer();
                 _inner.IsRepeating = true;
-                _inner.Tick += (_, _) => Tick?.Invoke(this, EventArgs.Empty);
+                _inner.Tick += OnInnerTick;
             }
             else
             {
@@ -296,6 +312,9 @@ namespace System.Windows.Threading
                     $"DispatcherTimer created on thread {Environment.CurrentManagedThreadId} before the UI queue was captured — it will never tick");
             }
         }
+
+        private void OnInnerTick(DispatcherQueueTimer sender, object args) =>
+            Tick?.Invoke(this, EventArgs.Empty);
 
         // Additional constructor that matches WPF's DispatcherTimer(DispatcherPriority).
         public DispatcherTimer(DispatcherPriority priority) : this() { }
@@ -315,7 +334,18 @@ namespace System.Windows.Threading
             _inner?.Stop();
         }
 
-        public void Dispose() => _inner?.Stop();
+        public void Dispose()
+        {
+            IsEnabled = false;
+            DispatcherQueueTimer? inner = _inner;
+            _inner = null;
+            if (inner is not null)
+            {
+                inner.Stop();
+                inner.Tick -= OnInnerTick;
+            }
+            Tick = null;
+        }
     }
 }
 

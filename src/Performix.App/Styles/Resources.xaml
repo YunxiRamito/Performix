@@ -31,13 +31,6 @@
   <Color x:Key="Accent">#3B82F6</Color>
   <Color x:Key="Brand">#FF4040</Color>
 
-  <!-- Mode accents: only the selected tile's icon/border uses these. -->
-  <Color x:Key="EcoColor">#2ECC71</Color>
-  <Color x:Key="QuietColor">#00E5FF</Color>
-  <Color x:Key="BalancedColor">#3B82F6</Color>
-  <Color x:Key="PerformanceColor">#FF4081</Color>
-  <Color x:Key="TurboColor">#BF00FF</Color>
-
   <!-- ═══════════════════════════════════════════════════════
        BRUSHES
        ═══════════════════════════════════════════════════════ -->
@@ -53,16 +46,9 @@
   <SolidColorBrush x:Key="BrandBrush"          Color="{StaticResource Brand}"/>
   <SolidColorBrush x:Key="TransparentBrush"    Color="Transparent"/>
 
-  <SolidColorBrush x:Key="EcoBrush"         Color="{StaticResource EcoColor}"/>
-  <SolidColorBrush x:Key="QuietBrush"       Color="{StaticResource QuietColor}"/>
-  <SolidColorBrush x:Key="BalancedBrush"    Color="{StaticResource BalancedColor}"/>
-  <SolidColorBrush x:Key="PerformanceBrush" Color="{StaticResource PerformanceColor}"/>
-  <SolidColorBrush x:Key="TurboBrush"       Color="{StaticResource TurboColor}"/>
-
   <!-- ═══════════════════════════════════════════════════════
        TYPOGRAPHY
        ═══════════════════════════════════════════════════════ -->
-  <x:String x:Key="AppFont">Segoe UI Variable Text</x:String>
   <x:Double x:Key="FontSizeCaption">11</x:Double>
   <x:Double x:Key="FontSizeBody">12</x:Double>
   <x:Double x:Key="FontSizeHero">14</x:Double>
@@ -112,7 +98,7 @@
   <Style x:Key="PageTitleStyle" TargetType="TextBlock">
     <Setter Property="FontSize" Value="{StaticResource FontSizePageTitle}"/>
     <Setter Property="FontWeight" Value="SemiBold"/>
-    <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}"/>
+    <Setter Property="Foreground" Value="{ThemeResource PageTextPrimaryBrush}"/>
   </Style>
 
   <!-- The shell already prints the page name in the 40 DIP title bar; a page never repeats
@@ -148,7 +134,7 @@
   <Style x:Key="LabelTextStyle" TargetType="TextBlock">
     <Setter Property="FontSize" Value="{StaticResource FontSizeCaption}"/>
     <Setter Property="FontWeight" Value="SemiBold"/>
-    <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}"/>
+    <Setter Property="Foreground" Value="{ThemeResource PageTextPrimaryBrush}"/>
     <Setter Property="VerticalAlignment" Value="Center"/>
     <Setter Property="TextAlignment" Value="Center"/>
   </Style>
@@ -163,14 +149,14 @@
   <Style x:Key="HeroTextStyle" TargetType="TextBlock">
     <Setter Property="FontSize" Value="{StaticResource FontSizeHero}"/>
     <Setter Property="FontWeight" Value="SemiBold"/>
-    <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}"/>
+    <Setter Property="Foreground" Value="{ThemeResource PageTextPrimaryBrush}"/>
     <Setter Property="VerticalAlignment" Value="Center"/>
     <Setter Property="Typography.NumeralAlignment" Value="Tabular"/>
   </Style>
 
   <Style x:Key="CaptionTextStyle" TargetType="TextBlock">
     <Setter Property="FontSize" Value="{StaticResource FontSizeCaption}"/>
-    <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}"/>
+    <Setter Property="Foreground" Value="{ThemeResource TileTextMutedBrush}"/>
     <Setter Property="VerticalAlignment" Value="Center"/>
   </Style>
 
@@ -178,9 +164,17 @@
        so it sits on the number's baseline instead of floating in the middle of the line. -->
   <Style x:Key="UnitTextStyle" TargetType="TextBlock">
     <Setter Property="FontSize" Value="{StaticResource FontSizeCaption}"/>
-    <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}"/>
+    <Setter Property="Foreground" Value="{ThemeResource TileTextMutedBrush}"/>
     <Setter Property="VerticalAlignment" Value="Bottom"/>
     <Setter Property="Margin" Value="0,0,0,1"/>
+  </Style>
+
+  <Style x:Key="MetaValueStyle" TargetType="TextBlock">
+    <Setter Property="FontSize" Value="12"/>
+    <Setter Property="Foreground" Value="{ThemeResource PageTextPrimaryBrush}"/>
+    <Setter Property="VerticalAlignment" Value="Center"/>
+    <Setter Property="Typography.NumeralAlignment" Value="Tabular"/>
+    <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
   </Style>
 
   <Style x:Key="BodyTextStyle" TargetType="TextBlock">
@@ -197,22 +191,24 @@
   </Style>
 
   <!-- ═══════════════════════════════════════════════════════
-       CAPTION BUTTONS (28×28, radius 4)
+       CAPTION BUTTONS (28×28, radius 4; Expand has 40×40 hit target)
        ═══════════════════════════════════════════════════════ -->
   <Style x:Key="CaptionButtonStyle" TargetType="Button">
     <Setter Property="Background" Value="Transparent"/>
     <Setter Property="BorderBrush" Value="Transparent"/>
-    <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}"/>
+    <Setter Property="Foreground" Value="{ThemeResource PageTextSecondaryBrush}"/>
     <Setter Property="Width" Value="28"/>
     <Setter Property="Height" Value="28"/>
     <Setter Property="CornerRadius" Value="{ThemeResource AppControlCornerRadius}"/>
     <Setter Property="Padding" Value="0"/>
+    <Setter Property="UseSystemFocusVisuals" Value="False"/>
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="Button">
-          <Grid>
-            <Border x:Name="Bg" Background="Transparent" CornerRadius="{ThemeResource AppControlCornerRadius}"/>
-            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+          <Grid x:Name="Root" Background="Transparent">
+            <Border x:Name="Bg" Background="Transparent" CornerRadius="{TemplateBinding CornerRadius}"/>
+            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"
+                              Foreground="{TemplateBinding Foreground}"/>
             <VisualStateManager.VisualStateGroups>
               <VisualStateGroup x:Name="CommonStates">
                 <VisualState x:Name="Normal"/>
@@ -228,7 +224,7 @@
                 </VisualState>
                 <VisualState x:Name="Disabled">
                   <VisualState.Setters>
-                    <Setter Target="Bg.Opacity" Value="0.4"/>
+                    <Setter Target="Root.Opacity" Value="0.42"/>
                   </VisualState.Setters>
                 </VisualState>
               </VisualStateGroup>
@@ -239,24 +235,35 @@
     </Setter>
   </Style>
 
-  <Style x:Key="CloseCaptionButtonStyle" TargetType="Button" BasedOn="{StaticResource CaptionButtonStyle}">
+  <Style x:Key="ExpandCaptionButtonStyle" TargetType="Button" BasedOn="{StaticResource CaptionButtonStyle}">
+    <Setter Property="Width" Value="40"/>
+    <Setter Property="Height" Value="40"/>
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="Button">
-          <Grid>
-            <Border x:Name="Bg" Background="Transparent" CornerRadius="{ThemeResource AppControlCornerRadius}"/>
-            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+          <Grid x:Name="Root" Background="Transparent">
+            <Border x:Name="Bg" Width="28" Height="28"
+                    HorizontalAlignment="Center" VerticalAlignment="Center"
+                    Background="Transparent"
+                    CornerRadius="{TemplateBinding CornerRadius}"/>
+            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"
+                              Foreground="{TemplateBinding Foreground}"/>
             <VisualStateManager.VisualStateGroups>
               <VisualStateGroup x:Name="CommonStates">
                 <VisualState x:Name="Normal"/>
                 <VisualState x:Name="PointerOver">
                   <VisualState.Setters>
-                    <Setter Target="Bg.Background" Value="#C42B1C"/>
+                    <Setter Target="Bg.Background" Value="{StaticResource SectionBgHoverBrush}"/>
                   </VisualState.Setters>
                 </VisualState>
                 <VisualState x:Name="Pressed">
                   <VisualState.Setters>
-                    <Setter Target="Bg.Background" Value="#8E1F14"/>
+                    <Setter Target="Bg.Background" Value="{StaticResource SectionBgBrush}"/>
+                  </VisualState.Setters>
+                </VisualState>
+                <VisualState x:Name="Disabled">
+                  <VisualState.Setters>
+                    <Setter Target="Root.Opacity" Value="0.42"/>
                   </VisualState.Setters>
                 </VisualState>
               </VisualStateGroup>
@@ -301,10 +308,11 @@
     <Setter Property="Height" Value="{StaticResource TileHeight}"/>
     <Setter Property="HorizontalAlignment" Value="Stretch"/>
     <Setter Property="VerticalAlignment" Value="Stretch"/>
+    <Setter Property="UseSystemFocusVisuals" Value="False"/>
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="Button">
-          <Grid>
+          <Grid x:Name="Root">
             <Border x:Name="Bg" Background="{TemplateBinding Background}"
                     BorderBrush="{TemplateBinding BorderBrush}"
                     BorderThickness="{TemplateBinding BorderThickness}"
@@ -326,7 +334,7 @@
                 </VisualState>
                 <VisualState x:Name="Disabled">
                   <VisualState.Setters>
-                    <Setter Target="Bg.Opacity" Value="0.4"/>
+                    <Setter Target="Root.Opacity" Value="0.42"/>
                   </VisualState.Setters>
                 </VisualState>
               </VisualStateGroup>
@@ -337,14 +345,45 @@
     </Setter>
   </Style>
 
-  <!-- Selected variant of the tile: same template, accent tint + accent outline. A tile
-       swaps between this and ModeTileButtonStyle through Converters.BoolToStyle, so the
-       {ThemeResource} values resolve in the element's own theme scope (a function that
-       returned a brush would resolve against the Application theme and could pick the wrong
-       dictionary). -->
+  <!-- Selected variant of the tile: separate template so PointerOver/Pressed adjust
+       Bg.Opacity gently while keeping TileSelectedFillBrush and AccentBrush border intact. -->
   <Style x:Key="ModeTileButtonSelectedStyle" TargetType="Button" BasedOn="{StaticResource ModeTileButtonStyle}">
     <Setter Property="Background" Value="{ThemeResource TileSelectedFillBrush}"/>
     <Setter Property="BorderBrush" Value="{ThemeResource AccentBrush}"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="Button">
+          <Grid x:Name="Root">
+            <Border x:Name="Bg" Background="{TemplateBinding Background}"
+                    BorderBrush="{TemplateBinding BorderBrush}"
+                    BorderThickness="{TemplateBinding BorderThickness}"
+                    CornerRadius="{TemplateBinding CornerRadius}"/>
+            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"
+                              Margin="{TemplateBinding Padding}"/>
+            <VisualStateManager.VisualStateGroups>
+              <VisualStateGroup x:Name="CommonStates">
+                <VisualState x:Name="Normal"/>
+                <VisualState x:Name="PointerOver">
+                  <VisualState.Setters>
+                    <Setter Target="Bg.Opacity" Value="0.90"/>
+                  </VisualState.Setters>
+                </VisualState>
+                <VisualState x:Name="Pressed">
+                  <VisualState.Setters>
+                    <Setter Target="Bg.Opacity" Value="0.78"/>
+                  </VisualState.Setters>
+                </VisualState>
+                <VisualState x:Name="Disabled">
+                  <VisualState.Setters>
+                    <Setter Target="Root.Opacity" Value="0.42"/>
+                  </VisualState.Setters>
+                </VisualState>
+              </VisualStateGroup>
+            </VisualStateManager.VisualStateGroups>
+          </Grid>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
   </Style>
 
   <!-- Tile label + icon variants (the icon is accent only while its tile is selected, the
@@ -356,7 +395,9 @@
     <Setter Property="TextAlignment" Value="Center"/>
     <Setter Property="HorizontalAlignment" Value="Center"/>
     <Setter Property="VerticalAlignment" Value="Center"/>
-    <Setter Property="MaxLines" Value="1"/>
+    <Setter Property="TextWrapping" Value="Wrap"/>
+    <Setter Property="MaxLines" Value="2"/>
+    <Setter Property="LineHeight" Value="13"/>
     <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
   </Style>
 
@@ -390,11 +431,12 @@
     <Setter Property="Padding" Value="4,0"/>
     <Setter Property="FontSize" Value="{StaticResource FontSizeCaption}"/>
     <Setter Property="HorizontalAlignment" Value="Stretch"/>
+    <Setter Property="UseSystemFocusVisuals" Value="False"/>
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="Button">
-          <Grid>
-            <Border x:Name="Bg" Background="Transparent" CornerRadius="{ThemeResource AppControlCornerRadius}"/>
+          <Grid x:Name="Root" Background="Transparent">
+            <Border x:Name="Bg" Background="Transparent" CornerRadius="{TemplateBinding CornerRadius}"/>
             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"
                               Margin="{TemplateBinding Padding}"/>
             <VisualStateManager.VisualStateGroups>
@@ -408,6 +450,108 @@
                 <VisualState x:Name="Pressed">
                   <VisualState.Setters>
                     <Setter Target="Bg.Background" Value="{StaticResource SectionBgBrush}"/>
+                  </VisualState.Setters>
+                </VisualState>
+                <VisualState x:Name="Disabled">
+                  <VisualState.Setters>
+                    <Setter Target="Root.Opacity" Value="0.42"/>
+                  </VisualState.Setters>
+                </VisualState>
+              </VisualStateGroup>
+            </VisualStateManager.VisualStateGroups>
+          </Grid>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+  <!-- ═══════════════════════════════════════════════════════
+       SEGMENTED BUTTONS (30 high, radius 4; shared by secondary pages)
+       ═══════════════════════════════════════════════════════ -->
+  <Style x:Key="SegmentedButtonStyle" TargetType="Button">
+    <Setter Property="Height" Value="30"/>
+    <Setter Property="Padding" Value="6,0"/>
+    <Setter Property="CornerRadius" Value="{ThemeResource AppControlCornerRadius}"/>
+    <Setter Property="Background" Value="{ThemeResource TileIdleFillBrush}"/>
+    <Setter Property="BorderBrush" Value="Transparent"/>
+    <Setter Property="BorderThickness" Value="1"/>
+    <Setter Property="Foreground" Value="{ThemeResource ModeTileTextBrush}"/>
+    <Setter Property="FontSize" Value="11"/>
+    <Setter Property="FontWeight" Value="SemiBold"/>
+    <Setter Property="HorizontalAlignment" Value="Stretch"/>
+    <Setter Property="HorizontalContentAlignment" Value="Center"/>
+    <Setter Property="VerticalContentAlignment" Value="Center"/>
+    <Setter Property="UseSystemFocusVisuals" Value="False"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="Button">
+          <Grid x:Name="Root">
+            <Border x:Name="Bg" Background="{TemplateBinding Background}"
+                    BorderBrush="{TemplateBinding BorderBrush}"
+                    BorderThickness="{TemplateBinding BorderThickness}"
+                    CornerRadius="{TemplateBinding CornerRadius}"/>
+            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                              Margin="{TemplateBinding Padding}"
+                              Foreground="{TemplateBinding Foreground}"/>
+            <VisualStateManager.VisualStateGroups>
+              <VisualStateGroup x:Name="CommonStates">
+                <VisualState x:Name="Normal"/>
+                <VisualState x:Name="PointerOver">
+                  <VisualState.Setters>
+                    <Setter Target="Bg.Background" Value="{StaticResource SectionBgHoverBrush}"/>
+                  </VisualState.Setters>
+                </VisualState>
+                <VisualState x:Name="Pressed">
+                  <VisualState.Setters>
+                    <Setter Target="Bg.Background" Value="{StaticResource SectionBgBrush}"/>
+                  </VisualState.Setters>
+                </VisualState>
+                <VisualState x:Name="Disabled">
+                  <VisualState.Setters>
+                    <Setter Target="Root.Opacity" Value="0.42"/>
+                  </VisualState.Setters>
+                </VisualState>
+              </VisualStateGroup>
+            </VisualStateManager.VisualStateGroups>
+          </Grid>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+  <Style x:Key="SegmentedButtonSelectedStyle" TargetType="Button" BasedOn="{StaticResource SegmentedButtonStyle}">
+    <Setter Property="Background" Value="{ThemeResource TileSelectedFillBrush}"/>
+    <Setter Property="BorderBrush" Value="{ThemeResource AccentBrush}"/>
+    <Setter Property="Foreground" Value="{ThemeResource ModeTileTextSelectedBrush}"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="Button">
+          <Grid x:Name="Root">
+            <Border x:Name="Bg" Background="{TemplateBinding Background}"
+                    BorderBrush="{TemplateBinding BorderBrush}"
+                    BorderThickness="{TemplateBinding BorderThickness}"
+                    CornerRadius="{TemplateBinding CornerRadius}"/>
+            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                              Margin="{TemplateBinding Padding}"
+                              Foreground="{TemplateBinding Foreground}"/>
+            <VisualStateManager.VisualStateGroups>
+              <VisualStateGroup x:Name="CommonStates">
+                <VisualState x:Name="Normal"/>
+                <VisualState x:Name="PointerOver">
+                  <VisualState.Setters>
+                    <Setter Target="Bg.Opacity" Value="0.90"/>
+                  </VisualState.Setters>
+                </VisualState>
+                <VisualState x:Name="Pressed">
+                  <VisualState.Setters>
+                    <Setter Target="Bg.Opacity" Value="0.78"/>
+                  </VisualState.Setters>
+                </VisualState>
+                <VisualState x:Name="Disabled">
+                  <VisualState.Setters>
+                    <Setter Target="Root.Opacity" Value="0.42"/>
                   </VisualState.Setters>
                 </VisualState>
               </VisualStateGroup>
@@ -442,7 +586,7 @@
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="Button">
-          <Grid>
+          <Grid x:Name="Root">
             <Border x:Name="Bg" Background="{TemplateBinding Background}"
                     BorderBrush="{TemplateBinding BorderBrush}"
                     BorderThickness="{TemplateBinding BorderThickness}"
@@ -454,17 +598,17 @@
                 <VisualState x:Name="Normal"/>
                 <VisualState x:Name="PointerOver">
                   <VisualState.Setters>
-                    <Setter Target="Bg.Opacity" Value="0.85"/>
+                    <Setter Target="Bg.Background" Value="{StaticResource SectionBgHoverBrush}"/>
                   </VisualState.Setters>
                 </VisualState>
                 <VisualState x:Name="Pressed">
                   <VisualState.Setters>
-                    <Setter Target="Bg.Opacity" Value="0.7"/>
+                    <Setter Target="Bg.Background" Value="{StaticResource SectionBgBrush}"/>
                   </VisualState.Setters>
                 </VisualState>
                 <VisualState x:Name="Disabled">
                   <VisualState.Setters>
-                    <Setter Target="Bg.Opacity" Value="0.4"/>
+                    <Setter Target="Root.Opacity" Value="0.42"/>
                   </VisualState.Setters>
                 </VisualState>
               </VisualStateGroup>
@@ -478,6 +622,40 @@
   <Style x:Key="ChipButtonSelectedStyle" TargetType="Button" BasedOn="{StaticResource ChipButtonStyle}">
     <Setter Property="Background" Value="{ThemeResource AccentBrush}"/>
     <Setter Property="BorderBrush" Value="{ThemeResource AccentBrush}"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="Button">
+          <Grid x:Name="Root">
+            <Border x:Name="Bg" Background="{TemplateBinding Background}"
+                    BorderBrush="{TemplateBinding BorderBrush}"
+                    BorderThickness="{TemplateBinding BorderThickness}"
+                    CornerRadius="{TemplateBinding CornerRadius}"/>
+            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"
+                              Margin="{TemplateBinding Padding}"/>
+            <VisualStateManager.VisualStateGroups>
+              <VisualStateGroup x:Name="CommonStates">
+                <VisualState x:Name="Normal"/>
+                <VisualState x:Name="PointerOver">
+                  <VisualState.Setters>
+                    <Setter Target="Bg.Opacity" Value="0.88"/>
+                  </VisualState.Setters>
+                </VisualState>
+                <VisualState x:Name="Pressed">
+                  <VisualState.Setters>
+                    <Setter Target="Bg.Opacity" Value="0.75"/>
+                  </VisualState.Setters>
+                </VisualState>
+                <VisualState x:Name="Disabled">
+                  <VisualState.Setters>
+                    <Setter Target="Root.Opacity" Value="0.42"/>
+                  </VisualState.Setters>
+                </VisualState>
+              </VisualStateGroup>
+            </VisualStateManager.VisualStateGroups>
+          </Grid>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
   </Style>
   <!-- ═══════════════════════════════════════════════════════
        DIALOG PRIMARY BUTTON (S6)
@@ -511,11 +689,12 @@
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="Button">
-          <Grid>
+          <Grid x:Name="Root">
             <Border x:Name="Bg" Background="{TemplateBinding Background}"
                     CornerRadius="{TemplateBinding CornerRadius}"/>
             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"
-                              Margin="{TemplateBinding Padding}"/>
+                              Margin="{TemplateBinding Padding}"
+                              Foreground="{TemplateBinding Foreground}"/>
             <VisualStateManager.VisualStateGroups>
               <VisualStateGroup x:Name="CommonStates">
                 <VisualState x:Name="Normal"/>
@@ -531,7 +710,7 @@
                 </VisualState>
                 <VisualState x:Name="Disabled">
                   <VisualState.Setters>
-                    <Setter Target="Bg.Opacity" Value="0.4"/>
+                    <Setter Target="Root.Opacity" Value="0.42"/>
                   </VisualState.Setters>
                 </VisualState>
               </VisualStateGroup>
@@ -602,7 +781,7 @@
     <Setter Property="Glyph" Value="&#xE946;"/>
     <Setter Property="FontSize" Value="{StaticResource FontSizeCaption}"/>
     <Setter Property="HorizontalAlignment" Value="Left"/>
-    <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}"/>
+    <Setter Property="Foreground" Value="{ThemeResource TileTextMutedBrush}"/>
     <Setter Property="VerticalAlignment" Value="Center"/>
     <Setter Property="AutomationProperties.AccessibilityView" Value="Raw"/>
   </Style>
@@ -632,7 +811,7 @@
   <Style x:Key="SettingSwitchStyle" TargetType="ToggleSwitch">
     <Setter Property="MinWidth" Value="0"/>
     <Setter Property="FontSize" Value="{StaticResource FontSizeBody}"/>
-    <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}"/>
+    <Setter Property="Foreground" Value="{ThemeResource PageTextSecondaryBrush}"/>
     <Setter Property="HorizontalAlignment" Value="Right"/>
     <Setter Property="VerticalAlignment" Value="Center"/>
   </Style>
@@ -681,7 +860,7 @@
   <Style x:Key="SettingChevronStyle" TargetType="TextBlock">
     <Setter Property="Text" Value="&#x203A;"/>
     <Setter Property="FontSize" Value="{StaticResource FontSizePageTitle}"/>
-    <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}"/>
+    <Setter Property="Foreground" Value="{ThemeResource TileTextMutedBrush}"/>
     <Setter Property="VerticalAlignment" Value="Center"/>
     <Setter Property="AutomationProperties.AccessibilityView" Value="Raw"/>
   </Style>
@@ -900,8 +1079,8 @@
       <SolidColorBrush x:Key="SliderThumbBackgroundPressed" Color="#2A6BD6"/>
       <SolidColorBrush x:Key="ProgressBarForeground" Color="#3B82F6"/>
       <!-- R5: no white "focus box" on a clicked ComboBox -->
-      <SolidColorBrush x:Key="ComboBoxBorderBrushFocused" Color="#26FFFFFF"/>
-      <SolidColorBrush x:Key="ComboBoxBorderBrushFocusedPressed" Color="#26FFFFFF"/>
+      <SolidColorBrush x:Key="ComboBoxBorderBrushFocused" Color="#26000000"/>
+      <SolidColorBrush x:Key="ComboBoxBorderBrushFocusedPressed" Color="#26000000"/>
       <SolidColorBrush x:Key="ComboBoxBorderBrushPointerOver" Color="#33000000"/>
       <!-- ── APPEARANCE BRUSHES (tiles / chips) — Light set ───────────────────
            The dark greys (#A8A8BC) collapse on a near-white surface (~1.9:1), so the light

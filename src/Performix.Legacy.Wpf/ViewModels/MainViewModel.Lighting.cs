@@ -775,12 +775,14 @@ namespace PreySense.Frontend.ViewModels
 
         public void SaveLightingSettings() => _ = QueueLighting(LightingWork.Save);
 
-        public void LoadCoverLightingSettings()
+        public void LoadCoverLightingSettings() => LoadCoverLightingSettings(null);
+
+        private void LoadCoverLightingSettings(PreySense.Core.Configuration.PreySenseConfig? snapshot)
         {
             _isLoadingLighting = true;
             try
             {
-                var cover = PreySense.Core.Configuration.ConfigurationService.Instance.GetCurrent().Lighting.Cover;
+                var cover = (snapshot ?? PreySense.Core.Configuration.ConfigurationService.Instance.GetSnapshot()).Lighting.Cover;
                 CoverLightingMode = cover.Mode;
                 CoverHexColor = NormalizeHex(cover.ColorHex);
                 // Brightness 0 replaces the old on/off switch.
@@ -805,12 +807,14 @@ namespace PreySense.Frontend.ViewModels
             }
         }
 
-        public void LoadRgbSettings()
+        public void LoadRgbSettings() => LoadRgbSettings(null);
+
+        private void LoadRgbSettings(PreySense.Core.Configuration.PreySenseConfig? snapshot)
         {
             _isLoadingLighting = true;
             try
             {
-                var kbd = PreySense.Core.Configuration.ConfigurationService.Instance.GetCurrent().Lighting.Keyboard;
+                var kbd = (snapshot ?? PreySense.Core.Configuration.ConfigurationService.Instance.GetSnapshot()).Lighting.Keyboard;
                 _isSyncingRgbBrightness = true;
                 RgbBrightness = SnapBrightness(kbd.Brightness);
                 _isSyncingRgbBrightness = false;

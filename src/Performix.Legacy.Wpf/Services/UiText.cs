@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 
 namespace PreySense.Frontend.Services;
@@ -8,14 +9,14 @@ internal static class UiText
 
     public static IReadOnlyDictionary<string, string>? For(string language) => language switch
     {
-        "zh-CN" => Chinese,
-        "hi-IN" => Hindi,
-        "es-ES" => Spanish,
-        "fr-FR" => French,
+        "zh-CN" => Chinese.Value,
+        "hi-IN" => Hindi.Value,
+        "es-ES" => Spanish.Value,
+        "fr-FR" => French.Value,
         _ => null
     };
 
-    private static readonly Dictionary<string, string> Chinese = new(StringComparer.Ordinal)
+    private static readonly Lazy<Dictionary<string, string>> Chinese = new(() => new Dictionary<string, string>(StringComparer.Ordinal)
     {
         ["Dynamic Bar"] = "动态灯条",
         ["Dynamic Bar (Front)"] = "动态灯条 (前部)",
@@ -328,9 +329,19 @@ internal static class UiText
         ["Stage Change Delay"] = "档位切换延迟",
         ["Turbo Time Limit [Tau]"] = "睿频时间限制 [Tau]",
         ["Locked"] = "已锁定",
-    };
+        ["Max frequency (MHz)"] = "最高频率上限 (MHz)",
+        ["0 = unlimited. Sets a hard Windows MHz ceiling (PROCFREQMAX) without a kernel driver."] = "0 = 不限制。无需内核驱动即可通过 Windows 电源方案（PROCFREQMAX）设定最高频率上限。",
+        ["Unlimited"] = "不限制",
+        ["Foreground bindings"] = "前台进程自动切换",
+        ["Process names (comma-separated)"] = "进程名（逗号分隔，如 Cyberpunk2077）",
+        ["Applies this profile's fan curve automatically while any listed process is in the foreground."] = "当列表中的任意程序处于前台时，自动应用当前模式的风扇曲线。",
+        ["Hysteresis (°C)"] = "迟滞 (°C)",
+        ["Restore default"] = "恢复默认",
+        ["ThrottleStop or XTU detected"] = "检测到 ThrottleStop 或 XTU 正在运行",
+        ["External CPU tuning tool is active and may compete with Performix CPU scheduling."] = "外部 CPU 调校工具正在运行，可能与 Performix 的电源调度设置产生冲突。",
+    });
 
-private static readonly Dictionary<string, string> Hindi = new(StringComparer.Ordinal)
+    private static readonly Lazy<Dictionary<string, string>> Hindi = new(() => new Dictionary<string, string>(StringComparer.Ordinal)
     {
         ["Dynamic Bar"] = "डायनामिक बार",
         ["Dynamic Bar (Front)"] = "डायनामिक बार (सामने)",
@@ -642,9 +653,9 @@ private static readonly Dictionary<string, string> Hindi = new(StringComparer.Or
         ["Stage Change Delay"] = "चरण परिवर्तन विलंब",
         ["Turbo Time Limit [Tau]"] = "टर्बो समय सीमा [Tau]",
         ["Locked"] = "लॉक है",
-    };
+    });
 
-private static readonly Dictionary<string, string> Spanish = new(StringComparer.Ordinal)
+    private static readonly Lazy<Dictionary<string, string>> Spanish = new(() => new Dictionary<string, string>(StringComparer.Ordinal)
     {
         ["Dynamic Bar"] = "Barra dinámica",
         ["Dynamic Bar (Front)"] = "Barra dinámica (Frontal)",
@@ -956,9 +967,9 @@ private static readonly Dictionary<string, string> Spanish = new(StringComparer.
         ["Stage Change Delay"] = "Retraso de cambio de etapa",
         ["Turbo Time Limit [Tau]"] = "Límite de tiempo Turbo [Tau]",
         ["Locked"] = "Bloqueado",
-    };
+    });
 
-private static readonly Dictionary<string, string> French = new(StringComparer.Ordinal)
+    private static readonly Lazy<Dictionary<string, string>> French = new(() => new Dictionary<string, string>(StringComparer.Ordinal)
     {
         ["Dynamic Bar"] = "Barre dynamique",
         ["Dynamic Bar (Front)"] = "Barre dynamique (Avant)",
@@ -1270,5 +1281,5 @@ private static readonly Dictionary<string, string> French = new(StringComparer.O
         ["Stage Change Delay"] = "Délai de changement d’étage",
         ["Turbo Time Limit [Tau]"] = "Limite de temps Turbo [Tau]",
         ["Locked"] = "Verrouillé",
-    };
+    });
 }

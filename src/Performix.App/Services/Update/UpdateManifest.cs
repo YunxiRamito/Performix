@@ -374,16 +374,21 @@ namespace Predex.WinUI.Services.Update
             return true;
         }
 
-        /// <summary>64 hex characters, nothing else (the manifest never says "sha512:").</summary>
+        /// <summary>
+        /// 64 hex characters with at least one non-zero hex digit (rejects all-zero placeholder
+        /// hashes such as <c>0000...0000</c> before downloading; the manifest never says "sha512:").
+        /// </summary>
         public static bool IsValidSha256(string? value)
         {
             if (value is null || value.Length != 64) return false;
+            bool hasNonZero = false;
             foreach (char c in value)
             {
                 bool hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
                 if (!hex) return false;
+                if (c != '0') hasNonZero = true;
             }
-            return true;
+            return hasNonZero;
         }
 
         /// <summary>

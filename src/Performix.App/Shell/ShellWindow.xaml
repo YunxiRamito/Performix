@@ -31,10 +31,6 @@
     mc:Ignorable="d"
     Title="Performix">
 
-  <Window.SystemBackdrop>
-    <MicaBackdrop Kind="BaseAlt"/>
-  </Window.SystemBackdrop>
-
   <Grid x:Name="RootGrid" Background="Transparent">
     <Grid.RowDefinitions>
       <RowDefinition Height="40"/>
@@ -74,9 +70,9 @@
               </Rectangle.Fill>
             </Rectangle>
             <TextBlock Text="Performix" FontSize="12" FontWeight="SemiBold" CharacterSpacing="120"
-                       Foreground="{StaticResource TextPrimaryBrush}" VerticalAlignment="Center"/>
+                       Foreground="{ThemeResource PageTextPrimaryBrush}" VerticalAlignment="Center"/>
             <Border Width="1" Height="12" VerticalAlignment="Center"
-                    Background="{StaticResource BorderSubtleBrush}"/>
+                    Background="{ThemeResource DividerStrokeColorDefaultBrush}"/>
             <!-- Title bar holds the wordmark and BOTH temperatures, and deliberately no version
                  string: a 15-character pre-release version (v0.1.0-alpha.1) is what used to
                  overflow 320 DIP and clip the GPU group's °C. The version now lives on the
@@ -85,7 +81,7 @@
                  estimation. -->
             <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
               <TextBlock Text="CPU" FontSize="11" FontWeight="Normal"
-                         Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center"/>
+                         Foreground="{ThemeResource PageTextSecondaryBrush}" VerticalAlignment="Center"/>
               <TextBlock Text="{x:Bind controls:TelemetryText.Value(ViewModel.CpuTemperatureText), Mode=OneWay}"
                          Style="{StaticResource HeroTextStyle}"
                          ToolTipService.ToolTip="CPU"
@@ -96,7 +92,7 @@
             </StackPanel>
             <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center" Margin="8,0,0,0">
               <TextBlock Text="GPU" FontSize="11" FontWeight="Normal"
-                         Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center"/>
+                         Foreground="{ThemeResource PageTextSecondaryBrush}" VerticalAlignment="Center"/>
               <TextBlock Text="{x:Bind controls:TelemetryText.Value(ViewModel.GpuTemperatureText), Mode=OneWay}"
                          Style="{StaticResource HeroTextStyle}"
                          ToolTipService.ToolTip="GPU"
@@ -130,20 +126,19 @@
            the CaptionButtonStyle hover/pressed fill inherited. -->
       <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4"
                   VerticalAlignment="Center">
-        <Button x:Name="ExpandButton" Style="{StaticResource CaptionButtonStyle}"
-                Width="40" Height="40"
+        <Button x:Name="ExpandButton" Style="{StaticResource ExpandCaptionButtonStyle}"
                 AutomationProperties.AutomationId="BtnExpand"
                 AutomationProperties.Name="Expand"
                 Click="ExpandButton_Click">
           <FontIcon x:Name="ExpandGlyph" FontFamily="Segoe Fluent Icons" Glyph="&#xE70D;" FontSize="12"
                     RenderTransformOrigin="0.5,0.5"
-                    Foreground="{StaticResource TextSecondaryBrush}"/>
+                    Foreground="{ThemeResource PageTextSecondaryBrush}"/>
         </Button>
       </StackPanel>
 
       <!-- Hairline between the title bar and the page (single border language). -->
       <Border Grid.ColumnSpan="2" Height="1" VerticalAlignment="Bottom" Margin="12,0"
-              Background="{StaticResource BorderSubtleBrush}"/>
+              Background="{ThemeResource DividerStrokeColorDefaultBrush}"/>
     </Grid>
 
     <!-- ═══ PAGE HOST (one window, pages swapped in) ═══ -->

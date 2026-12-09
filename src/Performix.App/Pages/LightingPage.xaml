@@ -43,40 +43,27 @@
     Background="Transparent"
     IsTabStop="True" UseSystemFocusVisuals="False">
 
-  <Page.Resources>
-    <!-- Destructive actions get their own style (rule: never style reset like apply). -->
-    <Style x:Key="DestructiveButtonStyle" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
-      <Setter Property="Background" Value="#2EFF4040"/>
-      <Setter Property="BorderBrush" Value="#66FF4040"/>
-      <Setter Property="Foreground" Value="#FFFF8A8A"/>
-      <Setter Property="CornerRadius" Value="4"/>
-    </Style>
-  </Page.Resources>
-
   <Grid>
     <Grid.RowDefinitions>
       <RowDefinition Height="*"/>
-      <RowDefinition Height="44"/>
+      <RowDefinition Height="46"/>
     </Grid.RowDefinitions>
-    <!-- X1: the page-level action bar is pinned below the scroll area (44 DIP, never cut by
+    <!-- X1: the page-level action bar is pinned below the scroll area (46 DIP, never cut by
          the window edge). Its height is reported to the shell through the PageFooter name. -->
-    <ScrollViewer x:Name="PageScroll" Grid.Row="0" Padding="12,10,12,12"
+    <ScrollViewer x:Name="PageScroll" Grid.Row="0" Padding="12,12,12,12"
                   HorizontalScrollBarVisibility="Disabled"
                   VerticalScrollBarVisibility="Auto">
       <StackPanel Spacing="8" MaxWidth="720" HorizontalAlignment="Stretch">
 
-        <!-- ═══ Header: refreshing chip only ═════════════════════════════════
-             The shell title bar already prints "灯光"; a heading or a subtitle line under it
-             would spend ~50 DIP of a 280 DIP window saying the same thing twice
-             (docs\UI-DESIGN-RULES.md §7). -->
-        <Grid ColumnSpacing="8" Margin="0,0,0,4">
+        <!-- ═══ Header: refreshing chip only (collapsed cleanly when idle) ═══ -->
+        <Grid ColumnSpacing="8"
+              Visibility="{x:Bind local:Converters.BoolToVis(Vm.IsRefreshingLightingDevices), Mode=OneWay}">
           <Grid.ColumnDefinitions>
             <ColumnDefinition Width="*"/>
             <ColumnDefinition Width="Auto"/>
           </Grid.ColumnDefinitions>
-          <Border Grid.Column="1" CornerRadius="4" Padding="6,2" VerticalAlignment="Center"
-                  Background="{StaticResource SectionBgBrush}"
-                  Visibility="{x:Bind local:Converters.BoolToVis(Vm.IsRefreshingLightingDevices), Mode=OneWay}">
+          <Border Grid.Column="1" CornerRadius="{ThemeResource AppControlCornerRadius}" Padding="6,2" VerticalAlignment="Center"
+                  Background="{ThemeResource TileIdleFillBrush}">
             <TextBlock Text="{x:Bind local:Loc.T('Refresh')}" Style="{StaticResource ChipTextStyle}"/>
           </Border>
         </Grid>
@@ -113,7 +100,7 @@
                  description below); the chip list only appears when there is something to
                  choose between. Visibility comes from the page (DeviceListVisibility). -->
             <TextBlock Text="{x:Bind SingleDeviceName, Mode=OneWay}"
-                       FontSize="12" Foreground="{StaticResource TextPrimaryBrush}"
+                       FontSize="12" Foreground="{ThemeResource PageTextPrimaryBrush}"
                        Visibility="{x:Bind SingleDeviceVisibility, Mode=OneWay}"
                        AutomationProperties.AutomationId="TxtSingleLightingDevice"/>
             <ListView x:Name="DeviceList"
@@ -136,8 +123,8 @@
                   <Setter Property="MinHeight" Value="28"/>
                   <Setter Property="Padding" Value="8,4"/>
                   <Setter Property="Margin" Value="0,0,6,0"/>
-                  <Setter Property="CornerRadius" Value="4"/>
-                  <Setter Property="Background" Value="{StaticResource SectionBgBrush}"/>
+                  <Setter Property="CornerRadius" Value="{ThemeResource AppControlCornerRadius}"/>
+                  <Setter Property="Background" Value="{ThemeResource TileIdleFillBrush}"/>
                 </Style>
               </ListView.ItemContainerStyle>
               <ListView.ItemTemplate>
@@ -248,6 +235,7 @@
               </Grid.ColumnDefinitions>
               <TextBlock Text="{x:Bind local:Loc.T('Lighting Mode')}" Style="{StaticResource SectionTitleStyle}"/>
               <ComboBox x:Name="LightingModeCombo" Grid.Column="1" MinWidth="140" Height="30"
+                        CornerRadius="{ThemeResource AppControlCornerRadius}"
                         HorizontalAlignment="Right" SelectionChanged="LightingModeCombo_SelectionChanged"
                         AutomationProperties.AutomationId="CmbLightingMode"
                         AutomationProperties.Name="{x:Bind local:Loc.T('Lighting Mode')}">
@@ -267,8 +255,10 @@
                   <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
                 <TextBlock Text="{x:Bind local:Loc.T('Sync All Zones')}" Style="{StaticResource SectionTitleStyle}"/>
-                <ToggleSwitch Grid.Column="1" IsOn="{x:Bind Vm.IsRgbSyncZonesEnabled, Mode=TwoWay}"
-                              OnContent="" OffContent="" MinWidth="0"
+                <ToggleSwitch Grid.Column="1"
+                              Style="{StaticResource SettingSwitchStyle}"
+                              IsOn="{x:Bind Vm.IsRgbSyncZonesEnabled, Mode=TwoWay}"
+                              OnContent="" OffContent=""
                               AutomationProperties.AutomationId="ChkSyncAllZones"
                               AutomationProperties.Name="{x:Bind local:Loc.T('Sync All Zones')}"/>
               </Grid>
@@ -280,6 +270,7 @@
                 </Grid.ColumnDefinitions>
                 <TextBlock Text="{x:Bind local:Loc.T('Preset Themes')}" Style="{StaticResource SectionTitleStyle}"/>
                 <ComboBox x:Name="StaticPresetCombo" Grid.Column="1" MinWidth="150" Height="30"
+                          CornerRadius="{ThemeResource AppControlCornerRadius}"
                           MaxDropDownHeight="360" HorizontalAlignment="Right"
                           ItemsSource="{x:Bind ZonePresetOptions}"
                           DisplayMemberPath="DisplayName"
@@ -288,7 +279,7 @@
                           AutomationProperties.Name="{x:Bind local:Loc.T('Preset Themes')}"/>
               </Grid>
 
-              <!-- 4 zones. Selected zone gets an accent outline; colour is edited below. -->
+              <!-- 4 zones. Selected zone gets an accent fill; colour is edited below. -->
               <Grid x:Name="ZoneButtonRow" ColumnSpacing="4">
                 <Grid.ColumnDefinitions>
                   <ColumnDefinition Width="*"/>
@@ -297,28 +288,28 @@
                   <ColumnDefinition Width="*"/>
                 </Grid.ColumnDefinitions>
                 <Button x:Name="Zone1Button" Grid.Column="0" Content="{x:Bind local:Loc.T('Zone 1')}"
-                        Height="32" HorizontalAlignment="Stretch" CornerRadius="4" Padding="4,0"
+                        Height="32" HorizontalAlignment="Stretch" CornerRadius="{ThemeResource AppControlCornerRadius}" Padding="4,0"
                         Background="{x:Bind pages:LightingFormat.ZoneBackground(Vm.SelectedRgbZone, 1, Vm.IsRgbSyncZonesEnabled), Mode=OneWay}"
                         Foreground="{x:Bind pages:LightingFormat.ZoneForeground(Vm.SelectedRgbZone, 1, Vm.IsRgbSyncZonesEnabled), Mode=OneWay}"
                         BorderThickness="0" Click="Zone1_Click"
                         AutomationProperties.AutomationId="BtnZone1"
                         AutomationProperties.Name="{x:Bind local:Loc.T('Zone 1')}"/>
                 <Button x:Name="Zone2Button" Grid.Column="1" Content="{x:Bind local:Loc.T('Zone 2')}"
-                        Height="32" HorizontalAlignment="Stretch" CornerRadius="4" Padding="4,0"
+                        Height="32" HorizontalAlignment="Stretch" CornerRadius="{ThemeResource AppControlCornerRadius}" Padding="4,0"
                         Background="{x:Bind pages:LightingFormat.ZoneBackground(Vm.SelectedRgbZone, 2, Vm.IsRgbSyncZonesEnabled), Mode=OneWay}"
                         Foreground="{x:Bind pages:LightingFormat.ZoneForeground(Vm.SelectedRgbZone, 2, Vm.IsRgbSyncZonesEnabled), Mode=OneWay}"
                         BorderThickness="0" Click="Zone2_Click"
                         AutomationProperties.AutomationId="BtnZone2"
                         AutomationProperties.Name="{x:Bind local:Loc.T('Zone 2')}"/>
                 <Button x:Name="Zone3Button" Grid.Column="2" Content="{x:Bind local:Loc.T('Zone 3')}"
-                        Height="32" HorizontalAlignment="Stretch" CornerRadius="4" Padding="4,0"
+                        Height="32" HorizontalAlignment="Stretch" CornerRadius="{ThemeResource AppControlCornerRadius}" Padding="4,0"
                         Background="{x:Bind pages:LightingFormat.ZoneBackground(Vm.SelectedRgbZone, 3, Vm.IsRgbSyncZonesEnabled), Mode=OneWay}"
                         Foreground="{x:Bind pages:LightingFormat.ZoneForeground(Vm.SelectedRgbZone, 3, Vm.IsRgbSyncZonesEnabled), Mode=OneWay}"
                         BorderThickness="0" Click="Zone3_Click"
                         AutomationProperties.AutomationId="BtnZone3"
                         AutomationProperties.Name="{x:Bind local:Loc.T('Zone 3')}"/>
                 <Button x:Name="Zone4Button" Grid.Column="3" Content="{x:Bind local:Loc.T('Zone 4')}"
-                        Height="32" HorizontalAlignment="Stretch" CornerRadius="4" Padding="4,0"
+                        Height="32" HorizontalAlignment="Stretch" CornerRadius="{ThemeResource AppControlCornerRadius}" Padding="4,0"
                         Background="{x:Bind pages:LightingFormat.ZoneBackground(Vm.SelectedRgbZone, 4, Vm.IsRgbSyncZonesEnabled), Mode=OneWay}"
                         Foreground="{x:Bind pages:LightingFormat.ZoneForeground(Vm.SelectedRgbZone, 4, Vm.IsRgbSyncZonesEnabled), Mode=OneWay}"
                         BorderThickness="0" Click="Zone4_Click"
@@ -340,10 +331,11 @@
 
               <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Left">
                 <TextBlock Text="{x:Bind local:Loc.T('Color')}" Style="{StaticResource SectionTitleStyle}"/>
-                <Border Width="20" Height="20" CornerRadius="4" BorderThickness="1"
-                        BorderBrush="{StaticResource BorderStrongBrush}"
+                <Border Width="20" Height="20" CornerRadius="{ThemeResource AppControlCornerRadius}" BorderThickness="1"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                         Background="{x:Bind pages:LightingFormat.HexToBrush(Vm.SelectedHexColor), Mode=OneWay}"/>
                 <TextBox x:Name="ZoneHexBox" Width="96" Height="30" MaxLength="7"
+                         CornerRadius="{ThemeResource AppControlCornerRadius}"
                          FontFamily="Consolas, Segoe UI" FontSize="12" FontWeight="SemiBold"
                          TextAlignment="Center" TextChanged="ZoneHexBox_TextChanged"
                          LostFocus="ZoneHexBox_LostFocus"
@@ -363,6 +355,7 @@
                 </Grid.ColumnDefinitions>
                 <TextBlock Text="{x:Bind local:Loc.T('Dynamic Effect')}" Style="{StaticResource SectionTitleStyle}"/>
                 <ComboBox x:Name="DynamicEffectCombo" Grid.Column="1" MinWidth="150" Height="30"
+                          CornerRadius="{ThemeResource AppControlCornerRadius}"
                           MaxDropDownHeight="360" HorizontalAlignment="Right"
                           ItemsSource="{x:Bind HardwareEffectOptions}"
                           DisplayMemberPath="DisplayName"
@@ -398,6 +391,7 @@
                 </Grid.ColumnDefinitions>
                 <TextBlock Text="{x:Bind local:Loc.T('Software Effect')}" Style="{StaticResource SectionTitleStyle}"/>
                 <ComboBox x:Name="SoftwareEffectCombo" Grid.Column="1" MinWidth="150" Height="30"
+                          CornerRadius="{ThemeResource AppControlCornerRadius}"
                           MaxDropDownHeight="360" HorizontalAlignment="Right"
                           ItemsSource="{x:Bind SoftwareEffectOptions}"
                           DisplayMemberPath="DisplayName"
@@ -434,8 +428,10 @@
                 <ColumnDefinition Width="Auto"/>
               </Grid.ColumnDefinitions>
               <TextBlock Text="{x:Bind local:Loc.T('Sync With Keyboard')}" Style="{StaticResource SectionTitleStyle}"/>
-              <ToggleSwitch Grid.Column="1" IsOn="{x:Bind Vm.IsCoverSyncWithKeyboard, Mode=TwoWay}"
-                            OnContent="" OffContent="" MinWidth="0"
+              <ToggleSwitch Grid.Column="1"
+                            Style="{StaticResource SettingSwitchStyle}"
+                            IsOn="{x:Bind Vm.IsCoverSyncWithKeyboard, Mode=TwoWay}"
+                            OnContent="" OffContent=""
                             AutomationProperties.AutomationId="ChkSyncWithKeyboard"
                             AutomationProperties.Name="{x:Bind local:Loc.T('Sync With Keyboard')}"/>
             </Grid>
@@ -469,6 +465,7 @@
               </Grid.ColumnDefinitions>
               <TextBlock Text="{x:Bind local:Loc.T('Effect Mode')}" Style="{StaticResource SectionTitleStyle}"/>
               <ComboBox x:Name="CoverModeCombo" Grid.Column="1" MinWidth="130" Height="30"
+                        CornerRadius="{ThemeResource AppControlCornerRadius}"
                         HorizontalAlignment="Right" ItemsSource="{x:Bind CoverModeOptions}"
                         DisplayMemberPath="DisplayName"
                         SelectionChanged="CoverModeCombo_SelectionChanged"
@@ -486,6 +483,7 @@
                 </Grid.ColumnDefinitions>
                 <TextBlock Text="{x:Bind local:Loc.T('Preset Themes')}" Style="{StaticResource SectionTitleStyle}"/>
                 <ComboBox x:Name="CoverPresetCombo" Grid.Column="1" MinWidth="150" Height="30"
+                          CornerRadius="{ThemeResource AppControlCornerRadius}"
                           MaxDropDownHeight="360" HorizontalAlignment="Right"
                           ItemsSource="{x:Bind CoverPresetOptions}"
                           DisplayMemberPath="DisplayName"
@@ -494,10 +492,6 @@
                           AutomationProperties.Name="{x:Bind local:Loc.T('Preset Themes')}"/>
               </Grid>
 
-                            <!-- R5: the ColorPicker template pins its inner ColorSpectrum to MinWidth/MinHeight
-                   256, so the 160 DIP outer size clipped the ring to a quarter circle. The
-                   primitive has no template and no minimum: 160 DIP renders the whole ring and
-                   the selection can be dragged to the rim. Colour <-> hex stays on the VM. -->
               <primitives:ColorSpectrum x:Name="CoverColorPicker"
                                         Width="160" Height="160"
                                         Shape="Ring"
@@ -508,10 +502,11 @@
 
               <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Left">
                 <TextBlock Text="{x:Bind local:Loc.T('Color')}" Style="{StaticResource SectionTitleStyle}"/>
-                <Border Width="20" Height="20" CornerRadius="4" BorderThickness="1"
-                        BorderBrush="{StaticResource BorderStrongBrush}"
+                <Border Width="20" Height="20" CornerRadius="{ThemeResource AppControlCornerRadius}" BorderThickness="1"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                         Background="{x:Bind pages:LightingFormat.HexToBrush(Vm.CoverHexColor), Mode=OneWay}"/>
                 <TextBox x:Name="CoverHexBox" Width="96" Height="30" MaxLength="7"
+                         CornerRadius="{ThemeResource AppControlCornerRadius}"
                          FontFamily="Consolas, Segoe UI" FontSize="12" FontWeight="SemiBold"
                          TextAlignment="Center" TextChanged="CoverHexBox_TextChanged"
                          LostFocus="CoverHexBox_LostFocus"
@@ -555,8 +550,10 @@
                 <ColumnDefinition Width="Auto"/>
               </Grid.ColumnDefinitions>
               <TextBlock Text="{x:Bind local:Loc.T('Sync With Keyboard')}" Style="{StaticResource SectionTitleStyle}"/>
-              <ToggleSwitch Grid.Column="1" IsOn="{x:Bind Vm.IsModeKeySyncWithKeyboard, Mode=TwoWay}"
-                            OnContent="" OffContent="" MinWidth="0"
+              <ToggleSwitch Grid.Column="1"
+                            Style="{StaticResource SettingSwitchStyle}"
+                            IsOn="{x:Bind Vm.IsModeKeySyncWithKeyboard, Mode=TwoWay}"
+                            OnContent="" OffContent=""
                             AutomationProperties.AutomationId="ChkModeKeySync"
                             AutomationProperties.Name="{x:Bind local:Loc.T('Sync With Keyboard')}"/>
             </Grid>
@@ -571,6 +568,7 @@
               </Grid.ColumnDefinitions>
               <TextBlock Text="{x:Bind local:Loc.T('Lighting Mode')}" Style="{StaticResource SectionTitleStyle}"/>
               <ComboBox x:Name="DeviceModeCombo" Grid.Column="1" MinWidth="150" Height="30"
+                        CornerRadius="{ThemeResource AppControlCornerRadius}"
                         HorizontalAlignment="Right" ItemsSource="{x:Bind Vm.LightingDeviceModes, Mode=OneWay}"
                         SelectionChanged="DeviceModeCombo_SelectionChanged"
                         AutomationProperties.AutomationId="CmbDeviceLightingMode"
@@ -640,9 +638,11 @@
                   <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
                 <TextBlock Text="{x:Bind local:Loc.T('Random colors')}" Style="{StaticResource SectionTitleStyle}"/>
-                <ToggleSwitch Grid.Column="1" IsOn="{x:Bind Vm.DeviceLightingRandomColors, Mode=TwoWay}"
+                <ToggleSwitch Grid.Column="1"
+                              Style="{StaticResource SettingSwitchStyle}"
+                              IsOn="{x:Bind Vm.DeviceLightingRandomColors, Mode=TwoWay}"
                               IsEnabled="{x:Bind Vm.HasDeviceLightingRandomColors, Mode=OneWay}"
-                              OnContent="" OffContent="" MinWidth="0"
+                              OnContent="" OffContent=""
                               AutomationProperties.AutomationId="ChkRandomColors"
                               AutomationProperties.Name="{x:Bind local:Loc.T('Random colors')}"/>
               </Grid>
@@ -658,7 +658,7 @@
                   <ItemsRepeater.ItemTemplate>
                     <DataTemplate x:DataType="vm:ModePowerModeColorEditor">
                       <Button Content="{x:Bind Name}" Height="32" HorizontalAlignment="Stretch"
-                              CornerRadius="4" Padding="4,0" Click="ModeColorButton_Click"
+                              CornerRadius="{ThemeResource AppControlCornerRadius}" Padding="4,0" Click="ModeColorButton_Click"
                               Background="{x:Bind pages:LightingFormat.HexToBrush(ColorHex), Mode=OneWay}"
                               Foreground="{x:Bind pages:LightingFormat.HexToBrush(ForegroundHex), Mode=OneWay}"
                               AutomationProperties.Name="{x:Bind Name}"/>
@@ -666,24 +666,21 @@
                   </ItemsRepeater.ItemTemplate>
                 </ItemsRepeater>
 
-                              <!-- R5: the ColorPicker template pins its inner ColorSpectrum to MinWidth/MinHeight
-                   256, so the 160 DIP outer size clipped the ring to a quarter circle. The
-                   primitive has no template and no minimum: 160 DIP renders the whole ring and
-                   the selection can be dragged to the rim. Colour <-> hex stays on the VM. -->
-              <primitives:ColorSpectrum x:Name="ModeColorPicker"
-                                        Width="160" Height="160"
-                                        Shape="Ring"
-                                        HorizontalAlignment="Left"
-                                        ColorChanged="ModeColorPicker_ColorChanged"
-                                        AutomationProperties.AutomationId="CtlModeKeyColorPicker"
-                                        AutomationProperties.Name="{x:Bind local:Loc.T('Mode')}"/>
+                <primitives:ColorSpectrum x:Name="ModeColorPicker"
+                                          Width="160" Height="160"
+                                          Shape="Ring"
+                                          HorizontalAlignment="Left"
+                                          ColorChanged="ModeColorPicker_ColorChanged"
+                                          AutomationProperties.AutomationId="CtlModeKeyColorPicker"
+                                          AutomationProperties.Name="{x:Bind local:Loc.T('Mode')}"/>
 
                 <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Left">
                   <TextBlock Text="{x:Bind local:Loc.T('Color')}" Style="{StaticResource SectionTitleStyle}"/>
-                  <Border Width="20" Height="20" CornerRadius="4" BorderThickness="1"
-                          BorderBrush="{StaticResource BorderStrongBrush}"
+                  <Border Width="20" Height="20" CornerRadius="{ThemeResource AppControlCornerRadius}" BorderThickness="1"
+                          BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                           Background="{x:Bind pages:LightingFormat.HexToBrush(Vm.SelectedModePowerModeColor.ColorHex), Mode=OneWay}"/>
                   <TextBox x:Name="ModeHexBox" Width="96" Height="30" MaxLength="7"
+                           CornerRadius="{ThemeResource AppControlCornerRadius}"
                            FontFamily="Consolas, Segoe UI" FontSize="12" FontWeight="SemiBold"
                            TextAlignment="Center" TextChanged="ModeHexBox_TextChanged"
                            IsEnabled="{x:Bind Vm.HasSelectedModePowerModeColor, Mode=OneWay}"
@@ -694,23 +691,20 @@
 
               <!-- Uniform device colour (Static / Breathing hardware modes) -->
               <StackPanel Spacing="6" x:Name="DeviceColorPanel" Visibility="Collapsed">
-                              <!-- R5: the ColorPicker template pins its inner ColorSpectrum to MinWidth/MinHeight
-                   256, so the 160 DIP outer size clipped the ring to a quarter circle. The
-                   primitive has no template and no minimum: 160 DIP renders the whole ring and
-                   the selection can be dragged to the rim. Colour <-> hex stays on the VM. -->
-              <primitives:ColorSpectrum x:Name="DeviceColorPicker"
-                                        Width="160" Height="160"
-                                        Shape="Ring"
-                                        HorizontalAlignment="Left"
-                                        ColorChanged="DeviceColorPicker_ColorChanged"
-                                        AutomationProperties.AutomationId="CtlDeviceColorPicker"
-                                        AutomationProperties.Name="{x:Bind local:Loc.T('All LEDs color')}"/>
+                <primitives:ColorSpectrum x:Name="DeviceColorPicker"
+                                          Width="160" Height="160"
+                                          Shape="Ring"
+                                          HorizontalAlignment="Left"
+                                          ColorChanged="DeviceColorPicker_ColorChanged"
+                                          AutomationProperties.AutomationId="CtlDeviceColorPicker"
+                                          AutomationProperties.Name="{x:Bind local:Loc.T('All LEDs color')}"/>
                 <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Left">
                   <TextBlock Text="{x:Bind local:Loc.T('Color')}" Style="{StaticResource SectionTitleStyle}"/>
-                  <Border Width="20" Height="20" CornerRadius="4" BorderThickness="1"
-                          BorderBrush="{StaticResource BorderStrongBrush}"
+                  <Border Width="20" Height="20" CornerRadius="{ThemeResource AppControlCornerRadius}" BorderThickness="1"
+                          BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                           Background="{x:Bind pages:LightingFormat.HexToBrush(Vm.DeviceLightingColorHex), Mode=OneWay}"/>
                   <TextBox x:Name="DeviceHexBox" Width="96" Height="30" MaxLength="7"
+                           CornerRadius="{ThemeResource AppControlCornerRadius}"
                            FontFamily="Consolas, Segoe UI" FontSize="12" FontWeight="SemiBold"
                            TextAlignment="Center" TextChanged="DeviceHexBox_TextChanged"
                            AutomationProperties.AutomationId="TxtDeviceColorHex"
@@ -730,10 +724,10 @@
                       UseIndividualColors="{x:Bind Vm.DeviceLightingIndividualColors, Mode=TwoWay}"
                       SelectedKey="{x:Bind Vm.SelectedLightingKey, Mode=TwoWay}"
                       SelectedKeys="{x:Bind Vm.SelectedLightingKeys, Mode=OneWay}"
-                      KeyBackgroundBrush="{StaticResource CardBackgroundFillColorDefaultBrush}"
-                      KeyForegroundBrush="{StaticResource TextPrimaryBrush}"
-                      KeyAccentBrush="{StaticResource AccentBrush}"
-                      KeyBorderBrush="{StaticResource BorderStrongBrush}"
+                      KeyBackgroundBrush="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                      KeyForegroundBrush="{ThemeResource PageTextPrimaryBrush}"
+                      KeyAccentBrush="{ThemeResource AccentBrush}"
+                      KeyBorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                       AutomationProperties.AutomationId="CtlRgbKeyboardLayout"/>
                 </Viewbox>
               </StackPanel>
@@ -757,12 +751,12 @@
                     <Setter Property="Padding" Value="0"/>
                     <Setter Property="Margin" Value="2"/>
                     <Setter Property="MinHeight" Value="32"/>
-                    <Setter Property="CornerRadius" Value="4"/>
+                    <Setter Property="CornerRadius" Value="{ThemeResource AppControlCornerRadius}"/>
                   </Style>
                 </ListView.ItemContainerStyle>
                 <ListView.ItemTemplate>
                   <DataTemplate x:DataType="vm:LightingLedEditor">
-                    <Border Height="32" CornerRadius="4" Padding="4,0"
+                    <Border Height="32" CornerRadius="{ThemeResource AppControlCornerRadius}" Padding="4,0"
                             Background="{x:Bind pages:LightingFormat.HexToBrush(ColorHex), Mode=OneWay}">
                       <TextBlock Text="{x:Bind Name}" FontSize="11" FontWeight="SemiBold"
                                  HorizontalAlignment="Center" VerticalAlignment="Center"
@@ -776,28 +770,25 @@
 
               <!-- Single key / LED colour editor -->
               <StackPanel Spacing="4" x:Name="IndividualKeyPanel" Visibility="Collapsed">
-                              <!-- R5: the ColorPicker template pins its inner ColorSpectrum to MinWidth/MinHeight
-                   256, so the 160 DIP outer size clipped the ring to a quarter circle. The
-                   primitive has no template and no minimum: 160 DIP renders the whole ring and
-                   the selection can be dragged to the rim. Colour <-> hex stays on the VM. -->
-              <primitives:ColorSpectrum x:Name="KeyColorPicker"
-                                        Width="160" Height="160"
-                                        Shape="Ring"
-                                        HorizontalAlignment="Left"
-                                        ColorChanged="KeyColorPicker_ColorChanged"
-                                        AutomationProperties.AutomationId="CtlIndividualLedColorPicker"
-                                        AutomationProperties.Name="{x:Bind local:Loc.T('Individual key / LED colors (Direct mode)')}"/>
+                <primitives:ColorSpectrum x:Name="KeyColorPicker"
+                                          Width="160" Height="160"
+                                          Shape="Ring"
+                                          HorizontalAlignment="Left"
+                                          ColorChanged="KeyColorPicker_ColorChanged"
+                                          AutomationProperties.AutomationId="CtlIndividualLedColorPicker"
+                                          AutomationProperties.Name="{x:Bind local:Loc.T('Individual key / LED colors (Direct mode)')}"/>
                 <ContentControl IsEnabled="{x:Bind Vm.HasSelectedLightingKey, Mode=OneWay}"
                                 HorizontalContentAlignment="Center"
                                 HorizontalAlignment="Center">
-                <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Left">
-                  <TextBlock Text="{x:Bind local:Loc.T('Color')}" Style="{StaticResource SectionTitleStyle}"/>
-                  <TextBox x:Name="KeyHexBox" Width="96" Height="30" MaxLength="7"
-                           FontFamily="Consolas, Segoe UI" FontSize="12" FontWeight="SemiBold"
-                           TextAlignment="Center" TextChanged="KeyHexBox_TextChanged"
-                           AutomationProperties.AutomationId="TxtIndividualLedColorHex"
-                           AutomationProperties.Name="{x:Bind local:Loc.T('Color')}"/>
-                </StackPanel>
+                  <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Left">
+                    <TextBlock Text="{x:Bind local:Loc.T('Color')}" Style="{StaticResource SectionTitleStyle}"/>
+                    <TextBox x:Name="KeyHexBox" Width="96" Height="30" MaxLength="7"
+                             CornerRadius="{ThemeResource AppControlCornerRadius}"
+                             FontFamily="Consolas, Segoe UI" FontSize="12" FontWeight="SemiBold"
+                             TextAlignment="Center" TextChanged="KeyHexBox_TextChanged"
+                             AutomationProperties.AutomationId="TxtIndividualLedColorHex"
+                             AutomationProperties.Name="{x:Bind local:Loc.T('Color')}"/>
+                  </StackPanel>
                 </ContentControl>
               </StackPanel>
             </StackPanel>
@@ -812,23 +803,21 @@
     </ScrollViewer>
 
     <Border x:Name="PageFooter" Grid.Row="1" BorderThickness="0,1,0,0"
-            BorderBrush="{StaticResource BorderSubtleBrush}">
-      <!-- P1: same footer anatomy as the Fans page — two equal halves, accent Apply, neutral
-           secondary Reset. The red destructive style was too loud for a routine reset; the
-           confirmation dialog still guards the action. -->
-      <Grid ColumnSpacing="8" Margin="12,6,12,6">
+            BorderBrush="{ThemeResource BorderSubtleBrush}">
+      <Grid ColumnSpacing="8" Margin="12,7,12,7">
         <Grid.ColumnDefinitions>
           <ColumnDefinition Width="*"/>
           <ColumnDefinition Width="*"/>
         </Grid.ColumnDefinitions>
         <Button Grid.Column="0" Content="{x:Bind local:Loc.T('Apply')}"
-                Style="{StaticResource AccentButtonStyle}" HorizontalAlignment="Stretch"
-                Height="32" Click="Apply_Click"
+                Style="{StaticResource PrimaryButtonStyle}"
+                Height="30"
+                Click="Apply_Click"
                 AutomationProperties.AutomationId="BtnApplyLighting"
                 ToolTipService.ToolTip="{x:Bind local:Loc.T('Apply')}"/>
         <Button Grid.Column="1" Content="{x:Bind local:Loc.T('Reset')}"
-                Style="{StaticResource SecondaryButtonStyle}" HorizontalAlignment="Stretch"
-                Height="32" Click="Reset_Click"
+                Style="{StaticResource SecondaryButtonStyle}"
+                Click="Reset_Click"
                 AutomationProperties.AutomationId="BtnResetLighting"
                 ToolTipService.ToolTip="{x:Bind local:Loc.T('Reset to defaults')}"/>
       </Grid>

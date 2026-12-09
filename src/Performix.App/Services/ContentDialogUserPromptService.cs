@@ -28,6 +28,7 @@ using Microsoft.UI.Xaml.Controls;
 using PreySense.Frontend.Services;
 using System;
 using System.Threading.Tasks;
+using Windows.UI;
 
 namespace Predex.WinUI.Services
 {
@@ -122,8 +123,11 @@ namespace Predex.WinUI.Services
                     // AccentButtonStyle, which would override the DangerPrimaryButtonStyle below.
                     // Consequence: Enter does not auto-confirm; Esc still closes (returns None).
                     DefaultButton = ContentDialogButton.None,
-                    Content = BuildBody(subtitle, message),
                 };
+                FrameworkElement? themeContext = dialog.RequestedTheme != ElementTheme.Default
+                    ? dialog
+                    : root.Content as FrameworkElement;
+                dialog.Content = BuildBody(themeContext, subtitle, message);
                 if (showCancel)
                     dialog.CloseButtonText = string.IsNullOrWhiteSpace(cancelText) ? "Cancel" : cancelText;
 
@@ -155,8 +159,17 @@ namespace Predex.WinUI.Services
             }
         }
 
-        private static StackPanel BuildBody(string subtitle, string message)
+        private static StackPanel BuildBody(FrameworkElement? themeContext, string subtitle, string message)
         {
+            bool isLight = themeContext switch
+            {
+                { RequestedTheme: ElementTheme.Light } => true,
+                { RequestedTheme: ElementTheme.Dark } => false,
+                { ActualTheme: ElementTheme.Light } => true,
+                { ActualTheme: ElementTheme.Dark } => false,
+                _ => AppearanceService.IsLightTheme,
+            };
+
             var body = new StackPanel { Spacing = 6, MaxWidth = 320 };
             if (!string.IsNullOrWhiteSpace(subtitle))
             {
@@ -164,7 +177,10 @@ namespace Predex.WinUI.Services
                 {
                     Text = subtitle.Trim().TrimStart('•').Trim(),
                     FontSize = 11,
-                    Foreground = ResolveBrush("TextSecondaryBrush"),
+                    Foreground = AppearanceService.ResolveThemeBrush(
+                        themeContext,
+                        "PageTextSecondaryBrush",
+                        isLight ? Color.FromArgb(0xFF, 0x3F, 0x3F, 0x46) : Color.FromArgb(0xFF, 0xA8, 0xA8, 0xBC)),
                     TextWrapping = TextWrapping.Wrap,
                 });
             }
@@ -172,7 +188,10 @@ namespace Predex.WinUI.Services
             {
                 Text = message,
                 FontSize = 12,
-                Foreground = ResolveBrush("TextPrimaryBrush"),
+                Foreground = AppearanceService.ResolveThemeBrush(
+                    themeContext,
+                    "PageTextPrimaryBrush",
+                    isLight ? Color.FromArgb(0xFF, 0x1A, 0x1A, 0x1E) : Color.FromArgb(0xFF, 0xF2, 0xF2, 0xF2)),
                 TextWrapping = TextWrapping.Wrap,
             });
             return body;
@@ -196,11 +215,5 @@ namespace Predex.WinUI.Services
             => Application.Current?.Resources.TryGetValue(key, out object? value) == true
                 ? value as Style
                 : null;
-
-        private static Microsoft.UI.Xaml.Media.Brush ResolveBrush(string key)
-            => Application.Current?.Resources.TryGetValue(key, out object? value) == true &&
-               value is Microsoft.UI.Xaml.Media.Brush brush
-                ? brush
-                : new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
     }
 }

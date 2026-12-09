@@ -49,7 +49,7 @@ public partial class MainViewModel
 
     private async Task CaptureMissingFactoryDefaultsCoreAsync()
     {
-        if (_disposed || HasCompleteFactoryDefaults(TuningStore.GetCurrent().Tuning)) return;
+        if (_disposed || HasCompleteFactoryDefaults(TuningStore.GetSnapshot().Tuning)) return;
         bool gateHeld = false;
         bool busyChanged = false;
         bool wasBusy = IsBusy;
@@ -57,7 +57,7 @@ public partial class MainViewModel
         {
             if (!await TryEnterModeSwitchGateAsync()) return;
             gateHeld = true;
-            if (HasCompleteFactoryDefaults(TuningStore.GetCurrent().Tuning)) return;
+            if (HasCompleteFactoryDefaults(TuningStore.GetSnapshot().Tuning)) return;
             wasBusy = IsBusy;
             IsBusy = true;
             busyChanged = true;
@@ -87,7 +87,7 @@ public partial class MainViewModel
             OnPropertyChanged(nameof(IsGpuProfileTuningAvailable));
             OnPropertyChanged(nameof(ProchotActivationLabel));
             OnPropertyChanged(nameof(TjMaxLabel));
-            var saved = TuningStore.GetCurrent();
+            var saved = TuningStore.GetSnapshot();
             if (saved.General.HardwareTuningEnabled && HasCompleteFactoryDefaults(saved.Tuning))
                 SetTuningEnabledState(true);
         }
@@ -128,7 +128,7 @@ public partial class MainViewModel
         {
             await RefreshProchotLockStateAsync();
             await CaptureMissingFactoryDefaultsAsync();
-            if (!HasCompleteFactoryDefaults(TuningStore.GetCurrent().Tuning))
+            if (!HasCompleteFactoryDefaults(TuningStore.GetSnapshot().Tuning))
                 captureFailure = DiagnosticMessage;
         }
         if (_disposed) return;
@@ -168,7 +168,7 @@ public partial class MainViewModel
             }
             gateHeld = true;
 
-            if (!HasCompleteFactoryDefaults(TuningStore.GetCurrent().Tuning))
+            if (!HasCompleteFactoryDefaults(TuningStore.GetSnapshot().Tuning))
             {
                 SetTuningEnabledState(false);
                 try { TuningStore.Update(cfg => cfg.General.HardwareTuningEnabled = false); } catch (Exception logEx) { AppLogger.Error($"Could not persist HardwareTuningEnabled=false: {logEx.Message}"); }
@@ -200,15 +200,27 @@ public partial class MainViewModel
 
     internal ModeTuningConfig SavedTuningMode(int index)
     {
-        var tuning = (TuningConfigurationReader?.Invoke() ?? TuningStore.GetCurrent()).Tuning;
-        return index switch { 0 => tuning.Eco, 1 => tuning.Quiet, 2 => tuning.Balanced,
-            3 => tuning.Performance, 4 => tuning.Turbo, _ => throw new ArgumentOutOfRangeException(nameof(index)) };
+        var tuning = (TuningConfigurationReader?.Invoke() ?? TuningStore.GetSnapshot()).Tuning;
+        return SavedTuningMode(index, tuning);
     }
 
-    internal ModeTuningConfig TuningEditorMode(int index)
+    private static ModeTuningConfig SavedTuningMode(int index, TuningConfig tuning) => index switch
     {
-        var saved = SavedTuningMode(index);
-        var factory = FactoryTuningMode(index);
+        0 => tuning.Eco,
+        1 => tuning.Quiet,
+        2 => tuning.Balanced,
+        3 => tuning.Performance,
+        4 => tuning.Turbo,
+        _ => throw new ArgumentOutOfRangeException(nameof(index))
+    };
+
+    internal ModeTuningConfig TuningEditorMode(int index) => TuningEditorMode(index, null);
+
+    private ModeTuningConfig TuningEditorMode(int index, TuningConfig? tuningOverride)
+    {
+        var tuning = tuningOverride ?? (TuningConfigurationReader?.Invoke() ?? TuningStore.GetSnapshot()).Tuning;
+        var saved = SavedTuningMode(index, tuning);
+        var factory = tuning.FactoryDefaults.GetValueOrDefault(TuningModeName(index));
         return new ModeTuningConfig
         {
             CpuPl1Watts = saved.CpuPl1Watts ?? factory?.CpuPl1Watts,
@@ -229,12 +241,12 @@ public partial class MainViewModel
     }
 
     internal int? TuningEditorProchotOffset =>
-        ProchotOffsetCelsius ?? TuningStore.GetCurrent().Tuning.FactoryProchotOffsetCelsius;
+        ProchotOffsetCelsius ?? TuningStore.GetSnapshot().Tuning.FactoryProchotOffsetCelsius;
 
     internal ModeTuningConfig? FactoryTuningMode(int index) =>
         TuningStore.GetCurrent().Tuning.FactoryDefaults.GetValueOrDefault(TuningModeName(index));
 
     /// <summary>ERM4 GPU offsets were captured; otherwise GPU apply stays unavailable (CPU/PROCHOT only).</summary>
     public bool IsGpuProfileTuningAvailable =>
-        TuningStore.GetCurrent().Tuning.HasFactoryGpuProfiles;
+        TuningStore.GetSnapshot().Tuning.HasFactoryGpuProfiles;
 }

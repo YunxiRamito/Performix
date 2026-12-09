@@ -104,7 +104,7 @@ namespace Predex.WinUI.Views
         // ── Process-wide instance ────────────────────────────────────────────────
         private static ModeOsdWindow? _instance;
         private static DispatcherQueue? _queue;
-        private static readonly UISettings UiSettings = new();
+        private static UISettings? _uiSettings;
 
         /// <summary>Debug override for spec §7 (<c>--no-anim</c>): pretend AnimationsEnabled=false.</summary>
         internal static bool ForceNoMotion { get; set; }
@@ -168,6 +168,8 @@ namespace Predex.WinUI.Views
         private bool _hovered;
         private int _session;
         private bool _chromeReady;
+        private SolidColorBrush? _iconBrush;
+        private WindowStyleKind? _appliedWindowStyle;
         /// <summary>Measures the phase that is running right now (entry / dwell / exit / restore).</summary>
         private readonly Stopwatch _clock = new();
 
@@ -329,6 +331,7 @@ namespace Predex.WinUI.Views
         private const uint DWMWA_WINDOW_CORNER_PREFERENCE = 33;
         private const uint DWMWA_BORDER_COLOR = 34;
         private const uint DWMWA_CAPTION_COLOR = 35;
+        private const int DWMWCP_DONOTROUND = 1;
         private const int DWMWCP_ROUND = 2;
         private const int DwmwaColorNone = unchecked((int)0xFFFFFFFE);
 
@@ -360,13 +363,11 @@ namespace Predex.WinUI.Views
             // Constant alpha is how the card fades (the window IS the card).
             ApplyWindowAlpha(1.0);
 
-            // No DWM frame line; DWM owns the corner rounding because the window *is* the card
-            // (the card's own 8 DIP radius sits just inside it, so no opaque corner shows).
+            // No DWM frame line; DWM owns the corner rounding/squaring to match WindowStyle
+            // because the window *is* the card.
             int none = DwmwaColorNone;
             DwmSetWindowAttribute(_hwnd, DWMWA_BORDER_COLOR, ref none, sizeof(int));
             DwmSetWindowAttribute(_hwnd, DWMWA_CAPTION_COLOR, ref none, sizeof(int));
-            int round = DWMWCP_ROUND;
-            DwmSetWindowAttribute(_hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref round, sizeof(int));
 
             // WS_POPUP removes the non-client frame (SHELL-CONTRACT §7.2).
             int style = GetWindowLong(_hwnd, GWL_STYLE);
@@ -375,9 +376,13 @@ namespace Predex.WinUI.Views
             SetWindowPos(_hwnd, IntPtr.Zero, 0, 0, 0, 0,
                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
 
+            // Apply corner preference after WS_POPUP + SWP_FRAMECHANGED so DWM honours it.
+            _appliedWindowStyle = null;
+            ApplyWindowStyle();
+
             Trace($"chrome: ex 0x{exStyle:X8} → 0x{newExStyle:X8} " +
                   "(NOACTIVATE|TOOLWINDOW|LAYERED), " +
-                  $"style 0x{style:X8} → 0x{popup:X8} (WS_POPUP), DWM round corners, LWA_ALPHA fade");
+                  $"style 0x{style:X8} → 0x{popup:X8} (WS_POPUP), DWM corners={AppearanceService.WindowStyle}, LWA_ALPHA fade");
 
             InstallDisplayChangeHook();
         }
@@ -1299,21 +1304,70 @@ namespace Predex.WinUI.Views
 
         private void ApplyTheme()
         {
+            bool isLight = AppearanceService.IsLightTheme;
             try
             {
-                OsdRoot.RequestedTheme = ThemeManager.IsLightTheme ? ElementTheme.Light : ElementTheme.Dark;
+                OsdRoot.RequestedTheme = isLight ? ElementTheme.Light : ElementTheme.Dark;
+            }
+            catch { }
+
+            ApplyAccentIconBrush(isLight);
+            ApplyWindowStyle();
+        }
+
+        private void ApplyAccentIconBrush(bool isLight)
+        {
+            try
+            {
+                Windows.UI.Color accent = AppearanceService.AccentColor;
+                Shell.BrandMarkTint.Rgb readable = Shell.BrandMarkTint.EnsureContrast(
+                    new Shell.BrandMarkTint.Rgb(accent.R, accent.G, accent.B),
+                    lightSurface: isLight);
+                Windows.UI.Color color = Windows.UI.Color.FromArgb(0xFF, readable.R, readable.G, readable.B);
+
+                if (_iconBrush is null)
+                {
+                    _iconBrush = new SolidColorBrush(color);
+                    ModeIcon.Foreground = _iconBrush;
+                }
+                else if (!_iconBrush.Color.Equals(color))
+                {
+                    _iconBrush.Color = color;
+                }
+            }
+            catch { }
+        }
+
+        private void ApplyWindowStyle()
+        {
+            WindowStyleKind style = AppearanceService.WindowStyle;
+            if (_appliedWindowStyle == style) return;
+            _appliedWindowStyle = style;
+
+            bool square = style == WindowStyleKind.Windows10;
+            try { Card.CornerRadius = new CornerRadius(square ? 0 : 8); }
+            catch { }
+
+            try
+            {
+                int pref = square ? DWMWCP_DONOTROUND : DWMWCP_ROUND;
+                DwmSetWindowAttribute(_hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref pref, sizeof(int));
             }
             catch { }
         }
 
         /// <summary>
-        /// Spec §0: read <see cref="UISettings.AnimationsEnabled"/> once per Show.
+        /// Spec §0: read <see cref="UISettings.AnimationsEnabled"/> lazily once per Show.
         /// <c>--no-anim</c> short-circuits to the degraded path for verification (spec §7).
         /// </summary>
         private static bool MotionAllowed()
         {
             if (ForceNoMotion) return false;
-            try { return UiSettings.AnimationsEnabled; }
+            try
+            {
+                _uiSettings ??= new UISettings();
+                return _uiSettings.AnimationsEnabled;
+            }
             catch { return true; }
         }
 

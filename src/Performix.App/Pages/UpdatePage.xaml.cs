@@ -51,7 +51,8 @@ namespace Predex.WinUI.Pages
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
         private readonly Microsoft.UI.Dispatching.DispatcherQueue? _queue;
-        private string? _loggedFailure;
+        private static string? _lastLoggedFailureKey;
+        private MainViewModel? _vm;
 
         /// <summary>
         /// True while <see cref="RenderUpdateState"/> writes the switch: the Toggled event fires
@@ -69,7 +70,18 @@ namespace Predex.WinUI.Pages
         }
 
         /// <summary>Shell page contract (SHELL-CONTRACT §3). The page needs no property from it.</summary>
-        public MainViewModel? Vm { get; set; }
+        public MainViewModel? Vm
+        {
+            get => _vm;
+            set
+            {
+                _vm = value;
+                if (_vm is null)
+                {
+                    try { Bindings.StopTracking(); } catch { }
+                }
+            }
+        }
 
         /// <summary>The folder the {@code --check-update} switch and this page log to.</summary>
         private static string UpdateLogFolder => Path.Combine(
@@ -377,6 +389,7 @@ namespace Predex.WinUI.Pages
 
             if (!machine.HasFailure)
             {
+                _lastLoggedFailureKey = null;
                 TxtUpdateFailure.Visibility = Visibility.Collapsed;
                 TxtUpdateFailure.Text = string.Empty;
                 ToolTipService.SetToolTip(TxtUpdateFailure, null);
@@ -449,14 +462,14 @@ namespace Predex.WinUI.Pages
                 : null;
         }
 
-        /// <summary>Writes the full technical detail once per distinct failure, not once per render.</summary>
-        private void LogFailureOnce(UpdateStateMachine machine)
+        /// <summary>Writes the full technical detail once per distinct failure, not once per render or rebuild.</summary>
+        private static void LogFailureOnce(UpdateStateMachine machine)
         {
             if (machine.FailureDetail is not { Length: > 0 } detail) return;
 
-            string key = machine.FailureStage + "|" + detail;
-            if (string.Equals(key, _loggedFailure, StringComparison.Ordinal)) return;
-            _loggedFailure = key;
+            string key = machine.FailureStage + "|" + machine.FailureReason + "|" + detail;
+            if (string.Equals(key, _lastLoggedFailureKey, StringComparison.Ordinal)) return;
+            _lastLoggedFailureKey = key;
 
             ShellLog.Write("update",
                 $"page failure ({machine.FailureStage}): {machine.FailureReason} | full detail: {detail}");

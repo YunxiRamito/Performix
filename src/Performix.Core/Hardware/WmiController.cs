@@ -15,10 +15,15 @@ namespace PreySense.Helpers
     {
 
         private ManagementObject? _cachedObj;
+        private ManagementObject? _cachedSensorObj;
         private ManagementObject? _cachedApgeObj;
         private ManagementObject? _cachedBatteryObj;
         private ManagementEventWatcher? _powerSourceWatcher;
         private readonly object _lock = new();
+        private readonly object _sensorLock = new();
+        private readonly Dictionary<ulong, long> _sensorBackoffUntilTick = new();
+        private const long SensorBackoffMs = 60_000;
+        private const double SlowSensorThresholdMs = 1000.0;
 
         public event EventHandler<PowerSourceKind>? PowerSourceChanged;
 
@@ -110,6 +115,27 @@ namespace PreySense.Helpers
                 _cachedApgeObj = null;
                 _cachedBatteryObj = null;
             }
+            lock (_sensorLock)
+            {
+                _cachedSensorObj = null;
+            }
+        }
+
+        private ManagementObject? GetSensorWmiObject()
+        {
+            if (_cachedSensorObj != null) return _cachedSensorObj;
+            try
+            {
+                using var searcher = new ManagementObjectSearcher(AcerWmi.Namespace, $"SELECT * FROM {AcerWmi.Classes.GamingFunction}");
+                _cachedSensorObj = searcher.Get().Cast<ManagementObject>().FirstOrDefault();
+            }
+            catch { _cachedSensorObj = null; }
+            return _cachedSensorObj;
+        }
+
+        private void InvalidateSensorCache()
+        {
+            _cachedSensorObj = null;
         }
 
         private (bool success, ulong output) SendCommand(string method, ulong input)
@@ -414,25 +440,25 @@ namespace PreySense.Helpers
         /// </summary>
         public ThermalSnapshot ReadThermalSensors(bool includeTemperatures = true, bool readCpuRpm = true, bool readGpuRpm = true)
         {
-            lock (_lock)
+            lock (_sensorLock)
             {
                 try
                 {
-                    var obj = GetWmiObject();
+                    var obj = GetSensorWmiObject();
                     if (obj == null)
                         return new ThermalSnapshot(-1, -1, -1, -1);
 
                     using var inParams = obj.GetMethodParameters(AcerWmi.GamingMethods.GetSystemInfo);
-                    int cpuTemp = includeTemperatures ? ReadSensor(obj, inParams, AcerWmi.Sensors.CpuTemperature) : -1;
+                    int cpuTemp = includeTemperatures ? ReadSensorWithBackoff(obj, inParams, AcerWmi.Sensors.CpuTemperature) : -1;
                     // GPU temperature comes from NVIDIA; avoid the stale EC GPU sensor.
                     int gpuTemp = 0;
-                    int cpuRpm = readCpuRpm ? FanRpmFromSensorReading(ReadSensor(obj, inParams, AcerWmi.Sensors.CpuFanRpm)) : -1;
-                    int gpuRpm = readGpuRpm ? FanRpmFromSensorReading(ReadSensor(obj, inParams, AcerWmi.Sensors.GpuFanRpm)) : -1;
+                    int cpuRpm = readCpuRpm ? FanRpmFromSensorReading(ReadSensorWithBackoff(obj, inParams, AcerWmi.Sensors.CpuFanRpm)) : -1;
+                    int gpuRpm = readGpuRpm ? FanRpmFromSensorReading(ReadSensorWithBackoff(obj, inParams, AcerWmi.Sensors.GpuFanRpm)) : -1;
                     return new ThermalSnapshot(cpuTemp, gpuTemp, cpuRpm, gpuRpm);
                 }
                 catch
                 {
-                    InvalidateCache();
+                    InvalidateSensorCache();
                     return new ThermalSnapshot(-1, -1, -1, -1);
                 }
             }
@@ -440,21 +466,59 @@ namespace PreySense.Helpers
 
         private int GetSensorReading(ulong sensorId)
         {
-            lock (_lock)
+            lock (_sensorLock)
             {
+                if (IsSensorBackedOff(sensorId))
+                    return -1;
+
                 try
                 {
-                    var obj = GetWmiObject();
-                    if (obj == null) return -1;
+                    var obj = GetSensorWmiObject();
+                    if (obj == null)
+                    {
+                        _sensorBackoffUntilTick[sensorId] = Environment.TickCount64 + SensorBackoffMs;
+                        return -1;
+                    }
 
                     using var inParams = obj.GetMethodParameters(AcerWmi.GamingMethods.GetSystemInfo);
-                    return ReadSensor(obj, inParams, sensorId);
+                    return ReadSensorWithBackoff(obj, inParams, sensorId);
                 }
                 catch
                 {
-                    InvalidateCache();
+                    _sensorBackoffUntilTick[sensorId] = Environment.TickCount64 + SensorBackoffMs;
+                    InvalidateSensorCache();
                     return -1;
                 }
+            }
+        }
+
+        private bool IsSensorBackedOff(ulong sensorId) =>
+            _sensorBackoffUntilTick.TryGetValue(sensorId, out long untilTick)
+            && Environment.TickCount64 < untilTick;
+
+        private int ReadSensorWithBackoff(ManagementObject obj, ManagementBaseObject inParams, ulong sensorId)
+        {
+            if (IsSensorBackedOff(sensorId))
+                return -1;
+
+            long started = Stopwatch.GetTimestamp();
+            int reading = -1;
+            bool threw = false;
+            try
+            {
+                reading = ReadSensor(obj, inParams, sensorId);
+                return reading;
+            }
+            catch
+            {
+                threw = true;
+                throw;
+            }
+            finally
+            {
+                double elapsed = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+                if (threw || reading == -1 || elapsed >= SlowSensorThresholdMs)
+                    _sensorBackoffUntilTick[sensorId] = Environment.TickCount64 + SensorBackoffMs;
             }
         }
 
@@ -464,7 +528,8 @@ namespace PreySense.Helpers
             try
             {
                 inParams["gmInput"] = (ulong)(0x0001 | (sensorId << 8));
-                using var outParams = obj.InvokeMethod(AcerWmi.GamingMethods.GetSystemInfo, inParams, null);
+                var invokeOptions = new InvokeMethodOptions(null, TimeSpan.FromSeconds(2));
+                using var outParams = obj.InvokeMethod(AcerWmi.GamingMethods.GetSystemInfo, inParams, invokeOptions);
                 var raw = (ulong)outParams["gmOutput"];
                 if ((raw & 0xFF) == 0) return (int)((raw >> 8) & 0xFFFF);
                 AppLogger.Error($"EC sensor 0x{sensorId:X} failed: firmware returned 0x{raw:X}.");
@@ -472,7 +537,7 @@ namespace PreySense.Helpers
             catch (Exception ex)
             {
                 AppLogger.Error($"EC sensor 0x{sensorId:X} failed: {ex.Message}");
-                InvalidateCache();
+                InvalidateSensorCache();
             }
             finally
             {
@@ -872,6 +937,11 @@ namespace PreySense.Helpers
                 _cachedApgeObj = null;
                 _cachedBatteryObj?.Dispose();
                 _cachedBatteryObj = null;
+            }
+            lock (_sensorLock)
+            {
+                _cachedSensorObj?.Dispose();
+                _cachedSensorObj = null;
             }
             if (_customEffects.IsValueCreated)
                 Effects.Dispose();

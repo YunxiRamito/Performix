@@ -301,10 +301,8 @@ namespace Predex.WinUI.Services.Update
             {
                 var info = new LastInputInfo { cbSize = (uint)Marshal.SizeOf<LastInputInfo>() };
                 if (!GetLastInputInfo(ref info)) return 0;
-                uint now = (uint)Environment.TickCount;
-                uint idleMs = unchecked(now - info.dwTime);
-                // A wrap or a bogus reading must not read as "idle for 49 days".
-                return idleMs > int.MaxValue ? 0 : idleMs / 1000.0;
+                uint elapsedMs = unchecked((uint)Environment.TickCount - info.dwTime);
+                return elapsedMs / 1000.0;
             }
             catch { return 0; }
         }

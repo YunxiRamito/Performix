@@ -21,7 +21,6 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
 using Predex.WinUI.Services;
-using PreySense.Frontend.Services;
 using System;
 using System.Runtime.InteropServices;
 using WinRT.Interop;
@@ -66,13 +65,15 @@ namespace Predex.WinUI.Views
 
         private readonly IntPtr _hwnd;
         private readonly DispatcherQueueTimer _tick;
+        private readonly DispatcherQueueTimer _dwellTimer;
         private readonly System.Diagnostics.Stopwatch _clock = new();
         private Phase _phase = Phase.Hidden;
         private double _alpha;
         private double _alphaFrom, _alphaTo, _alphaMs;
         private int _session;
         private bool _dismissPending;
-        private TimeSpan _dwellElapsed;
+        private bool _chromeReady;
+        private WindowStyleKind? _appliedWindowStyle;
         private int _winX, _winY, _winW, _winH;
 
         // ── Win32 ────────────────────────────────────────────────────────────────
@@ -112,6 +113,7 @@ namespace Predex.WinUI.Views
         private const uint DWMWA_WINDOW_CORNER_PREFERENCE = 33;
         private const uint DWMWA_BORDER_COLOR = 34;
         private const uint DWMWA_CAPTION_COLOR = 35;
+        private const int DWMWCP_DONOTROUND = 1;
         private const int DWMWCP_ROUND = 2;
         private const int DwmwaColorNone = unchecked((int)0xFFFFFFFE);
         /// <summary>HWND_NOTOPMOST: explicitly *below* the topmost band (the brief: not always-on-top).</summary>
@@ -171,6 +173,7 @@ namespace Predex.WinUI.Views
             _instance = null;
             if (instance is null) return;
             try { instance._tick.Stop(); } catch { }
+            try { instance._dwellTimer.Stop(); } catch { }
             try { instance.Close(); } catch { }
         }
 
@@ -187,7 +190,17 @@ namespace Predex.WinUI.Views
             _tick.Interval = TimeSpan.FromMilliseconds(TickMs);
             _tick.Tick += Tick;
 
-            Closed += (_, _) => { if (ReferenceEquals(_instance, this)) _instance = null; };
+            _dwellTimer = _queue.CreateTimer();
+            _dwellTimer.IsRepeating = false;
+            _dwellTimer.Interval = TerminalDwell;
+            _dwellTimer.Tick += DwellTick;
+
+            Closed += (_, _) =>
+            {
+                try { _tick.Stop(); } catch { }
+                try { _dwellTimer.Stop(); } catch { }
+                if (ReferenceEquals(_instance, this)) _instance = null;
+            };
 
             Trace($"window created (hwnd 0x{_hwnd.ToInt64():X})");
         }
@@ -200,6 +213,9 @@ namespace Predex.WinUI.Views
         /// </summary>
         private void SetupChrome()
         {
+            if (_chromeReady) return;
+            _chromeReady = true;
+
             if (AppWindow.Presenter is OverlappedPresenter presenter)
             {
                 presenter.SetBorderAndTitleBar(false, false);
@@ -219,15 +235,16 @@ namespace Predex.WinUI.Views
             int none = DwmwaColorNone;
             DwmSetWindowAttribute(_hwnd, DWMWA_BORDER_COLOR, ref none, sizeof(int));
             DwmSetWindowAttribute(_hwnd, DWMWA_CAPTION_COLOR, ref none, sizeof(int));
-            int round = DWMWCP_ROUND;
-            DwmSetWindowAttribute(_hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref round, sizeof(int));
 
             int style = GetWindowLong(_hwnd, GWL_STYLE);
             SetWindowLong(_hwnd, GWL_STYLE, (style & ~(WS_CAPTION | WS_THICKFRAME)) | WS_POPUP);
             SetWindowPos(_hwnd, HwndNotTopmost, 0, 0, 0, 0,
                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED);
 
-            Trace($"chrome: not topmost, NOACTIVATE|TOOLWINDOW|LAYERED, WS_POPUP, DWM round corners");
+            _appliedWindowStyle = null;
+            ApplyWindowStyle();
+
+            Trace($"chrome: not topmost, NOACTIVATE|TOOLWINDOW|LAYERED, WS_POPUP, DWM corners={AppearanceService.WindowStyle}");
         }
 
         private int Dpi
@@ -283,7 +300,30 @@ namespace Predex.WinUI.Views
 
         private void ApplyTheme()
         {
-            try { InfoRoot.RequestedTheme = ThemeManager.IsLightTheme ? ElementTheme.Light : ElementTheme.Dark; }
+            try { InfoRoot.RequestedTheme = AppearanceService.IsLightTheme ? ElementTheme.Light : ElementTheme.Dark; }
+            catch { }
+            ApplyWindowStyle();
+        }
+
+        private void ApplyWindowStyle()
+        {
+            WindowStyleKind style = AppearanceService.WindowStyle;
+            if (_appliedWindowStyle == style) return;
+            _appliedWindowStyle = style;
+
+            bool square = style == WindowStyleKind.Windows10;
+            try
+            {
+                Card.CornerRadius = new CornerRadius(square ? 0 : 8);
+                Progress.CornerRadius = new CornerRadius(square ? 0 : 4);
+            }
+            catch { }
+
+            try
+            {
+                int pref = square ? DWMWCP_DONOTROUND : DWMWCP_ROUND;
+                DwmSetWindowAttribute(_hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref pref, sizeof(int));
+            }
             catch { }
         }
 
@@ -292,12 +332,17 @@ namespace Predex.WinUI.Views
         {
             ApplyTheme();
 
+            bool isLight = AppearanceService.IsLightTheme;
             StatusText.Text = content.Title;
             DetailText.Text = content.Detail ?? string.Empty;
             DetailText.Visibility = string.IsNullOrWhiteSpace(content.Detail) ? Visibility.Collapsed : Visibility.Visible;
             DetailText.Foreground = content.IsFailure
-                ? ResolveBrush("DangerTextBrush")
-                : ResolveBrush("TextFillColorSecondaryBrush");
+                ? ResolveBrush("DangerTextBrush", isLight
+                    ? Windows.UI.Color.FromArgb(0xFF, 0xC4, 0x2B, 0x1C)
+                    : Windows.UI.Color.FromArgb(0xFF, 0xFF, 0x99, 0xA4))
+                : ResolveBrush("TextFillColorSecondaryBrush", isLight
+                    ? Windows.UI.Color.FromArgb(0xFF, 0x3F, 0x3F, 0x46)
+                    : Windows.UI.Color.FromArgb(0xFF, 0xA8, 0xA8, 0xBC));
 
             BusyRing.IsActive = content.Busy;
             BusyRing.Visibility = content.Busy ? Visibility.Visible : Visibility.Collapsed;
@@ -309,14 +354,18 @@ namespace Predex.WinUI.Views
             Progress.Value = content.ProgressIndeterminate ? 0 : Math.Clamp(content.ProgressPercent, 0, 100);
             ProgressText.Text = content.ProgressText ?? string.Empty;
 
-            // A terminal state gets a fresh dwell; a busy state cancels any pending fade.
+            // A terminal state gets a fresh one-shot dwell timer; a busy state cancels any pending fade.
             _dismissPending = content.AutoDismiss;
-            _dwellElapsed = TimeSpan.Zero;
+            _dwellTimer.Stop();
 
             if (_phase is Phase.Hidden or Phase.Hiding)
+            {
                 BeginShow();
-            else if (!content.AutoDismiss)
-                _dismissPending = false;
+            }
+            else if (_phase == Phase.Visible && _dismissPending)
+            {
+                StartDwell();
+            }
 
             Trace($"state '{content.Title}' busy={content.Busy} progress={content.ProgressVisible} " +
                   $"dismiss={_dismissPending} phase={_phase}");
@@ -324,6 +373,7 @@ namespace Predex.WinUI.Views
 
         private void BeginShow()
         {
+            double startAlpha = _phase == Phase.Hiding ? _alpha : 0;
             int session = ++_session;
             _phase = Phase.Showing;
 
@@ -342,10 +392,11 @@ namespace Predex.WinUI.Views
             SetWindowPos(_hwnd, HwndNotTopmost, 0, 0, 0, 0,
                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
 
-            StartFade(from: 0, to: 1, session, onDone: () =>
+            StartFade(from: startAlpha, to: 1, onDone: () =>
             {
+                if (_session != session) return;
                 _phase = Phase.Visible;
-                _clock.Restart();
+                if (_dismissPending) StartDwell();
             });
         }
 
@@ -354,53 +405,63 @@ namespace Predex.WinUI.Views
             if (_phase is Phase.Hidden or Phase.Hiding) return;
             int session = ++_session;
             _phase = Phase.Hiding;
-            StartFade(from: _alpha, to: 0, session, onDone: () =>
+            _dismissPending = false;
+            _dwellTimer.Stop();
+            StartFade(from: _alpha, to: 0, onDone: () =>
             {
+                if (_session != session) return;
                 _phase = Phase.Hidden;
+                _tick.Stop();
                 try { AppWindow.Hide(); } catch (Exception ex) { Trace($"hide failed: {ex.Message}"); }
             });
         }
 
-        private void StartFade(double from, double to, int session, Action onDone)
+        private void StartDwell()
+        {
+            _dwellTimer.Stop();
+            _clock.Restart();
+            _dwellTimer.Interval = TerminalDwell;
+            _dwellTimer.Start();
+        }
+
+        private void DwellTick(DispatcherQueueTimer timer, object args)
+        {
+            timer.Stop();
+            if (_phase != Phase.Visible || !_dismissPending) return;
+            Trace($"dwell {_clock.Elapsed.TotalMilliseconds:0} ms elapsed → fade out");
+            BeginHide();
+        }
+
+        private void StartFade(double from, double to, Action onDone)
         {
             _alphaFrom = from;
             _alphaTo = to;
             _alphaMs = FadeDuration.TotalMilliseconds;
             _clock.Restart();
             ApplyAlpha(from);
-            _tick.Start();
             _fadeDone = onDone;
-            _fadeSession = session;
+            _tick.Start();
         }
 
         private Action? _fadeDone;
-        private int _fadeSession;
 
         private void Tick(DispatcherQueueTimer timer, object args)
         {
-            double elapsed = _clock.Elapsed.TotalMilliseconds;
-
-            if (_fadeDone is { } done)
+            if (_fadeDone is not { } done)
             {
-                double progress = Math.Clamp(elapsed / Math.Max(1, _alphaMs), 0.0, 1.0);
-                ApplyAlpha(_alphaFrom + ((_alphaTo - _alphaFrom) * progress));
-                if (progress < 1.0) return;
-
-                _fadeDone = null;
-                ApplyAlpha(_alphaTo);
-                done();
-                if (_phase == Phase.Visible) _clock.Restart();
+                _tick.Stop();
                 return;
             }
 
-            if (_phase != Phase.Visible) return;
-            if (!_dismissPending) return;
+            double elapsed = _clock.Elapsed.TotalMilliseconds;
+            double progress = Math.Clamp(elapsed / Math.Max(1, _alphaMs), 0.0, 1.0);
+            ApplyAlpha(_alphaFrom + ((_alphaTo - _alphaFrom) * progress));
+            if (progress < 1.0) return;
 
-            _dwellElapsed = _clock.Elapsed;
-            if (_dwellElapsed < TerminalDwell) return;
-
-            Trace($"dwell {_dwellElapsed.TotalMilliseconds:0} ms elapsed → fade out");
-            BeginHide();
+            _fadeDone = null;
+            _tick.Stop();
+            ApplyAlpha(_alphaTo);
+            done();
         }
 
         // ── Interaction ──────────────────────────────────────────────────────────
@@ -411,10 +472,8 @@ namespace Predex.WinUI.Views
             BeginHide();
         }
 
-        private static Brush ResolveBrush(string key)
-            => Application.Current?.Resources.TryGetValue(key, out object? value) == true && value is Brush brush
-                ? brush
-                : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        private Brush ResolveBrush(string key, Windows.UI.Color fallback) =>
+            AppearanceService.ResolveThemeBrush(Card, key, fallback);
 
         private static void Trace(string message) => ShellLog.Write("update", "info-window: " + message);
     }

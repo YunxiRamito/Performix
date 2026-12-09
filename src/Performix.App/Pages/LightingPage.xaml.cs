@@ -19,11 +19,14 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using Predex.WinUI.Services;
 using PreySense.Core.Hardware;
+using PreySense.Frontend.Services;
 using PreySense.Frontend.ViewModels;
 using PreySense.Rgb;
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Linq;
 using Windows.UI;
 
@@ -39,6 +42,7 @@ namespace Predex.WinUI.Pages
         private static readonly TimeSpan StatusLifetime = TimeSpan.FromSeconds(3);
 
         private readonly DispatcherQueue _dispatcher = DispatcherQueue.GetForCurrentThread();
+        private readonly PropertyChangedSubscription _vmSubscription = new();
         private MainViewModel? _vm;
         private bool _syncingUi;
         private bool _hidSubscribed;
@@ -58,9 +62,14 @@ namespace Predex.WinUI.Pages
             set
             {
                 if (ReferenceEquals(_vm, value)) return;
-                if (_vm is not null) _vm.PropertyChanged -= OnVmPropertyChanged;
                 _vm = value;
-                if (_vm is not null) _vm.PropertyChanged += OnVmPropertyChanged;
+                if (_vm is null)
+                {
+                    _vmSubscription.Detach();
+                    try { Bindings.StopTracking(); } catch { }
+                    return;
+                }
+                _vmSubscription.Attach(_vm, OnVmPropertyChanged);
 
                 // Re-evaluate every compiled binding against the new ViewModel.
                 try { Bindings.Update(); } catch { /* called before the XAML tree is live */ }
@@ -72,16 +81,20 @@ namespace Predex.WinUI.Pages
         // ── Lifecycle ────────────────────────────────────────────────────────────
         private void OnLoaded(object sender, RoutedEventArgs e)
         {
-            // Compatibility fallback: if the shell has not assigned Vm yet, use the shared
-            // instance (integration can drop this once PageTypes sets Vm explicitly).
             if (_vm is null) Vm = App.CurrentShell?.ViewModel;
+            _vmSubscription.Attach(_vm, OnVmPropertyChanged);
+
+            AppearanceService.ThemeChanged -= OnAppearanceChanged;
+            AppearanceService.ThemeChanged += OnAppearanceChanged;
+            AppearanceService.AccentChanged -= OnAppearanceChanged;
+            AppearanceService.AccentChanged += OnAppearanceChanged;
+            LocalizationService.LanguageChanged -= OnLanguageChanged;
+            LocalizationService.LanguageChanged += OnLanguageChanged;
+            ActualThemeChanged -= OnActualThemeChanged;
+            ActualThemeChanged += OnActualThemeChanged;
+
             if (_vm is null) return;
 
-            _vm.PropertyChanged -= OnVmPropertyChanged;
-            _vm.PropertyChanged += OnVmPropertyChanged;
-
-            // HID hot-plug: same static fan-out the WPF window used (HidArrivalHub), so a
-            // keyboard plugged in later shows up without restarting the app.
             if (!_hidSubscribed)
             {
                 HidArrivalHub.Arrived -= OnHidArrived;
@@ -97,12 +110,33 @@ namespace Predex.WinUI.Pages
 
         private void OnUnloaded(object sender, RoutedEventArgs e)
         {
-            if (_vm is not null) _vm.PropertyChanged -= OnVmPropertyChanged;
+            _statusTimer?.Stop();
+            _vmSubscription.Detach();
+            AppearanceService.ThemeChanged -= OnAppearanceChanged;
+            AppearanceService.AccentChanged -= OnAppearanceChanged;
+            LocalizationService.LanguageChanged -= OnLanguageChanged;
+            ActualThemeChanged -= OnActualThemeChanged;
             if (_hidSubscribed)
             {
                 HidArrivalHub.Arrived -= OnHidArrived;
                 _hidSubscribed = false;
             }
+        }
+
+        private void OnAppearanceChanged(object? sender, EventArgs e)
+            => _dispatcher.TryEnqueue(() =>
+            {
+                try { Bindings.Update(); } catch { }
+            });
+
+        private void OnActualThemeChanged(FrameworkElement sender, object args)
+        {
+            try { Bindings.Update(); } catch { }
+        }
+
+        private void OnLanguageChanged(object? sender, EventArgs e)
+        {
+            try { Bindings.Update(); } catch { }
         }
 
         private void OnHidArrived()
@@ -114,11 +148,22 @@ namespace Predex.WinUI.Pages
         }
 
         // ── ViewModel -> UI ──────────────────────────────────────────────────────
-        private void OnVmPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+        private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e)
         {
-            if (_vm is null || string.IsNullOrEmpty(e.PropertyName)) return;
+            if (!_dispatcher.HasThreadAccess)
+            {
+                string? name = e.PropertyName;
+                _dispatcher.TryEnqueue(() => HandleVmPropertyChanged(name));
+                return;
+            }
+            HandleVmPropertyChanged(e.PropertyName);
+        }
 
-            switch (e.PropertyName)
+        private void HandleVmPropertyChanged(string? propertyName)
+        {
+            if (_vm is null || string.IsNullOrEmpty(propertyName)) return;
+
+            switch (propertyName)
             {
                 case nameof(MainViewModel.LightingDevices):
                     Sync(RaiseDeviceRowState);
@@ -771,7 +816,13 @@ namespace Predex.WinUI.Pages
                 CloseButtonText = Loc.T("Cancel"),
                 DefaultButton = ContentDialogButton.Close,
                 XamlRoot = XamlRoot,
+                RequestedTheme = ActualTheme,
             };
+            if (Application.Current?.Resources.TryGetValue("DangerPrimaryButtonStyle", out object? style) == true
+                && style is Style danger)
+            {
+                dialog.PrimaryButtonStyle = danger;
+            }
 
             ContentDialogResult result;
             try { result = await dialog.ShowAsync(); }
@@ -803,16 +854,21 @@ namespace Predex.WinUI.Pages
         {
             StatusText.Text = message;
             StatusText.Visibility = Visibility.Visible;
-            _statusTimer?.Stop();
-            _statusTimer = _dispatcher.CreateTimer();
-            _statusTimer.Interval = StatusLifetime;
-            _statusTimer.IsRepeating = false;
-            _statusTimer.Tick += (timer, _) =>
+            if (_statusTimer is null)
             {
-                timer.Stop();
-                StatusText.Visibility = Visibility.Collapsed;
-            };
+                _statusTimer = _dispatcher.CreateTimer();
+                _statusTimer.Interval = StatusLifetime;
+                _statusTimer.IsRepeating = false;
+                _statusTimer.Tick += OnStatusTimerTick;
+            }
+            _statusTimer.Stop();
             _statusTimer.Start();
+        }
+
+        private void OnStatusTimerTick(DispatcherQueueTimer timer, object args)
+        {
+            timer.Stop();
+            StatusText.Visibility = Visibility.Collapsed;
         }
 
         // ── Localised option tables (mirror the WPF ComboBoxItems) ──────────────
@@ -908,28 +964,38 @@ namespace Predex.WinUI.Pages
     public static class LightingFormat
     {
         private static readonly SolidColorBrush Transparent = new(Colors.Transparent);
-        private static readonly SolidColorBrush Accent = new(Color.FromArgb(0xFF, 0x3B, 0x82, 0xF6));
 
         public static Brush HexToBrush(string? hex) => new SolidColorBrush(ParseHex(hex));
 
         /// <summary>Accent outline for the selected RGB zone, transparent for the others.</summary>
         public static Brush ZoneOutlineBrush(int selectedZone, int zone)
-            => selectedZone == zone ? Accent : Transparent;
+            => selectedZone == zone ? new SolidColorBrush(AppearanceService.AccentColor) : Transparent;
 
         // ── L1: zone buttons show SELECTION, not the zone's colour ────────────────
-        // Before, all four buttons were painted with the zone colours (blue by default), so
-        // the four looked identical and the accent outline was the only hint. Now selected =
-        // accent fill + Primary label, unselected = neutral fill + Secondary label, and the
-        // "sync all zones" switch selects all four at once.
-        private static readonly SolidColorBrush ZoneIdleFill = new(Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF));
-        private static readonly SolidColorBrush ZonePrimaryText = new(Color.FromArgb(0xFF, 0xF2, 0xF2, 0xF2));
-        private static readonly SolidColorBrush ZoneSecondaryText = new(Color.FromArgb(0xFF, 0xA8, 0xA8, 0xBC));
-
         public static Brush ZoneBackground(int selectedZone, int zone, bool syncAll)
-            => syncAll || selectedZone == zone ? Accent : ZoneIdleFill;
+        {
+            if (syncAll || selectedZone == zone)
+                return new SolidColorBrush(AppearanceService.AccentColor);
+            return AppearanceService.ResolveThemeBrush(
+                App.CurrentShell?.Content as FrameworkElement,
+                "TileIdleFillBrush",
+                Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF));
+        }
 
         public static Brush ZoneForeground(int selectedZone, int zone, bool syncAll)
-            => syncAll || selectedZone == zone ? ZonePrimaryText : ZoneSecondaryText;
+        {
+            if (syncAll || selectedZone == zone)
+            {
+                return AppearanceService.ResolveThemeBrush(
+                    App.CurrentShell?.Content as FrameworkElement,
+                    "TextOnAccentFillColorPrimaryBrush",
+                    Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF));
+            }
+            return AppearanceService.ResolveThemeBrush(
+                App.CurrentShell?.Content as FrameworkElement,
+                "PageTextSecondaryBrush",
+                Color.FromArgb(0xFF, 0xA8, 0xA8, 0xBC));
+        }
 
         public static string Percent(int value) => $"{value}%";
 

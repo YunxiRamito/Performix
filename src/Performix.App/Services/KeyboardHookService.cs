@@ -62,7 +62,10 @@ namespace PreySense.Frontend.Services
         private IntPtr _hookHandle = IntPtr.Zero;
         private bool _disposed;
 
+        private const long PredatorHoldTimeoutMs = 3000;
+
         private bool _predatorDown;  // tracks whether the Predator key is held
+        private long _predatorDownTick;
 
         public KeyboardHook(
             Action onPredatorSensePressed,
@@ -106,8 +109,14 @@ namespace PreySense.Frontend.Services
                 bool up = message == WM_KEYUP || message == WM_SYSKEYUP;
                 bool isPredator = IsPredatorKey(kb);
 
+                // If a key-up was missed (UAC desktop, lock screen, hook drop), never leave
+                // _predatorDown stuck true and swallowing global 1–5 / R keys.
+                if (_predatorDown && Environment.TickCount64 - _predatorDownTick > PredatorHoldTimeoutMs)
+                    _predatorDown = false;
+
                 if (down && isPredator)
                 {
+                    _predatorDownTick = Environment.TickCount64;
                     if (!_predatorDown)
                     {
                         _predatorDown = true;

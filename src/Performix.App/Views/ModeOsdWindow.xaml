@@ -53,7 +53,8 @@
       <StackPanel Orientation="Horizontal" Spacing="12"
                   HorizontalAlignment="Center" VerticalAlignment="Center">
 
-        <!-- Icon: Segoe Fluent Icons, 20×20, accent #3B82F6 (spec §1). CenterPoint is set to
+        <!-- Icon: Segoe Fluent Icons, 20×20, dynamically tinted with the user's accent
+             (contrast-checked via BrandMarkTint on each ShowMode). CenterPoint is set to
              (10, 10, 0) by the code-behind so the per-mode Scale keyframes grow from the
              icon centre. -->
         <FontIcon x:Name="ModeIcon"
@@ -61,7 +62,7 @@
                   FontSize="20"
                   Width="20"
                   Height="20"
-                  Foreground="#3B82F6"
+                  Foreground="{ThemeResource AccentFillColorDefaultBrush}"
                   Glyph="&#xE945;"
                   AutomationProperties.AutomationId="ModeOsdIcon"/>
 

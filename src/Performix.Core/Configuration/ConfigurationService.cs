@@ -68,6 +68,19 @@ namespace PreySense.Core.Configuration
         }
 
         /// <summary>
+        /// Gets the active configuration directly without JSON cloning.
+        /// Read-only snapshot: callers must NOT mutate the returned object or any nested collection.
+        /// Use <see cref="GetCurrent"/> when a mutable copy is needed.
+        /// </summary>
+        public PreySenseConfig GetSnapshot()
+        {
+            lock (_gate)
+            {
+                return _currentConfig;
+            }
+        }
+
+        /// <summary>
         /// Reloads configuration strictly from disk. If the file does not exist,
         /// returns default configuration. Malformed JSON throws an InvalidOperationException with details.
         /// </summary>

@@ -39,7 +39,7 @@
             Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}"
             BorderBrush="{ThemeResource SurfaceStrokeColorFlyoutBrush}"
             BorderThickness="1"
-            Padding="14,12"
+            Padding="12,12"
             AutomationProperties.AutomationId="UpdateInfoCard"
             PointerPressed="Card_PointerPressed">
 
@@ -61,7 +61,7 @@
                         VerticalAlignment="Center"
                         AutomationProperties.AutomationId="UpdateInfoBusy"/>
           <TextBlock x:Name="StatusText" Grid.Column="1"
-                     FontSize="13" FontWeight="SemiBold"
+                     FontSize="12" FontWeight="SemiBold"
                      MaxLines="1" TextTrimming="CharacterEllipsis"
                      VerticalAlignment="Center"
                      Foreground="{ThemeResource TextFillColorPrimaryBrush}"
@@ -84,7 +84,7 @@
             <ColumnDefinition Width="Auto"/>
           </Grid.ColumnDefinitions>
           <ProgressBar x:Name="Progress" Grid.Column="0" Height="4" Minimum="0" Maximum="100"
-                       CornerRadius="2"
+                       CornerRadius="4"
                        Foreground="{ThemeResource AccentFillColorDefaultBrush}"
                        Background="{ThemeResource ProgressTrackBrush}"
                        VerticalAlignment="Center"

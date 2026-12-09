@@ -61,7 +61,7 @@
   <Page.Resources>
     <Style x:Key="ThemeLabelStyle" TargetType="TextBlock">
       <Setter Property="FontSize" Value="12"/>
-      <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}"/>
+      <Setter Property="Foreground" Value="{ThemeResource PageTextPrimaryBrush}"/>
       <Setter Property="VerticalAlignment" Value="Center"/>
       <Setter Property="TextWrapping" Value="Wrap"/>
       <Setter Property="MaxLines" Value="2"/>
@@ -73,7 +73,7 @@
       <Setter Property="Glyph" Value="&#xE946;"/>
       <Setter Property="FontSize" Value="12"/>
       <Setter Property="HorizontalAlignment" Value="Left"/>
-      <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}"/>
+      <Setter Property="Foreground" Value="{ThemeResource TileTextMutedBrush}"/>
       <Setter Property="VerticalAlignment" Value="Center"/>
       <Setter Property="AutomationProperties.AccessibilityView" Value="Raw"/>
     </Style>
@@ -93,7 +93,7 @@
 
     <Style x:Key="ThemeHintStyle" TargetType="TextBlock">
       <Setter Property="FontSize" Value="11"/>
-      <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}"/>
+      <Setter Property="Foreground" Value="{ThemeResource PageTextSecondaryBrush}"/>
       <Setter Property="TextWrapping" Value="Wrap"/>
     </Style>
 
@@ -104,7 +104,7 @@
       <Setter Property="FontSize" Value="12"/>
       <Setter Property="MinWidth" Value="0"/>
       <Setter Property="MinHeight" Value="28"/>
-      <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}"/>
+      <Setter Property="Foreground" Value="{ThemeResource PageTextPrimaryBrush}"/>
       <Setter Property="UseSystemFocusVisuals" Value="False"/>
       <Setter Property="VerticalAlignment" Value="Center"/>
     </Style>
@@ -116,6 +116,10 @@
       <Setter Property="MaxLines" Value="1"/>
       <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
       <Setter Property="Foreground" Value="{ThemeResource ModeTileTextBrush}"/>
+    </Style>
+
+    <Style x:Key="ThemeTileCaptionSelectedStyle" TargetType="TextBlock" BasedOn="{StaticResource ThemeTileCaptionStyle}">
+      <Setter Property="Foreground" Value="{ThemeResource ModeTileTextSelectedBrush}"/>
     </Style>
 
     <!-- 28 DIP accent preset swatch inside the flyout: a plain Button whose Background is the
@@ -130,10 +134,10 @@
     </Style>
   </Page.Resources>
 
-  <ScrollViewer Padding="12,10,12,12"
+  <ScrollViewer Padding="12,12,12,12"
                 HorizontalScrollBarVisibility="Disabled"
                 VerticalScrollBarVisibility="Auto">
-    <StackPanel Spacing="4" MaxWidth="640" HorizontalAlignment="Stretch" VerticalAlignment="Top">
+    <StackPanel Spacing="8" MaxWidth="640" HorizontalAlignment="Stretch" VerticalAlignment="Top">
 
       <!-- ═══ CARD 1 · THEME ═══ -->
       <Border Style="{StaticResource CardStyle}">
@@ -154,6 +158,7 @@
             </Grid.ColumnDefinitions>
 
             <Button Grid.Column="0" Style="{x:Bind local:Converters.BoolToStyle(IsDarkSelected, 'ModeTileButtonSelectedStyle', 'ModeTileButtonStyle'), Mode=OneWay}"
+                    Height="38"
                     Click="DarkTile_Click"
                     AutomationProperties.AutomationId="BtnThemeDark"
                     AutomationProperties.Name="{x:Bind local:Loc.T('Dark')}"
@@ -162,6 +167,7 @@
             </Button>
 
             <Button Grid.Column="1" Style="{x:Bind local:Converters.BoolToStyle(IsLightSelected, 'ModeTileButtonSelectedStyle', 'ModeTileButtonStyle'), Mode=OneWay}"
+                    Height="38"
                     Click="LightTile_Click"
                     AutomationProperties.AutomationId="BtnThemeLight"
                     AutomationProperties.Name="{x:Bind local:Loc.T('Light')}"
@@ -170,6 +176,7 @@
             </Button>
 
             <Button Grid.Column="2" Style="{x:Bind local:Converters.BoolToStyle(IsSystemThemeSelected, 'ModeTileButtonSelectedStyle', 'ModeTileButtonStyle'), Mode=OneWay}"
+                    Height="38"
                     Click="SystemTile_Click"
                     AutomationProperties.AutomationId="BtnThemeSystem"
                     AutomationProperties.Name="{x:Bind local:Loc.T('Follow system')}"
@@ -197,24 +204,26 @@
             </Grid.ColumnDefinitions>
 
             <Button Grid.Column="0" Style="{x:Bind local:Converters.BoolToStyle(IsWin11StyleSelected, 'ModeTileButtonSelectedStyle', 'ModeTileButtonStyle'), Mode=OneWay}"
+                    Height="Auto" MinHeight="48"
                     Click="Win11Tile_Click"
                     AutomationProperties.AutomationId="BtnStyleWin11"
                     AutomationProperties.Name="Windows 11"
                     ToolTipService.ToolTip="{x:Bind local:Loc.T('Rounded window corner and 4 / 6 DIP control radii.')}">
               <StackPanel Style="{StaticResource ModeTileStackStyle}">
                 <TextBlock Text="Windows 11" Style="{x:Bind local:Converters.BoolToStyle(IsWin11StyleSelected, 'ModeTileLabelSelectedStyle', 'ModeTileLabelStyle'), Mode=OneWay}"/>
-                <TextBlock Text="{x:Bind local:Loc.T('Rounded')}" Style="{StaticResource ThemeTileCaptionStyle}"/>
+                <TextBlock Text="{x:Bind local:Loc.T('Rounded')}" Style="{x:Bind StyleFor(IsWin11StyleSelected, 'ThemeTileCaptionSelectedStyle', 'ThemeTileCaptionStyle'), Mode=OneWay}"/>
               </StackPanel>
             </Button>
 
             <Button Grid.Column="1" Style="{x:Bind local:Converters.BoolToStyle(IsWin10StyleSelected, 'ModeTileButtonSelectedStyle', 'ModeTileButtonStyle'), Mode=OneWay}"
+                    Height="Auto" MinHeight="48"
                     Click="Win10Tile_Click"
                     AutomationProperties.AutomationId="BtnStyleWin10"
                     AutomationProperties.Name="Windows 10"
                     ToolTipService.ToolTip="{x:Bind local:Loc.T('Square window corner and square controls.')}">
               <StackPanel Style="{StaticResource ModeTileStackStyle}">
                 <TextBlock Text="Windows 10" Style="{x:Bind local:Converters.BoolToStyle(IsWin10StyleSelected, 'ModeTileLabelSelectedStyle', 'ModeTileLabelStyle'), Mode=OneWay}"/>
-                <TextBlock Text="{x:Bind local:Loc.T('Square')}" Style="{StaticResource ThemeTileCaptionStyle}"/>
+                <TextBlock Text="{x:Bind local:Loc.T('Square')}" Style="{x:Bind StyleFor(IsWin10StyleSelected, 'ThemeTileCaptionSelectedStyle', 'ThemeTileCaptionStyle'), Mode=OneWay}"/>
               </StackPanel>
             </Button>
           </Grid>
@@ -269,7 +278,7 @@
           <Grid ColumnSpacing="6" Margin="0,6,0,0">
             <Grid.ColumnDefinitions>
               <ColumnDefinition Width="*"/>
-              <ColumnDefinition Width="28"/>
+              <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
 
               <ComboBox x:Name="CmbAccent" Grid.Column="0"
@@ -285,38 +294,30 @@
                 <ComboBoxItem Content="{x:Bind local:Loc.T('Custom')}" Tag="Custom"/>
               </ComboBox>
 
-              <!-- UX review item 6: the 28 DIP swatch looked like a colour sample, not a button.
-                   A pencil badge in its bottom-right corner marks it as the way into the full
-                   picker; selecting "Custom" in the combo opens the same flyout by itself, so the
-                   palette is reachable without discovering this button at all. -->
               <Button x:Name="BtnAccentSwatch" Grid.Column="1"
-                      Height="28" Width="28" Padding="0"
+                      Height="30" Width="46" Padding="5,0"
                       CornerRadius="{ThemeResource AppControlCornerRadius}"
                       UseSystemFocusVisuals="False"
-                      Background="{StaticResource SectionBgBrush}"
-                      BorderBrush="{StaticResource BorderStrongBrush}"
+                      Background="{ThemeResource TileIdleFillBrush}"
+                      BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                       BorderThickness="1"
                       AutomationProperties.AutomationId="BtnAccentSwatch"
                       AutomationProperties.Name="{x:Bind local:Loc.T('Accent colour')}"
                       ToolTipService.ToolTip="{x:Bind local:Loc.T('Open the colour palette.')}">
-                <Grid>
+                <StackPanel Orientation="Horizontal" Spacing="4"
+                            HorizontalAlignment="Center" VerticalAlignment="Center">
                   <Border x:Name="AccentSwatchFill" Width="14" Height="14"
                           CornerRadius="{ThemeResource AppControlCornerRadius}"
+                          BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                          BorderThickness="1"
                           Background="{StaticResource AccentBrush}"/>
-                  <Border Width="14" Height="14"
-                          HorizontalAlignment="Right" VerticalAlignment="Bottom"
-                          CornerRadius="7"
-                          Background="{StaticResource WindowBgBrush}"
-                          BorderBrush="{StaticResource BorderStrongBrush}"
-                          BorderThickness="1">
-                    <FontIcon Glyph="&#xE70F;"
-                              FontFamily="Segoe Fluent Icons"
-                              FontSize="11"
-                              Foreground="{StaticResource TextPrimaryBrush}"
-                              HorizontalAlignment="Center" VerticalAlignment="Center"
-                              AutomationProperties.AccessibilityView="Raw"/>
-                  </Border>
-                </Grid>
+                  <FontIcon Glyph="&#xE70F;"
+                            FontFamily="Segoe Fluent Icons"
+                            FontSize="11"
+                            Foreground="{ThemeResource PageTextSecondaryBrush}"
+                            VerticalAlignment="Center"
+                            AutomationProperties.AccessibilityView="Raw"/>
+                </StackPanel>
                 <Button.Flyout>
                   <Flyout x:Name="AccentFlyout" Placement="Top" Closed="AccentFlyout_Closed">
                     <!-- Real colour picking: the ColorSpectrum primitive 160 DIP (verified size;
@@ -325,7 +326,7 @@
                          as one-click shortcuts, and the TextBox edits the same #RRGGBB value. -->
                     <StackPanel Spacing="8">
                       <TextBlock x:Name="TxtAccentPickerTitle" FontSize="11"
-                                 Foreground="{StaticResource TextSecondaryBrush}"/>
+                                 Foreground="{ThemeResource PageTextSecondaryBrush}"/>
                       <primitives:ColorSpectrum x:Name="AccentSpectrum"
                                                 Width="160" Height="160"
                                                 Shape="Ring"
@@ -425,7 +426,7 @@
                says they belong to the row above, and the row's own switch says whether the row
                exists at all. Two columns keep the four names on two lines at 320 DIP; a single
                row of four would wrap mid-name. -->
-          <Grid Margin="12,4,0,0" ColumnSpacing="{StaticResource GapTight}">
+          <Grid x:Name="StatusFieldsGrid" Margin="12,4,0,0" ColumnSpacing="{StaticResource GapTight}">
             <Grid.ColumnDefinitions>
               <ColumnDefinition Width="*"/>
               <ColumnDefinition Width="*"/>

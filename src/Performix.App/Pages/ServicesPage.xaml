@@ -44,7 +44,8 @@
 
   <Page.Resources>
     <Style x:Key="ServiceNameStyle" TargetType="TextBlock">
-      <Setter Property="FontSize" Value="{StaticResource FontSizeCaption}"/>
+      <Setter Property="FontSize" Value="{StaticResource FontSizeBody}"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
       <Setter Property="Foreground" Value="{ThemeResource PageTextPrimaryBrush}"/>
       <Setter Property="TextWrapping" Value="NoWrap"/>
       <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
@@ -56,25 +57,25 @@
       <Setter Property="FontSize" Value="{StaticResource FontSizeCaption}"/>
       <Setter Property="Foreground" Value="{ThemeResource PageTextSecondaryBrush}"/>
       <Setter Property="TextAlignment" Value="Right"/>
+      <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
       <Setter Property="VerticalAlignment" Value="Center"/>
       <Setter Property="MaxLines" Value="1"/>
     </Style>
 
-    <!-- The one-line purpose under a service name: 11 DIP, muted, single line. It is the row's
-         only second line and it is why the row exists at all (UX review #7). -->
+    <!-- The one-line purpose under a service name: 11 DIP, secondary, single line. -->
     <Style x:Key="ServicePurposeStyle" TargetType="TextBlock">
       <Setter Property="FontSize" Value="{StaticResource FontSizeCaption}"/>
-      <Setter Property="Foreground" Value="{StaticResource TextMutedBrush}"/>
+      <Setter Property="Foreground" Value="{ThemeResource PageTextSecondaryBrush}"/>
       <Setter Property="TextWrapping" Value="NoWrap"/>
       <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
       <Setter Property="MaxLines" Value="1"/>
     </Style>
   </Page.Resources>
 
-  <ScrollViewer Padding="12,10,12,12"
+  <ScrollViewer Padding="12,12,12,12"
                 HorizontalScrollBarVisibility="Disabled"
                 VerticalScrollBarVisibility="Auto">
-    <StackPanel Spacing="4" MaxWidth="640" HorizontalAlignment="Stretch">
+    <StackPanel Spacing="8" MaxWidth="640" HorizontalAlignment="Stretch">
 
       <!-- ═══ THE SETTING: brand-named row + switch ═══ -->
       <Border Style="{StaticResource CardStyle}">

@@ -35,24 +35,61 @@ namespace PreySense
         private readonly Action _onModeKeyPressed;
         private readonly Action<int>? _onBrightnessDelta;
         private readonly CancellationTokenSource _cts = new();
+        private readonly object _lifecycleLock = new();
         private readonly HashSet<string> _seenReports = new(StringComparer.Ordinal);
         private DateTime _lastModeUtc = DateTime.MinValue;
         private DateTime _lastBrightnessUtc = DateTime.MinValue;
+        private bool _started;
         private volatile bool _disposed;
 
-        public HidModeKeyWatcher(Action onModeKeyPressed, Action<int>? onBrightnessDelta = null)
+        public HidModeKeyWatcher(Action onModeKeyPressed, Action<int>? onBrightnessDelta = null, bool autoStart = true)
         {
             _onModeKeyPressed = onModeKeyPressed ?? throw new ArgumentNullException(nameof(onModeKeyPressed));
             _onBrightnessDelta = onBrightnessDelta;
-            var token = _cts.Token;
-            int readers = 0;
-            foreach (string path in EnumerateAcerEcHidPaths())
+            if (autoStart)
+                Start();
+        }
+
+        /// <summary>
+        /// Enumerates matching 1025174B HID collections and starts async readers on a background
+        /// thread so constructing the watcher on a UI thread does zero synchronous SetupDi HID I/O.
+        /// </summary>
+        public void Start()
+        {
+            CancellationToken token;
+            lock (_lifecycleLock)
             {
-                readers++;
-                _ = Task.Run(() => ReadLoopAsync(path, token));
+                if (_disposed || _started)
+                    return;
+                _started = true;
+                token = _cts.Token;
             }
-            if (readers == 0)
-                AppLogger.Log("TurboKey: no 1025174B HID collections found for the chassis Mode key.");
+
+            _ = Task.Run(() => DiscoverAndStartReaders(token));
+        }
+
+        private void DiscoverAndStartReaders(CancellationToken token)
+        {
+            if (token.IsCancellationRequested || _disposed)
+                return;
+
+            try
+            {
+                int readers = 0;
+                foreach (string path in EnumerateAcerEcHidPaths())
+                {
+                    if (token.IsCancellationRequested || _disposed)
+                        return;
+                    readers++;
+                    _ = Task.Run(() => ReadLoopAsync(path, token));
+                }
+                if (readers == 0)
+                    AppLogger.Log("TurboKey: no 1025174B HID collections found for the chassis Mode key.");
+            }
+            catch (Exception ex) when (!token.IsCancellationRequested)
+            {
+                AppLogger.Log($"TurboKey: HID enumeration failed: {ex.Message}");
+            }
         }
 
         internal static IEnumerable<string> EnumerateAcerEcHidPaths()
@@ -273,11 +310,14 @@ namespace PreySense
 
         public void Dispose()
         {
-            if (_disposed)
-                return;
-            _disposed = true;
-            _cts.Cancel();
-            _cts.Dispose();
+            lock (_lifecycleLock)
+            {
+                if (_disposed)
+                    return;
+                _disposed = true;
+                _cts.Cancel();
+                _cts.Dispose();
+            }
         }
     }
 }

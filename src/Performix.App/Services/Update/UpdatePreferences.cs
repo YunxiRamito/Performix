@@ -56,7 +56,7 @@ namespace Predex.WinUI.Services.Update
         {
             try
             {
-                return ConfigurationService.Instance.GetCurrent().General.AutoUpdate;
+                return ConfigurationService.Instance.GetSnapshot().General.AutoUpdate;
             }
             catch (Exception ex)
             {

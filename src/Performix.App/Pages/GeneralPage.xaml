@@ -54,14 +54,14 @@
     AutomationProperties.AutomationId="PageGeneral"
     AutomationProperties.Name="{x:Bind local:Loc.T('General')}">
 
-  <ScrollViewer Padding="12,10,12,12"
+  <ScrollViewer Padding="12,12,12,12"
                 HorizontalScrollBarVisibility="Disabled"
                 VerticalScrollBarVisibility="Auto">
-    <StackPanel Spacing="4" MaxWidth="640" HorizontalAlignment="Stretch">
+    <StackPanel Spacing="8" MaxWidth="640" HorizontalAlignment="Stretch">
 
       <!-- ═══ CARD 1 · LANGUAGE / STARTUP / WINDOW BEHAVIOUR ═══ -->
       <Border Style="{StaticResource CardStyle}">
-        <StackPanel Spacing="0">
+        <StackPanel Spacing="4">
 
           <!-- ── Language ─────────────────────────────────────────────────── -->
           <Grid Style="{StaticResource SettingRowStyle}">
@@ -186,7 +186,7 @@
 
       <!-- ═══ CARD 2 · POWER CONFIGURATION (former Power page) ═══ -->
       <Border Style="{StaticResource CardStyle}">
-        <StackPanel Spacing="0">
+        <StackPanel Spacing="4">
 
           <TextBlock Text="{x:Bind local:Loc.T('Power Configuration')}"
                      Style="{StaticResource SectionTitleStyle}"
@@ -310,7 +310,7 @@
             <ProgressBar x:Name="PrgBatteryLimit" Height="6"
                          Minimum="0" Maximum="100"
                          Value="{x:Bind Vm.BatteryLimitPercent, Mode=OneWay}"
-                         CornerRadius="3"
+                         CornerRadius="{ThemeResource AppControlCornerRadius}"
                          Foreground="{ThemeResource AccentFillColorDefaultBrush}"
                          Background="{ThemeResource ProgressTrackBrush}"
                          AutomationProperties.AutomationId="PrgBatteryLimit"

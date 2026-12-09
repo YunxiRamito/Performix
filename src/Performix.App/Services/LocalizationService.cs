@@ -100,7 +100,7 @@ namespace PreySense.Frontend.Services
         public static void Initialize()
         {
             string saved = string.Empty;
-            try { saved = PreySense.Core.Configuration.ConfigurationService.Instance.GetCurrent().General.Language; }
+            try { saved = PreySense.Core.Configuration.ConfigurationService.Instance.GetSnapshot().General.Language; }
             catch { /* config unavailable: fall back to the OS UI language */ }
             if (string.IsNullOrWhiteSpace(saved))
                 saved = CultureInfo.CurrentUICulture.Name;

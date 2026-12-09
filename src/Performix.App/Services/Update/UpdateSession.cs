@@ -72,8 +72,10 @@ namespace Predex.WinUI.Services.Update
         public static UpdateOptions Options { get; private set; } = new();
 
         /// <summary>
-        /// Builds the client and the machine. Called once from App.OnLaunched; safe to call
-        /// again with the same arguments (the verification script relaunches the exe per run).
+        /// Stores options and builds the state machine; the <see cref="UpdateClient"/> (and its
+        /// <c>HttpClient</c>/<c>HttpClientHandler</c>) is allocated lazily on the first network
+        /// operation so startup never pays for HTTP setup synchronously. Called once from
+        /// App.OnLaunched; safe to call again with the same arguments.
         /// </summary>
         public static void Initialize(UpdateOptions options, bool suppressInstall)
         {
@@ -96,7 +98,7 @@ namespace Predex.WinUI.Services.Update
             lock (Gate)
             {
                 _client?.Dispose();
-                _client = new UpdateClient(effective);
+                _client = null;
                 _machine = new UpdateStateMachine(effective.Channel, UpdateCheckService.InformationalVersion);
                 Options = effective;
                 _installSuppressed = suppressInstall;
@@ -105,6 +107,12 @@ namespace Predex.WinUI.Services.Update
 
             ShellLog.Write("update",
                 $"session ready ({effective}) installSuppressed={suppressInstall} temp={effective.ResolveTempRoot()}");
+        }
+
+        private static UpdateClient? EnsureClientLocked()
+        {
+            if (!_initialized) return null;
+            return _client ??= new UpdateClient(Options);
         }
 
         /// <summary>
@@ -122,8 +130,9 @@ namespace Predex.WinUI.Services.Update
             CancellationTokenSource cancellation;
             lock (Gate)
             {
-                if (_client is null) { ShellLog.Write("update", "check skipped: session not initialized"); return; }
-                client = _client;
+                if (!_initialized) { ShellLog.Write("update", "check skipped: session not initialized"); return; }
+                client = EnsureClientLocked();
+                if (client is null) return;
                 machine = Machine;
                 if (!machine.BeginCheck())
                 {
@@ -207,12 +216,13 @@ namespace Predex.WinUI.Services.Update
             string channel;
             lock (Gate)
             {
-                if (_client is null)
+                if (!_initialized)
                 {
                     ShellLog.Write("update", "auto check skipped: session not initialized");
                     return false;
                 }
-                client = _client;
+                client = EnsureClientLocked();
+                if (client is null) return false;
                 channel = Machine.Channel;
             }
 
@@ -299,8 +309,7 @@ namespace Predex.WinUI.Services.Update
 
             lock (Gate)
             {
-                if (_client is null) { ShellLog.Write("update", "download skipped: session not initialized"); return; }
-                client = _client;
+                if (!_initialized) { ShellLog.Write("update", "download skipped: session not initialized"); return; }
                 machine = Machine;
                 asset = machine.Asset;
                 source = machine.Source;
@@ -319,6 +328,10 @@ namespace Predex.WinUI.Services.Update
                     try { _cancellation?.Cancel(); } catch (ObjectDisposedException) { }
                     return;
                 }
+
+                UpdateClient? resolvedClient = EnsureClientLocked();
+                if (resolvedClient is null) return;
+                client = resolvedClient;
 
                 if (!machine.BeginDownload(rotateSource))
                 {

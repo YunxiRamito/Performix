@@ -46,13 +46,13 @@ public partial class MainViewModel
         ResolveTjMaxCelsius() is int tjMaxCelsius ? $"Tj-Max {tjMaxCelsius}°C" : string.Empty;
 
     private int? ResolveTjMaxCelsius() =>
-        TjMaxCelsius ?? TuningStore.GetCurrent().Tuning.FactoryTjMaxCelsius;
+        TjMaxCelsius ?? TuningStore.GetSnapshot().Tuning.FactoryTjMaxCelsius;
 
     internal void UpdateProchotLockState(CpuProchotController.Snapshot? snapshot)
     {
         IsProchotOffsetAvailable = snapshot.HasValue;
         IsProchotOffsetLocked = snapshot?.Locked == true;
-        TjMaxCelsius = snapshot?.TjMaxCelsius ?? TuningStore.GetCurrent().Tuning.FactoryTjMaxCelsius;
+        TjMaxCelsius = snapshot?.TjMaxCelsius ?? TuningStore.GetSnapshot().Tuning.FactoryTjMaxCelsius;
         if (!CanToggleProchotOffset) IsProchotOffsetEnabled = false;
         OnPropertyChanged(nameof(ProchotActivationLabel));
         OnPropertyChanged(nameof(TjMaxLabel));

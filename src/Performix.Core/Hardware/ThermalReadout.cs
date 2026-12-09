@@ -94,8 +94,10 @@ public static class ThermalReadout
     public static SensorReadout FanRpm(
         AcerPipeSensorSource? pipe, int pipeSensorId, Func<int>? acerWmiFallback = null)
     {
-        if (pipe?.ReadSensorValue(pipeSensorId) is int fromPipe)
-            return new SensorReadout(fromPipe, SensorSource.AcerPipe);
+        if (pipe != null && pipe.TryReadFanRpm(pipeSensorId, out int? fromPipe))
+            return fromPipe is int pipeValue
+                ? new SensorReadout(pipeValue, SensorSource.AcerPipe)
+                : SensorReadout.Empty;
 
         int? fromWmi = null;
         try { fromWmi = acerWmiFallback?.Invoke(); }
