@@ -250,9 +250,10 @@ public static class CpuScheduling
         ref Guid schemeGuid, ref Guid subGroupGuid, CpuPowerSetting setting, bool ac, out int value)
     {
         Guid settingGuid = setting.Guid;
+        uint raw;
         uint rc = ac
-            ? PowerReadACValueIndex(IntPtr.Zero, ref schemeGuid, ref subGroupGuid, ref settingGuid, out uint raw)
-            : PowerReadDCValueIndex(IntPtr.Zero, ref schemeGuid, ref subGroupGuid, ref settingGuid, out uint raw);
+            ? PowerReadACValueIndex(IntPtr.Zero, ref schemeGuid, ref subGroupGuid, ref settingGuid, out raw)
+            : PowerReadDCValueIndex(IntPtr.Zero, ref schemeGuid, ref subGroupGuid, ref settingGuid, out raw);
         if (rc != 0)
         {
             value = 0;
