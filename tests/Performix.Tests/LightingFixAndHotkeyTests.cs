@@ -1,6 +1,6 @@
-using PreySense.Core.Hardware;
 using PreySense.Frontend.Services;
 using PreySense.Frontend.ViewModels;
+using PreySense.Helpers;
 using PreySense.Mode;
 
 namespace PreySense.Tests;
@@ -127,7 +127,7 @@ public sealed class LightingFixAndHotkeyTests
         var args = CpuScheduling.BuildApplyArguments(uncapped, ac: true).ToArray();
 
         Assert.HasCount(6, args);
-        Assert.IsFalse(args.Any(a => a.Contains(CpuScheduling.MaxProcessorFrequency.Guid.ToString(), StringComparison.OrdinalIgnoreCase)));
+        Assert.IsFalse(args.Any(a => a.Contains(CpuScheduling.MaxProcessorFrequency.Guid.ToString(), StringComparer.OrdinalIgnoreCase)));
         CollectionAssert.AreEqual(new[] { "/setactive", "SCHEME_CURRENT" }, args[^1]);
     }
 }
