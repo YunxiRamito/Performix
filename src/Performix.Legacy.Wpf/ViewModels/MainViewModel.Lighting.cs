@@ -2,6 +2,7 @@ using System;
 using System.Drawing;
 using System.Diagnostics;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -89,12 +90,26 @@ namespace PreySense.Frontend.ViewModels
         private readonly UiDebouncer _lightingDebouncer = new(TimeSpan.FromMilliseconds(80));
         // HID/EC keyboard brightness is a 0–100 byte; step matches hardware resolution.
         private const int BrightnessStep = 1;
+        // Acer Predator Fn+F9/F10 steps across 5 discrete levels (0, 25, 50, 75, 100%).
+        internal const int HotkeyBrightnessStep = 25;
         private const int CoverSyncFrameIntervalMs = 250;
         private bool _coverSyncFrameHooked;
         private long _lastCoverSyncFrameTick;
+        private long _lastHardwareBacklightEventTick;
+        private int _lastNonZeroBrightness = 100;
 
         private static int SnapBrightness(int value) =>
             Math.Clamp((int)Math.Round(value / (double)BrightnessStep) * BrightnessStep, 0, 100);
+
+        internal static int StepBrightnessLevel(int currentPercent, int steps)
+        {
+            int clamped = Math.Clamp(currentPercent, 0, 100);
+            if (steps == 0)
+                return clamped;
+            int snappedLevel = (int)Math.Round(clamped / (double)HotkeyBrightnessStep, MidpointRounding.AwayFromZero);
+            int targetLevel = Math.Clamp(snappedLevel + steps, 0, 100 / HotkeyBrightnessStep);
+            return targetLevel * HotkeyBrightnessStep;
+        }
 
         public int KeyboardAnimationSpeedLevel
         {
@@ -188,6 +203,8 @@ namespace PreySense.Frontend.ViewModels
 
         partial void OnIsRgbSyncZonesEnabledChanged(bool value)
         {
+            if (_isLoadingLighting)
+                return;
             if (value && !string.IsNullOrEmpty(SelectedHexColor))
             {
                 RememberZoneColor(SelectedHexColor, allZones: true);
@@ -247,6 +264,9 @@ namespace PreySense.Frontend.ViewModels
                 _isSyncingRgbBrightness = false;
             }
 
+            if (snapped > 0)
+                _lastNonZeroBrightness = snapped;
+
             ScheduleKeyboardLightingCommit();
         }
 
@@ -271,26 +291,88 @@ namespace PreySense.Frontend.ViewModels
             ActiveEffectName = GetEffectDisplayName(_lightingEffectTag, "Custom");
         }
 
+        /// <summary>
+        /// Syncs the UI and cached/synced lighting state after firmware raises an Acer
+        /// APGeEvent keyboard-backlight notification (category 0x01, e.g. Fn+F9/Fn+F10).
+        /// </summary>
+        public void SyncHardwareKeyboardBrightnessFromEvent(byte[] detail)
+        {
+            if (_disposed)
+                return;
+
+            Volatile.Write(ref _lastHardwareBacklightEventTick, Environment.TickCount64);
+            byte[] snapshot = detail is { Length: > 0 } ? (byte[])detail.Clone() : Array.Empty<byte>();
+
+            _ = Task.Run(() =>
+            {
+                if (_disposed)
+                    return;
+
+                int? hwLevel = null;
+                try { hwLevel = _hw.GetKeyboardBrightness(); }
+                catch { }
+
+                if (_disposed)
+                    return;
+
+                _dispatcher.InvokeAsync(() =>
+                {
+                    if (_disposed)
+                        return;
+
+                    int target;
+                    if (hwLevel is int level and >= 0 and <= 100)
+                    {
+                        target = level;
+                    }
+                    else if (snapshot.Length >= 3)
+                    {
+                        target = (snapshot[2] & 0x08) != 0 ? _lastNonZeroBrightness : 0;
+                    }
+                    else
+                    {
+                        return;
+                    }
+
+                    if (target > 0)
+                        _lastNonZeroBrightness = target;
+
+                    _isSyncingRgbBrightness = true;
+                    RgbBrightness = target;
+                    _isSyncingRgbBrightness = false;
+                    _ = QueueLighting(LightingWork.Brightness | LightingWork.Save);
+                    DiagnosticMessage = $"Keyboard Brightness: {target}%";
+                    AppLogger.Log($"AcerHotkey: synced hardware keyboard brightness to {target}%");
+                });
+            });
+        }
+
         [RelayCommand]
         public void StepKeyboardBrightness(int delta)
         {
-            if (delta == 0)
+            if (delta == 0 || _disposed)
                 return;
 
-            System.Threading.Interlocked.Add(ref _pendingBrightnessDelta, delta);
+            Interlocked.Add(ref _pendingBrightnessDelta, delta);
             _dispatcher.InvokeAsync(() =>
             {
-                int steps = System.Threading.Interlocked.Exchange(ref _pendingBrightnessDelta, 0);
+                int steps = Interlocked.Exchange(ref _pendingBrightnessDelta, 0);
                 if (_disposed || steps == 0)
                     return;
 
-                int next = SnapBrightness(RgbBrightness + (steps * BrightnessStep));
+                if (Environment.TickCount64 - Volatile.Read(ref _lastHardwareBacklightEventTick) < 300)
+                    return;
+
+                int next = StepBrightnessLevel(RgbBrightness, steps);
+                if (next > 0)
+                    _lastNonZeroBrightness = next;
+
                 _isSyncingRgbBrightness = true;
                 RgbBrightness = next;
                 _isSyncingRgbBrightness = false;
-                _ = QueueLighting(LightingWork.Brightness | LightingWork.Save);
+                _ = QueueLighting(LightingWork.Keyboard | LightingWork.Save);
                 DiagnosticMessage = $"Keyboard Brightness: {next}%";
-                AppLogger.Log($"TurboKey: Fn brightness {next}% saved");
+                AppLogger.Log($"TurboKey: Fn brightness {next}% applied and saved");
             });
         }
 
@@ -476,6 +558,153 @@ namespace PreySense.Frontend.ViewModels
             if (IsModeKeySyncWithKeyboard)
                 MirrorModeKeyEditorFromKeyboard();
             ScheduleKeyboardLightingCommit();
+        }
+
+        internal static bool TryValidateLightingEffectTag(string? raw, out string normalized)
+        {
+            normalized = string.Empty;
+            if (string.IsNullOrWhiteSpace(raw))
+                return false;
+
+            string trimmed = raw.Trim();
+            if (trimmed.StartsWith("HW:", StringComparison.OrdinalIgnoreCase))
+            {
+                if (int.TryParse(trimmed.AsSpan(3), out int mode) && mode is >= 0 and <= 7)
+                {
+                    normalized = $"HW:{mode}";
+                    return true;
+                }
+                return false;
+            }
+
+            if (trimmed.StartsWith("DYN:", StringComparison.OrdinalIgnoreCase))
+            {
+                if (Enum.TryParse<CustomEffectMode>(trimmed.AsSpan(4), ignoreCase: true, out var effect) &&
+                    effect is not (CustomEffectMode.None or CustomEffectMode.CpuHeatmap or CustomEffectMode.BatteryFuelGauge
+                        or CustomEffectMode.OceanTide or CustomEffectMode.IceCrystal))
+                {
+                    normalized = $"DYN:{effect}";
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// Applies a batch of lighting changes requested via the local MCP bridge in a single
+        /// coalesced hardware write + config persistence step (no 80 ms debounce lag).
+        /// </summary>
+        internal Task ApplyLightingChangesFromMcpAsync(
+            int? brightness = null,
+            int? speed = null,
+            int? timeoutSeconds = null,
+            string? effectTag = null,
+            string? presetName = null,
+            string? colorHex = null,
+            string[]? zoneColors = null,
+            bool? syncZones = null)
+        {
+            if (_disposed)
+                return Task.CompletedTask;
+
+            bool prevLoading = _isLoadingLighting;
+            bool prevSyncingZone = _isSyncingZoneColor;
+            _isLoadingLighting = true;
+            _isSyncingZoneColor = true;
+            try
+            {
+                if (!string.IsNullOrWhiteSpace(presetName) &&
+                    TryGetZonePresetColors(presetName, out var presetColors, out var displayName))
+                {
+                    _pendingZonePreset = presetColors;
+                    SelectedZonePreset = presetName.Trim();
+                    IsRgbSyncZonesEnabled = false;
+                    for (int i = 0; i < 4; i++)
+                        _zoneHexColors[i] = ToRgbHex(presetColors[i]);
+                    NotifyZoneColorProperties();
+                    SelectedHexColor = _zoneHexColors[Math.Clamp(SelectedRgbZone - 1, 0, 3)];
+                    ActiveEffectName = displayName;
+                }
+
+                if (syncZones.HasValue)
+                {
+                    IsRgbSyncZonesEnabled = syncZones.Value;
+                }
+
+                if (zoneColors is { Length: 4 })
+                {
+                    _pendingZonePreset = null;
+                    SelectedZonePreset = "Custom";
+                    IsRgbSyncZonesEnabled = false;
+                    for (int i = 0; i < 4; i++)
+                        _zoneHexColors[i] = zoneColors[i];
+                    NotifyZoneColorProperties();
+                    SelectedHexColor = _zoneHexColors[Math.Clamp(SelectedRgbZone - 1, 0, 3)];
+                }
+                else if (!string.IsNullOrWhiteSpace(colorHex))
+                {
+                    _pendingZonePreset = null;
+                    SelectedZonePreset = "Custom";
+                    bool applyAll = syncZones ?? true;
+                    if (applyAll)
+                    {
+                        IsRgbSyncZonesEnabled = true;
+                        for (int i = 0; i < 4; i++)
+                            _zoneHexColors[i] = colorHex;
+                        NotifyZoneColorProperties();
+                    }
+                    else
+                    {
+                        _zoneHexColors[Math.Clamp(SelectedRgbZone - 1, 0, 3)] = colorHex;
+                        NotifyZoneColorProperties();
+                    }
+                    SelectedHexColor = colorHex;
+                }
+
+                if (!string.IsNullOrWhiteSpace(effectTag) && TryValidateLightingEffectTag(effectTag, out string normEffect))
+                {
+                    _lightingEffectTag = normEffect;
+                    OnPropertyChanged(nameof(LightingEffectTag));
+                }
+
+                if (brightness.HasValue)
+                {
+                    int clampedBrightness = Math.Clamp(brightness.Value, 0, 100);
+                    if (clampedBrightness > 0)
+                        _lastNonZeroBrightness = clampedBrightness;
+                    _isSyncingRgbBrightness = true;
+                    RgbBrightness = clampedBrightness;
+                    _isSyncingRgbBrightness = false;
+                }
+
+                if (speed.HasValue)
+                {
+                    RgbSpeed = Math.Clamp(speed.Value, 0, 100);
+                    OnPropertyChanged(nameof(KeyboardAnimationSpeedLevel));
+                }
+
+                if (timeoutSeconds.HasValue)
+                {
+                    int clampedTimeout = Math.Clamp(timeoutSeconds.Value, 0, 120);
+                    KbdTimeoutSeconds = clampedTimeout;
+                    IsKbdBacklightTimeoutEnabled = clampedTimeout > 0;
+                }
+
+                ActiveEffectName = GetEffectDisplayName(_lightingEffectTag, _selectedZonePreset);
+                if (IsModeKeySyncWithKeyboard)
+                    MirrorModeKeyEditorFromKeyboard();
+            }
+            finally
+            {
+                _isSyncingZoneColor = prevSyncingZone;
+                _isLoadingLighting = prevLoading;
+            }
+
+            LightingWork work = LightingWork.Keyboard | LightingWork.Save;
+            if (IsCoverSyncWithKeyboard)
+                work |= LightingWork.Cover;
+            return QueueLighting(work);
         }
 
         private void ScheduleKeyboardLightingCommit()
@@ -818,6 +1047,8 @@ namespace PreySense.Frontend.ViewModels
                 _isSyncingRgbBrightness = true;
                 RgbBrightness = SnapBrightness(kbd.Brightness);
                 _isSyncingRgbBrightness = false;
+                if (RgbBrightness > 0)
+                    _lastNonZeroBrightness = RgbBrightness;
                 RgbSpeed = SnapBrightness(kbd.Speed);
                 KbdTimeoutSeconds = Math.Clamp(kbd.BacklightTimeoutSeconds, 0, 120);
                 SelectedRgbZone = Math.Clamp(kbd.SelectedZone, 1, 4);

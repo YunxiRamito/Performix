@@ -279,6 +279,8 @@ namespace Predex.WinUI.Shell
                 _uiQueue.TryEnqueue(() => _ = ViewModel.SetModeAsync(mode));
             _services.ModeKeyPressed += () =>
                 _uiQueue.TryEnqueue(ViewModel.HandleModeKeyPressed);
+            _services.KeyboardBrightnessStepRequested += delta =>
+                ViewModel.StepKeyboardBrightness(delta);
 
             ViewModel.NotifyApplicationReady();
 

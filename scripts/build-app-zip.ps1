@@ -12,15 +12,19 @@
              -p:WindowsAppSDKSelfContained=true
            Unchanged deployment shape: the app is framework-dependent on the .NET 10 desktop
            runtime but carries the Windows App SDK runtime in its own folder.
-        2. Hard gates on the publish output: Performix.exe, resources.pri and
+           Then dotnet publish src\Performix.Mcp\Performix.Mcp.csproj into a staging folder and
+           copy PerformixMcp.{exe,dll,deps.json,runtimeconfig.json,pdb?} into the app output
+           without overwriting Performix.Core.dll, resources.pri, or WinUI runtime files.
+        2. Hard gates on the publish output: Performix.exe, PerformixMcp.exe, resources.pri and
            scripts\invoke-update.ps1 must all be present. A running exe cannot overwrite itself,
            so a package without invoke-update.ps1 could never install itself.
         3. Zip the CONTENTS of the output directory (baseDirectory=false) so Performix.exe sits
            at the zip root - that is where scripts\invoke-update.ps1 looks first. The container
            is deterministic: ordinal-sorted entries, one fixed timestamp, no directory entries,
            fixed attributes, fixed compression level (see the zip step for why).
-        4. Re-open the zip and assert Performix.exe and scripts\invoke-update.ps1 are entries,
-           so a packaging change cannot silently ship an uninstallable update.
+        4. Re-open the zip and assert Performix.exe, PerformixMcp.exe and
+           scripts\invoke-update.ps1 are entries, so a packaging change cannot silently ship an
+           uninstallable update or drop the MCP stdio server.
         5. Print sha256 and sizeBytes, which are the two hard gates of the manifest.
 
     REPRODUCIBILITY - what this script does and does not give you.
@@ -121,6 +125,8 @@ if ($null -ne $nativePref) { Set-Variable -Name PSNativeCommandUseErrorActionPre
 
 $repo = Split-Path -Parent $PSScriptRoot
 $project = Join-Path $repo 'src\Performix.App\Performix.App.csproj'
+$mcpProject = Join-Path $repo 'src\Performix.Mcp\Performix.Mcp.csproj'
+$mcpOut = Join-Path $repo 'artifacts\publish\mcp-win-x64'
 $updateScriptSource = Join-Path $PSScriptRoot 'invoke-update.ps1'
 $assetName = 'Performix-win-x64.zip'
 
@@ -174,6 +180,9 @@ if ($Configuration -ne 'Release') {
 if (-not (Test-Path -LiteralPath $project -PathType Leaf)) {
     Stop-WithMessage ('the WinUI project is missing: ' + $project)
 }
+if (-not (Test-Path -LiteralPath $mcpProject -PathType Leaf)) {
+    Stop-WithMessage ('the MCP server project is missing: ' + $mcpProject)
+}
 
 $OutputDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDir)
 $ZipPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ZipPath)
@@ -193,6 +202,16 @@ $publishArgs = @(
     '-p:WindowsAppSDKSelfContained=true',
     '-nodeReuse:false',
     '-o', $OutputDir
+)
+
+$mcpPublishArgs = @(
+    'publish', $mcpProject,
+    '-c', $Configuration,
+    '-r', 'win-x64',
+    '-p:SelfContained=false',
+    ('-p:Version=' + $Version),
+    '-nodeReuse:false',
+    '-o', $mcpOut
 )
 
 $dotnetExe = Resolve-DotNetExe
@@ -228,15 +247,19 @@ if ($DryRun) {
     Write-Step 'DRY RUN - nothing was built, nothing was written. The real run would execute:'
     if ($sdkOk -and $null -ne $dotnetExe) {
         Write-Host ('  ' + $dotnetExe + ' ' + ($publishArgs -join ' ')) -ForegroundColor DarkGray
+        Write-Host ('  ' + $dotnetExe + ' ' + ($mcpPublishArgs -join ' ')) -ForegroundColor DarkGray
     } else {
         Write-Host ('  dotnet ' + ($publishArgs -join ' ')) -ForegroundColor DarkGray
+        Write-Host ('  dotnet ' + ($mcpPublishArgs -join ' ')) -ForegroundColor DarkGray
     }
+    Write-Host ('  copy: PerformixMcp.{exe,dll,deps.json,runtimeconfig.json,pdb?} from ' + $mcpOut + ' -> ' + $OutputDir) -ForegroundColor DarkGray
     Write-Host ('  gate: ' + (Join-Path $OutputDir 'Performix.exe') + ' exists') -ForegroundColor DarkGray
+    Write-Host ('  gate: ' + (Join-Path $OutputDir 'PerformixMcp.exe') + ' exists') -ForegroundColor DarkGray
     Write-Host ('  gate: ' + (Join-Path $OutputDir 'resources.pri') + ' exists') -ForegroundColor DarkGray
     Write-Host ('  gate: ' + (Join-Path $OutputDir 'scripts\invoke-update.ps1') + ' exists') -ForegroundColor DarkGray
     Write-Host ('  zip : deterministic container ' + $OutputDir + ' -> ' + $ZipPath) -ForegroundColor DarkGray
     Write-Host '        (ordinal-sorted entries, fixed 1980-01-01 timestamp, no directory entries,' -ForegroundColor DarkGray
-    Write-Host '         fixed attributes, CompressionLevel.Optimal; Performix.exe at the root)' -ForegroundColor DarkGray
+    Write-Host '         fixed attributes, CompressionLevel.Optimal; Performix.exe + PerformixMcp.exe at the root)' -ForegroundColor DarkGray
     Write-Host '  then print sha256 + sizeBytes for the manifest (valid for this build only)' -ForegroundColor DarkGray
     exit 0
 }
@@ -274,16 +297,56 @@ if ($SkipPublish) {
     if ($LASTEXITCODE -ne 0) {
         Stop-WithMessage ('dotnet publish failed (exit ' + $LASTEXITCODE + ')')
     }
+
+    $fullMcpOut = [System.IO.Path]::GetFullPath($mcpOut)
+    if ($fullMcpOut.StartsWith($artifactsRoot, [StringComparison]::OrdinalIgnoreCase) -and
+        (Test-Path -LiteralPath $fullMcpOut -PathType Container)) {
+        Write-Step ('cleaning ' + $fullMcpOut)
+        Remove-Item -LiteralPath $fullMcpOut -Recurse -Force
+    }
+    if (-not (Test-Path -LiteralPath $mcpOut -PathType Container)) {
+        New-Item -ItemType Directory -Path $mcpOut -Force | Out-Null
+    }
+
+    Write-Step 'dotnet publish (Performix.Mcp) ...'
+    & $dotnetExe @mcpPublishArgs
+    if ($LASTEXITCODE -ne 0) {
+        Stop-WithMessage ('dotnet publish (Performix.Mcp) failed (exit ' + $LASTEXITCODE + ')')
+    }
+
+    # Copy only PerformixMcp.* so Performix.Core.dll, resources.pri and WinUI runtime files
+    # emitted by Performix.App are never overwritten.
+    $mcpRequiredFiles = @(
+        'PerformixMcp.exe',
+        'PerformixMcp.dll',
+        'PerformixMcp.deps.json',
+        'PerformixMcp.runtimeconfig.json'
+    )
+    foreach ($mcpFile in $mcpRequiredFiles) {
+        $srcMcpFile = Join-Path $mcpOut $mcpFile
+        if (-not (Test-Path -LiteralPath $srcMcpFile -PathType Leaf)) {
+            Stop-WithMessage ('Performix.Mcp publish output is missing: ' + $srcMcpFile)
+        }
+        Copy-Item -LiteralPath $srcMcpFile -Destination (Join-Path $OutputDir $mcpFile) -Force
+    }
+    $srcMcpPdb = Join-Path $mcpOut 'PerformixMcp.pdb'
+    if (Test-Path -LiteralPath $srcMcpPdb -PathType Leaf) {
+        Copy-Item -LiteralPath $srcMcpPdb -Destination (Join-Path $OutputDir 'PerformixMcp.pdb') -Force
+    }
 }
 
 # ------------------------------------------------------------------ 2. hard gates
 $exePath = Join-Path $OutputDir 'Performix.exe'
+$mcpExePath = Join-Path $OutputDir 'PerformixMcp.exe'
 $priPath = Join-Path $OutputDir 'resources.pri'
 $packagedUpdateScript = Join-Path $OutputDir 'scripts\invoke-update.ps1'
 $stalePri = Join-Path $OutputDir 'Performix.pri'
 
 if (-not (Test-Path -LiteralPath $exePath -PathType Leaf)) {
     Stop-WithMessage ('Performix.exe is missing from the publish output: ' + $exePath)
+}
+if (-not (Test-Path -LiteralPath $mcpExePath -PathType Leaf)) {
+    Stop-WithMessage ('PerformixMcp.exe is missing from the publish output: ' + $mcpExePath)
 }
 if (-not (Test-Path -LiteralPath $priPath -PathType Leaf)) {
     Stop-WithMessage ('resources.pri is missing from the publish output: ' + $priPath + '. ' +
@@ -390,10 +453,14 @@ try {
     $archive.Dispose()
 }
 $rootExe = @($entries | Where-Object { $_ -eq 'Performix.exe' -or $_ -eq '.\Performix.exe' })
+$rootMcpExe = @($entries | Where-Object { $_ -eq 'PerformixMcp.exe' -or $_ -eq '.\PerformixMcp.exe' })
 $rootUpdateScript = @($entries | Where-Object { $_ -match '^\.?[\\/]?scripts[\\/]invoke-update\.ps1$' })
 if ($rootExe.Count -eq 0) {
     Stop-WithMessage ('Performix.exe is not at the zip root (entries: ' + (($entries | Select-Object -First 8) -join ', ') + '). ' +
         'scripts\invoke-update.ps1 looks for it at the root first.')
+}
+if ($rootMcpExe.Count -eq 0) {
+    Stop-WithMessage 'PerformixMcp.exe is not at the zip root; the MCP stdio server is missing from the package'
 }
 if ($rootUpdateScript.Count -eq 0) {
     Stop-WithMessage 'scripts\invoke-update.ps1 is not inside the zip; the package could not update itself'
@@ -411,7 +478,7 @@ Write-Host '================ app package ================' -ForegroundColor Gree
 Write-Host ('zip        : ' + $ZipPath)
 Write-Host ('sizeBytes  : ' + $size)
 Write-Host ('sha256     : ' + $hash)
-Write-Host ('entries    : ' + $entries.Count + ' (Performix.exe at root, scripts\invoke-update.ps1 present)')
+Write-Host ('entries    : ' + $entries.Count + ' (Performix.exe + PerformixMcp.exe at root, scripts\invoke-update.ps1 present)')
 Write-Host '============================================' -ForegroundColor Green
 Write-Host ''
 Write-Host 'REPRODUCIBILITY - read this before using the hash:' -ForegroundColor Yellow

@@ -207,6 +207,8 @@ public sealed class OemLightingController : IDisposable
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
+            if (!_discovered)
+                DiscoverCore();
             if (!_devices.TryGetValue(id, out var device)) throw new InvalidOperationException("Lighting device is no longer available.");
             if (!device.Info.Modes.Any(m => m.Value == settings.Mode)) throw new InvalidOperationException("Lighting effect is not supported by this device.");
             if (settings.RandomColors && !device.Info.Modes.Any(m => m.Value == settings.Mode && m.SupportsRandomColors))
@@ -228,6 +230,30 @@ public sealed class OemLightingController : IDisposable
     }
 
     public bool HasKeyboard => Discover().Any(d => d.Kind == "Keyboard");
+
+    public bool TryReadKeyboardBrightness(out int percent)
+    {
+        percent = 0;
+        lock (_gate)
+        {
+            if (_disposed) return false;
+            if (!_discovered) DiscoverCore();
+            var keyboard = _ecDevices.FirstOrDefault(d => d.IsKeyboard);
+            return keyboard != null && keyboard.TryReadBacklightBrightness(out percent);
+        }
+    }
+
+    public bool TryReadKeyboardZoneMask(out int mask)
+    {
+        mask = 0;
+        lock (_gate)
+        {
+            if (_disposed) return false;
+            if (!_discovered) DiscoverCore();
+            var keyboard = _ecDevices.FirstOrDefault(d => d.IsKeyboard);
+            return keyboard != null && keyboard.TryReadZoneMask(out mask);
+        }
+    }
 
     public bool ApplyKeyboardModeFallback(int mode, Color color, byte brightness, byte speed, byte direction)
     {

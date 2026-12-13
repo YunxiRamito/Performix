@@ -70,6 +70,12 @@
           "type": "boolean",
           "description": "A vendor hotkey press (the Predator key) summons the panel. True is the behaviour before the switch existed.",
           "title": "Special Key Wake"
+        },
+        "McpBridgeEnabled": {
+          "type": "boolean",
+          "default": true,
+          "title": "Local MCP Control",
+          "description": "Enables the local Named Pipe bridge (\\\\.\\pipe\\performix_control_v1) so the non-elevated PerformixMcp stdio server can read telemetry and adjust settings while Performix is running. Restricted to the current Windows user SID and Administrators."
         }
       },
       "title": "General"

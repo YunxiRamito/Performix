@@ -18,6 +18,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Performix.Core\Performix.Core.csproj" />
     <ProjectReference Include="..\..\src\Performix.Legacy.Wpf\Performix.Legacy.Wpf.csproj" />
+    <ProjectReference Include="..\..\src\Performix.Mcp\Performix.Mcp.csproj" />
   </ItemGroup>
 
   <!--

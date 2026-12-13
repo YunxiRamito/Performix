@@ -36,6 +36,7 @@ namespace PreySense.Helpers
 
         private byte _lastR = 0, _lastG = 150, _lastB = 255;
         private byte _brightness = 100;
+        private bool _brightnessInitialized;
         private byte _speed = 5;       
         private byte _direction = 1;   
         private int _lastMode = 0;     
@@ -268,6 +269,7 @@ namespace PreySense.Helpers
         {
             _lastR = r; _lastG = g; _lastB = b;
             _brightness = (byte)Math.Clamp((int)brightness, 0, 100);
+            _brightnessInitialized = true;
             _speed = speed;
             _direction = direction;
             _lastMode = mode;
@@ -284,7 +286,8 @@ namespace PreySense.Helpers
         {
             _lastMode = mode;
             _lastR = r; _lastG = g; _lastB = b;
-            _brightness = brightness;
+            _brightness = (byte)Math.Clamp((int)brightness, 0, 100);
+            _brightnessInitialized = true;
             _speed = speed;
             _direction = direction;
             if (colors != null && colors.Length >= 4)
@@ -308,19 +311,26 @@ namespace PreySense.Helpers
 
         public int? GetKeyboardBrightness()
         {
-            // RGB is controlled through ENEK HID. ACPI-WMI has no verified
-            // keyboard-brightness contract, so return cached state.
+            if (OemLighting.TryReadKeyboardBrightness(out int ecBrightness))
+                return ecBrightness;
+
+            ulong? raw = SendApgeCommand(AcerWmi.ApgeMethods.GetFunction, 0x088401ul);
+            if (raw.HasValue && TryDecodeApgeBacklightBrightness(raw.Value, out int apgeBrightness))
+                return apgeBrightness;
+
             return Math.Clamp((int)_brightness, 0, 100);
         }
 
         public void NoteBrightness(byte brightness)
         {
             _brightness = (byte)Math.Clamp((int)brightness, 0, 100);
+            _brightnessInitialized = true;
         }
 
         public void SetBrightness(byte brightness)
         {
             _brightness = (byte)Math.Clamp((int)brightness, 0, 100);
+            _brightnessInitialized = true;
             ApplyLightingMode(_lastMode);
         }
 
@@ -340,6 +350,7 @@ namespace PreySense.Helpers
         {
             _lastR = r; _lastG = g; _lastB = b;
             _brightness = (byte)Math.Clamp((int)brightness, 0, 100);
+            _brightnessInitialized = true;
             _lastMode = 0;
             Color c = Color.FromArgb(r, g, b);
             for (int i = 0; i < 4; i++)
@@ -374,7 +385,8 @@ namespace PreySense.Helpers
                 _lastG = colors[0].G;
                 _lastB = colors[0].B;
             }
-            _brightness = brightness;
+            _brightness = (byte)Math.Clamp((int)brightness, 0, 100);
+            _brightnessInitialized = true;
             _lastMode = 0;
             ApplyZoneLighting();
         }
@@ -693,11 +705,33 @@ namespace PreySense.Helpers
 
 
 
+        internal static ulong BuildLedTimeoutPayload(int seconds, int brightnessPercent)
+        {
+            ulong clampedSeconds = (ulong)Math.Clamp(seconds, 0, 255);
+            ulong clampedBrightness = (ulong)Math.Clamp(brightnessPercent, 0, 100);
+            return 0x088402UL | (clampedBrightness << 32) | (clampedSeconds << 40);
+        }
+
+        internal static bool TryDecodeApgeBacklightBrightness(ulong raw, out int percent)
+        {
+            percent = 0;
+            if ((raw & 0xFF) != 0)
+                return false;
+            int value = (int)((raw >> 32) & 0xFF);
+            if (value is < 0 or > 100)
+                return false;
+            percent = value;
+            return true;
+        }
+
+        internal static bool DecodeLedTimeoutEnabled(ulong raw) =>
+            (raw & 0xFF) == 0 && ((raw >> 40) & 0xFF) > 0;
+
         public bool GetLedTimeout()
         {
-            ulong? status = SendApgeCommand(AcerWmi.ApgeMethods.GetFunction, 0x88401ul);
+            ulong? status = SendApgeCommand(AcerWmi.ApgeMethods.GetFunction, 0x088401ul);
             if (!status.HasValue) throw new InvalidOperationException("Keyboard timeout: N/A.");
-            return status != 0x80000ul && status != 0;
+            return DecodeLedTimeoutEnabled(status.Value);
         }
 
         public void SetLedTimeout(bool enabled)
@@ -707,10 +741,21 @@ namespace PreySense.Helpers
 
         public void SetLedTimeoutSeconds(int seconds)
         {
-            ulong val = seconds > 0 ? (((ulong)seconds << 40) | 0x088402ul) : 0x88402ul;
+            int clampedSeconds = Math.Clamp(seconds, 0, 120);
+            int preservedBrightness = Math.Clamp((int)_brightness, 0, 100);
+            if (!_brightnessInitialized)
+            {
+                ulong? existing = SendApgeCommand(AcerWmi.ApgeMethods.GetFunction, 0x088401ul);
+                if (existing.HasValue && TryDecodeApgeBacklightBrightness(existing.Value, out int hwBright) && hwBright > 0)
+                    preservedBrightness = hwBright;
+                else if (OemLighting.TryReadKeyboardBrightness(out int ecBright) && ecBright > 0)
+                    preservedBrightness = ecBright;
+            }
+
+            ulong val = BuildLedTimeoutPayload(clampedSeconds, preservedBrightness);
             if (!SendApgeCommand(AcerWmi.ApgeMethods.SetFunction, val).HasValue)
                 throw new InvalidOperationException("Acer firmware setting could not be applied.");
-            AppLogger.Log($"Keyboard LED backlight timeout: {(seconds > 0 ? $"{seconds}s" : "Always On (Disabled)")}");
+            AppLogger.Log($"Keyboard LED backlight timeout: {(clampedSeconds > 0 ? $"{clampedSeconds}s" : "Always On (Disabled)")} (brightness={preservedBrightness}%)");
         }
 
         public bool GetBootSound()

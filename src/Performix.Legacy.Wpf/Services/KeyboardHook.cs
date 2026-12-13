@@ -118,17 +118,17 @@ namespace PreySense.Frontend.Services
         public static bool TryGetBrightnessDelta(uint vkCode, uint scanCode, out int delta)
         {
             delta = 0;
-            // Plain F11/F12 (vk 0x7A/0x7B) stay with the app. Fn+F11/F12 on this
-            // EC arrive as the same scancodes with vk 0xFF/0x00, or as HID
-            // keyboard-illum usages 0x7A/0x79.
+            // Plain F9–F12 (vk 0x78–0x7B) stay with the app. Fn+F9/F10 (PH317-55) and
+            // Fn+F11/F12 (newer EC) arrive as the same scancodes with vk 0xFF/0x00, or as
+            // HID keyboard-illum usages 0x7A/0x79.
             if (vkCode is not (0xFF or 0x00 or 0x08))
                 return false;
-            if (scanCode is 0x57 or 0x44 or 0x7A or 0x7D or 0x8B)
+            if (scanCode is 0x43 or 0x57 or 0x7A or 0x7D or 0x8B)
             {
                 delta = -1;
                 return true;
             }
-            if (scanCode is 0x58 or 0x45 or 0x79 or 0x7C or 0x8C)
+            if (scanCode is 0x44 or 0x58 or 0x79 or 0x7C or 0x8C)
             {
                 delta = 1;
                 return true;

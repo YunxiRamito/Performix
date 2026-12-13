@@ -108,7 +108,8 @@ public static class CpuScheduling
         yield return [mode, "SCHEME_CURRENT", "SUB_PROCESSOR", Epp.Guid.ToString(), v.Epp.ToString()];
         yield return [mode, "SCHEME_CURRENT", "SUB_PROCESSOR", CoreParkingMin.Guid.ToString(), v.CoreParkingMin.ToString()];
         yield return [mode, "SCHEME_CURRENT", "SUB_PROCESSOR", CoreParkingMax.Guid.ToString(), v.CoreParkingMax.ToString()];
-        yield return [mode, "SCHEME_CURRENT", "SUB_PROCESSOR", MaxProcessorFrequency.Guid.ToString(), v.MaxFrequencyMhz.ToString()];
+        if (v.MaxFrequencyMhz > 0)
+            yield return [mode, "SCHEME_CURRENT", "SUB_PROCESSOR", MaxProcessorFrequency.Guid.ToString(), v.MaxFrequencyMhz.ToString()];
         yield return ["/setactive", "SCHEME_CURRENT"];
     }
 
@@ -210,13 +211,27 @@ public static class CpuScheduling
         }
     }
 
-    private static bool TryWriteSide(ref Guid schemeGuid, ref Guid subGroupGuid, CpuScheduleValues values, bool ac) =>
-        WritePowerValue(ref schemeGuid, ref subGroupGuid, MaxProcessorState, values.MaxProcessorState, ac)
-        && WritePowerValue(ref schemeGuid, ref subGroupGuid, BoostMode, values.BoostMode, ac)
-        && WritePowerValue(ref schemeGuid, ref subGroupGuid, Epp, values.Epp, ac)
-        && WritePowerValue(ref schemeGuid, ref subGroupGuid, CoreParkingMin, values.CoreParkingMin, ac)
-        && WritePowerValue(ref schemeGuid, ref subGroupGuid, CoreParkingMax, values.CoreParkingMax, ac)
-        && WritePowerValue(ref schemeGuid, ref subGroupGuid, MaxProcessorFrequency, values.MaxFrequencyMhz, ac);
+    private static bool TryWriteSide(ref Guid schemeGuid, ref Guid subGroupGuid, CpuScheduleValues values, bool ac)
+    {
+        if (!WritePowerValue(ref schemeGuid, ref subGroupGuid, MaxProcessorState, values.MaxProcessorState, ac)
+            || !WritePowerValue(ref schemeGuid, ref subGroupGuid, BoostMode, values.BoostMode, ac)
+            || !WritePowerValue(ref schemeGuid, ref subGroupGuid, Epp, values.Epp, ac)
+            || !WritePowerValue(ref schemeGuid, ref subGroupGuid, CoreParkingMin, values.CoreParkingMin, ac)
+            || !WritePowerValue(ref schemeGuid, ref subGroupGuid, CoreParkingMax, values.CoreParkingMax, ac))
+        {
+            return false;
+        }
+
+        // PROCFREQMAX is absent on some Windows power schemes; 0 means unlimited/default,
+        // so treat a missing setting as best-effort when no frequency cap is requested.
+        if (!WritePowerValue(ref schemeGuid, ref subGroupGuid, MaxProcessorFrequency, values.MaxFrequencyMhz, ac)
+            && values.MaxFrequencyMhz > 0)
+        {
+            return false;
+        }
+
+        return true;
+    }
 
     private static bool WritePowerValue(
         ref Guid schemeGuid, ref Guid subGroupGuid, CpuPowerSetting setting, int value, bool ac)
@@ -236,11 +251,13 @@ public static class CpuScheduling
             || !ReadPowerValue(ref schemeGuid, ref subGroupGuid, BoostMode, ac, out int boost)
             || !ReadPowerValue(ref schemeGuid, ref subGroupGuid, Epp, ac, out int epp)
             || !ReadPowerValue(ref schemeGuid, ref subGroupGuid, CoreParkingMin, ac, out int minCores)
-            || !ReadPowerValue(ref schemeGuid, ref subGroupGuid, CoreParkingMax, ac, out int maxCores)
-            || !ReadPowerValue(ref schemeGuid, ref subGroupGuid, MaxProcessorFrequency, ac, out int maxFreq))
+            || !ReadPowerValue(ref schemeGuid, ref subGroupGuid, CoreParkingMax, ac, out int maxCores))
         {
             return false;
         }
+
+        if (!ReadPowerValue(ref schemeGuid, ref subGroupGuid, MaxProcessorFrequency, ac, out int maxFreq))
+            maxFreq = 0;
 
         values = new CpuScheduleValues(maxState, boost, epp, minCores, maxCores, maxFreq).Clamp();
         return true;

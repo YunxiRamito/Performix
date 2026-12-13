@@ -109,6 +109,13 @@ namespace PreySense.Core.Configuration
         /// configuration file keeps working unchanged.
         /// </summary>
         public bool SpecialKeyWake { get; set; } = true;
+
+        /// <summary>
+        /// Enables the local Named Pipe bridge (\\.\pipe\performix_control_v1) so the non-elevated
+        /// PerformixMcp stdio server can read telemetry and adjust settings while Performix is running.
+        /// Enabled by default; restricted to the current Windows user SID and Administrators.
+        /// </summary>
+        public bool McpBridgeEnabled { get; set; } = true;
     }
 
     public sealed class DisplayConfig

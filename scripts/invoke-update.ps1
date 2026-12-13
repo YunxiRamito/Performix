@@ -122,6 +122,21 @@ while ($null -ne (Get-Process -Id $ProcessId -ErrorAction SilentlyContinue)) {
 }
 Write-Log ('old process exited (waited ' + $waited + ' ms), the exe is no longer locked')
 
+# Stop any PerformixMcp.exe running from this install directory so it cannot lock shared DLLs.
+Get-Process -Name 'PerformixMcp' -ErrorAction SilentlyContinue | ForEach-Object {
+    $mcpProc = $_
+    try {
+        $mcpPath = $mcpProc.MainModule.FileName
+        if ($mcpPath -and $mcpPath.StartsWith($targetPath, [System.StringComparison]::OrdinalIgnoreCase)) {
+            Write-Log ('stopping PerformixMcp pid=' + $mcpProc.Id + ' (' + $mcpPath + ')')
+            Stop-Process -Id $mcpProc.Id -Force -ErrorAction SilentlyContinue
+            $mcpProc.WaitForExit(3000) | Out-Null
+        }
+    } catch {
+        # Best effort only; an unrelated or inaccessible process is skipped.
+    }
+}
+
 # ---------------------------------------------------------------- 3. backup
 $backupDirectory = Join-Path $targetPath 'backup'
 if (-not (Test-Path -LiteralPath $backupDirectory)) {

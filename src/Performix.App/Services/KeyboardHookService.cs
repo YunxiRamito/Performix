@@ -58,24 +58,30 @@ namespace PreySense.Frontend.Services
         private readonly Action _onPredatorSensePressed;
         private readonly Action<int>? _onPredatorNumberPressed;
         private readonly Action? _onPredatorRPressed;
+        private readonly Action<int>? _onKeyboardBrightnessDelta;
         private LowLevelKeyboardProc? _hookProc;  // keep alive
         private IntPtr _hookHandle = IntPtr.Zero;
         private bool _disposed;
 
         private const long PredatorHoldTimeoutMs = 3000;
+        private const long BrightnessHoldTimeoutMs = 500;
 
         private bool _predatorDown;  // tracks whether the Predator key is held
         private long _predatorDownTick;
+        private bool _brightnessKeyDown;
+        private long _brightnessKeyDownTick;
 
         public KeyboardHook(
             Action onPredatorSensePressed,
             Action<int>? onPredatorNumberPressed = null,
             Action? onPredatorRPressed = null,
-            Action? onModeKeyPressed = null)
+            Action? onModeKeyPressed = null,
+            Action<int>? onKeyboardBrightnessDelta = null)
         {
             _onPredatorSensePressed = onPredatorSensePressed;
             _onPredatorNumberPressed = onPredatorNumberPressed;
             _onPredatorRPressed = onPredatorRPressed;
+            _onKeyboardBrightnessDelta = onKeyboardBrightnessDelta;
 
             // onModeKeyPressed is kept only for source compatibility with ShellServices: no
             // keyboard event produces the chassis mode key on this machine (see the block
@@ -99,6 +105,29 @@ namespace PreySense.Frontend.Services
             (kb.scanCode == ScanPredator && (kb.flags & LLKHF_EXTENDED) != 0)
             || kb.vkCode == VkPredatorInjected;
 
+        /// <summary>
+        /// Matches Acer Predator keyboard-backlight hotkeys arriving through WH_KEYBOARD_LL
+        /// (Fn+F9/F10 on PH317-55 and Fn+F11/F12 or HID illumination usages on newer models).
+        /// Only matches vendor/unmapped virtual keys (0xFF/0x00) so normal F9–F12 stay untouched.
+        /// </summary>
+        public static bool TryGetKeyboardBrightnessDelta(uint vkCode, uint scanCode, out int delta)
+        {
+            delta = 0;
+            if (vkCode is not (0xFF or 0x00))
+                return false;
+            if (scanCode is 0x43 or 0x57 or 0x7A or 0x7D or 0x8B)
+            {
+                delta = -1;
+                return true;
+            }
+            if (scanCode is 0x44 or 0x58 or 0x79 or 0x7C or 0x8C)
+            {
+                delta = 1;
+                return true;
+            }
+            return false;
+        }
+
         private IntPtr HookCallback(int nCode, IntPtr wParam, IntPtr lParam)
         {
             if (nCode >= 0)
@@ -113,6 +142,25 @@ namespace PreySense.Frontend.Services
                 // _predatorDown stuck true and swallowing global 1–5 / R keys.
                 if (_predatorDown && Environment.TickCount64 - _predatorDownTick > PredatorHoldTimeoutMs)
                     _predatorDown = false;
+                if (_brightnessKeyDown && Environment.TickCount64 - _brightnessKeyDownTick > BrightnessHoldTimeoutMs)
+                    _brightnessKeyDown = false;
+
+                if (_onKeyboardBrightnessDelta is not null &&
+                    TryGetKeyboardBrightnessDelta(kb.vkCode, kb.scanCode, out int brightnessDelta))
+                {
+                    if (down && !_brightnessKeyDown)
+                    {
+                        _brightnessKeyDown = true;
+                        _brightnessKeyDownTick = Environment.TickCount64;
+                        try { _onKeyboardBrightnessDelta(brightnessDelta); }
+                        catch { }
+                    }
+                    else if (up)
+                    {
+                        _brightnessKeyDown = false;
+                    }
+                    // Fall through to CallNextHookEx so firmware/other listeners aren't blocked.
+                }
 
                 if (down && isPredator)
                 {

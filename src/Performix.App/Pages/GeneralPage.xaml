@@ -181,6 +181,35 @@
                           AutomationProperties.Name="{x:Bind local:Loc.T('Special Key Wake')}"
                           AutomationProperties.HelpText="{x:Bind local:Loc.T('The Predator key opens the panel from any app. Off leaves the key without that action.')}"/>
           </Grid>
+
+          <!-- ── Local MCP Control ─────────────────────────────────────────── -->
+          <Grid Style="{StaticResource SettingRowStyle}">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*"/>
+              <ColumnDefinition Width="132"/>
+            </Grid.ColumnDefinitions>
+
+            <Grid Grid.Column="0" ColumnSpacing="4" VerticalAlignment="Center">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+              </Grid.ColumnDefinitions>
+              <TextBlock Text="{x:Bind local:Loc.T('Local MCP Control')}"
+                         Style="{StaticResource SettingLabelStyle}"/>
+              <FontIcon Grid.Column="1"
+                        Style="{StaticResource SettingHelpGlyphStyle}"
+                        ToolTipService.ToolTip="{x:Bind local:Loc.T('Allows local AI agents to read telemetry and adjust power modes, fan curves, CPU scheduling, display and lighting through PerformixMcp.exe (current user only, no network port).')}"/>
+            </Grid>
+
+            <ToggleSwitch x:Name="ChkMcpBridge" Grid.Column="1"
+                          Style="{StaticResource SettingSwitchStyle}"
+                          OnContent="{x:Bind local:Loc.T('On')}"
+                          OffContent="{x:Bind local:Loc.T('Off')}"
+                          Toggled="McpBridge_Toggled"
+                          AutomationProperties.AutomationId="ChkMcpBridge"
+                          AutomationProperties.Name="{x:Bind local:Loc.T('Local MCP Control')}"
+                          AutomationProperties.HelpText="{x:Bind local:Loc.T('Allows local AI agents to read telemetry and adjust power modes, fan curves, CPU scheduling, display and lighting through PerformixMcp.exe (current user only, no network port).')}"/>
+          </Grid>
         </StackPanel>
       </Border>
 

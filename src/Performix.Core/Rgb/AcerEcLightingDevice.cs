@@ -14,9 +14,11 @@ public sealed class AcerEcLightingDevice : IDisposable
     private readonly ManagementObject _instance;
     private readonly AcerEcLightingCapabilities _capabilities;
     private readonly bool _rgbKbUsesUInt32;
+    private readonly bool _ledUInt64Variant;
     private readonly bool _ledBehaviorVariant;
     private readonly bool _backlightPacket10;
     private bool _disposed;
+    private bool UsesScalarZoneEnable => _ledUInt64Variant || _ledBehaviorVariant;
     public string Id { get; }
     public string Name { get; }
     public bool IsKeyboard => SideSelector == 0;
@@ -25,11 +27,12 @@ public sealed class AcerEcLightingDevice : IDisposable
     public bool ModesAffectAllLightbars => !IsKeyboard;
 
     private AcerEcLightingDevice(string path, AcerEcLightingCapabilities capabilities, int sideSelector, int count,
-        bool rgbKbUsesUInt32, bool ledBehaviorVariant, bool backlightPacket10)
+        bool rgbKbUsesUInt32, bool ledUInt64Variant, bool ledBehaviorVariant, bool backlightPacket10)
     {
         _instance = new ManagementObject(path);
         _capabilities = capabilities;
         _rgbKbUsesUInt32 = rgbKbUsesUInt32;
+        _ledUInt64Variant = ledUInt64Variant;
         _ledBehaviorVariant = ledBehaviorVariant;
         _backlightPacket10 = backlightPacket10;
         SideSelector = sideSelector;
@@ -62,27 +65,32 @@ public sealed class AcerEcLightingDevice : IDisposable
             metadata.Get();
 
             // Firmware shape matrix — several EC generations expose the same lighting feature with
-            // different WMI signatures (e.g. PH317-55 uses UInt32 colour + SetGamingLEDBehavior).
+            // different WMI signatures (e.g. PH317-55 uses UInt32 colour + SetGamingLED(UInt64)).
             // gmOutput types differ per generation (UInt32 or UInt64), so accept either.
             bool backlightArray = MatchesShape(metadata, "SetGamingKBBacklight", CimType.UInt8, true, CimType.UInt32);
             bool rgbKbUInt64 = MatchesShape(metadata, "SetGamingRgbKb", CimType.UInt64, false, CimType.UInt32, CimType.UInt64);
             bool rgbKbUInt32 = MatchesShape(metadata, "SetGamingRgbKb", CimType.UInt32, false, CimType.UInt32, CimType.UInt64);
             bool ledArray = MatchesShape(metadata, "SetGamingLED", CimType.UInt8, true, CimType.UInt32, CimType.UInt64);
+            bool ledUInt64 = MatchesShape(metadata, "SetGamingLED", CimType.UInt64, false, CimType.UInt32, CimType.UInt64);
             bool ledBehavior = MatchesShape(metadata, "SetGamingLEDBehavior", CimType.UInt64, false, CimType.UInt32, CimType.UInt64);
             bool getRgbKb = MatchesShape(metadata, "GetGamingRgbKb", CimType.UInt32, false, CimType.UInt64, CimType.UInt32);
 
-            if (!backlightArray || (!rgbKbUInt64 && !rgbKbUInt32) || (!ledArray && !ledBehavior))
+            if (!backlightArray || (!rgbKbUInt64 && !rgbKbUInt32) || (!ledArray && !ledUInt64 && !ledBehavior))
             {
                 diagnostic = $"Acer EC lighting method schema is unsupported (backlightArray={backlightArray}, " +
-                             $"rgbKb64={rgbKbUInt64}, rgbKb32={rgbKbUInt32}, ledArray={ledArray}, ledBehavior={ledBehavior}).";
+                             $"rgbKb64={rgbKbUInt64}, rgbKb32={rgbKbUInt32}, ledArray={ledArray}, ledUInt64={ledUInt64}, ledBehavior={ledBehavior}).";
                 return devices;
             }
 
             bool u32Colour = !rgbKbUInt64 && rgbKbUInt32;
+            bool useLedUInt64 = !ledArray && ledUInt64;
             bool useLedBehavior = !ledArray && ledBehavior;
             bool backlightPacket10 = backlightArray && u32Colour;
+            string zoneEnableLabel = useLedUInt64
+                ? (useLedBehavior ? "SetGamingLED(UInt64)/SetGamingLEDBehavior" : "SetGamingLED(UInt64)")
+                : (useLedBehavior ? "SetGamingLEDBehavior" : "SetGamingLED(UInt8[])");
             diagnostic = $"EC lighting schema: colour={(u32Colour ? "UInt32" : "UInt64")}, " +
-                         $"zone enable={(useLedBehavior ? "SetGamingLEDBehavior" : "SetGamingLED")}, " +
+                         $"zone enable={zoneEnableLabel}, " +
                          $"readback={(getRgbKb ? "GetGamingRgbKb" : "none")}.";
 
             using var searcher = new ManagementObjectSearcher(@"root\wmi", "SELECT * FROM AcerGamingFunction");
@@ -91,7 +99,7 @@ public sealed class AcerEcLightingDevice : IDisposable
             if (instance is null) { diagnostic = "Acer gaming WMI instance is unavailable."; return devices; }
             string path = instance.Path.Path;
             if (capabilities.Keyboard)
-                devices.Add(new(path, capabilities, 0, capabilities.KeyboardZoneCount, u32Colour, useLedBehavior, backlightPacket10));
+                devices.Add(new(path, capabilities, 0, capabilities.KeyboardZoneCount, u32Colour, useLedUInt64, useLedBehavior, backlightPacket10));
             if (capabilities.Lightbars && AcerEcLightingProtocol.GetLedCommandLength(capabilities.Major, capabilities.Minor) >= 12 &&
                 Matches(metadata, "GetGamingLED", CimType.UInt32, false, CimType.UInt8, true, true))
             {
@@ -103,7 +111,7 @@ public sealed class AcerEcLightingDevice : IDisposable
                     foreach (int side in new[] { 1, 2, 4, 8 })
                     {
                         int count = AcerEcLightingProtocol.DecodeLightbarLedCount(capabilities.Major, capabilities.Minor, side, status, bytes);
-                        if (count > 0) devices.Add(new(path, capabilities, side, count, u32Colour, useLedBehavior, backlightPacket10));
+                        if (count > 0) devices.Add(new(path, capabilities, side, count, u32Colour, useLedUInt64, useLedBehavior, backlightPacket10));
                     }
                 }
             }
@@ -146,17 +154,17 @@ public sealed class AcerEcLightingDevice : IDisposable
         if (colors.Length != LedCount) throw new ArgumentException("Supply exactly one color per confirmed zone or LED.", nameof(colors));
         lock (TransportLock)
         {
-            if (IsKeyboard && _ledBehaviorVariant)
+            if (IsKeyboard && UsesScalarZoneEnable)
             {
-                // PH317-55 variant: zone enable goes through SetGamingLEDBehavior(8 | mask<<40).
+                // Scalar zone-enable EC variant (e.g. PH317-55): SetGamingLED(UInt64) with 8 | mask<<40.
                 int zoneMask = 0;
                 for (int i = 0; i < colors.Length; i++)
                     if ((colors[i] & 0x00FFFFFF) != 0) zoneMask |= 1 << i;
-                InvokeUInt64("SetGamingLEDBehavior", AcerEcLightingProtocol.CreateKeyboardZoneEnable(zoneMask));
+                InvokeKeyboardZoneEnable(zoneMask);
                 // Pattern first: while the EC runs a dynamic pattern, per-zone colours are ignored.
-                // Force static (pattern 0) with the first colour and the requested brightness.
+                // Force static (pattern 0, speed 0) so the packet matches OEM 0x0000000000640000UL.
                 uint first = colors.Length > 0 ? colors[0] : 0u;
-                ApplyPatternCore(0, speed: 25, brightness, direction: 0,
+                ApplyPatternCore(0, speed: 0, brightness, direction: 0,
                     (byte)first, (byte)(first >> 8), (byte)(first >> 16));
             }
             else
@@ -192,14 +200,19 @@ public sealed class AcerEcLightingDevice : IDisposable
         ObjectDisposedException.ThrowIf(_disposed, this);
         lock (TransportLock)
         {
-            if (IsKeyboard && _ledBehaviorVariant)
+            if (IsKeyboard && UsesScalarZoneEnable)
             {
                 // Hardware patterns ARE supported on this EC; the entry point is SetGamingKBBacklight
                 // (pattern word), not SetGamingLEDBehavior. UI index 0 = static, 1..7 = dynamic.
-                InvokeUInt64("SetGamingLEDBehavior", AcerEcLightingProtocol.CreateKeyboardZoneEnable(0xF));
+                InvokeKeyboardZoneEnable(0xF);
                 ApplyPatternCore(mode, speed, brightness, direction, red, green, blue);
                 for (int zone = 0; zone < LedCount; zone++)
-                    Invoke("SetGamingRgbKb", AcerEcLightingProtocol.CreateKeyboardZoneColor32(zone, red, green, blue));
+                {
+                    if (_rgbKbUsesUInt32)
+                        Invoke("SetGamingRgbKb", AcerEcLightingProtocol.CreateKeyboardZoneColor32(zone, red, green, blue));
+                    else
+                        Invoke("SetGamingRgbKb", AcerEcLightingProtocol.CreateKeyboardZoneColor(zone, red, green, blue));
+                }
                 return;
             }
             Invoke("SetGamingKBBacklight", IsKeyboard
@@ -258,6 +271,29 @@ public sealed class AcerEcLightingDevice : IDisposable
         }
     }
 
+    /// <summary>
+    /// Reads the live keyboard backlight brightness percentage (0..100) from the EC
+    /// (<c>GetGamingKBBacklight</c>, byte index 2).
+    /// </summary>
+    public bool TryReadBacklightBrightness(out int percent)
+    {
+        percent = 0;
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (!IsKeyboard) return false;
+        lock (TransportLock)
+        {
+            try
+            {
+                using var input = _instance.GetMethodParameters("GetGamingKBBacklight");
+                using var result = _instance.InvokeMethod("GetGamingKBBacklight", input, null);
+                if (result?["gmOutput"] is not byte[] bytes || bytes.Length < 3 || bytes[2] > 100) return false;
+                percent = bytes[2];
+                return true;
+            }
+            catch { return false; }
+        }
+    }
+
     // ---- Readback (verified working on PH317-55) --------------------------------------
 
     /// <summary>
@@ -272,12 +308,11 @@ public sealed class AcerEcLightingDevice : IDisposable
         lock (TransportLock)
         {
             byte red = (byte)packedColor, green = (byte)(packedColor >> 8), blue = (byte)(packedColor >> 16);
-            if (_ledBehaviorVariant)
+            if (UsesScalarZoneEnable)
             {
                 if (!TryReadZoneMask(out int mask)) mask = 0xF;
                 if ((mask & (1 << zeroBasedZone)) == 0)
-                    InvokeUInt64("SetGamingLEDBehavior",
-                        AcerEcLightingProtocol.CreateKeyboardZoneEnable(mask | (1 << zeroBasedZone)));
+                    InvokeKeyboardZoneEnable(mask | (1 << zeroBasedZone));
             }
             if (_rgbKbUsesUInt32)
                 Invoke("SetGamingRgbKb", AcerEcLightingProtocol.CreateKeyboardZoneColor32(zeroBasedZone, red, green, blue));
@@ -349,6 +384,36 @@ public sealed class AcerEcLightingDevice : IDisposable
         using var output = _instance.InvokeMethod(method, input, null);
         if (output is null || output["gmOutput"] is null || (Convert.ToUInt64(output["gmOutput"]) & 0xFF) != 0)
             throw new InvalidOperationException($"Acer EC {method} rejected the lighting update.");
+    }
+
+    private void InvokeKeyboardZoneEnable(int zoneMask)
+    {
+        ulong payload = AcerEcLightingProtocol.CreateKeyboardZoneEnable(zoneMask);
+        if (_ledUInt64Variant)
+        {
+            try
+            {
+                if (TryInvokeUInt64("SetGamingLED", payload))
+                    return;
+            }
+            catch
+            {
+                if (!_ledBehaviorVariant)
+                    throw;
+            }
+        }
+        if (_ledBehaviorVariant)
+            InvokeUInt64("SetGamingLEDBehavior", payload);
+    }
+
+    private bool TryInvokeUInt64(string method, ulong value)
+    {
+        using var input = _instance.GetMethodParameters(method);
+        input["gmInput"] = value;
+        using var output = _instance.InvokeMethod(method, input, null);
+        if (output is null || output["gmOutput"] is null)
+            return false;
+        return (Convert.ToUInt64(output["gmOutput"]) & 0xFF) == 0;
     }
 
     private void InvokeUInt64(string method, ulong value)

@@ -62,6 +62,7 @@ namespace Predex.WinUI.Pages
         private bool _syncingPowerMode;
         /// <summary>True while the two window-behaviour switches are written from the file.</summary>
         private bool _syncingWindowBehavior;
+        private bool _syncingMcpBridge;
 
         public GeneralPage()
         {
@@ -131,6 +132,7 @@ namespace Predex.WinUI.Pages
             BuildLanguageItems();
             BuildPowerModeItems();
             SyncWindowBehaviorSwitches();
+            SyncMcpBridgeSwitch();
             _ = SyncFromViewModelAsync();
         }
 
@@ -375,6 +377,48 @@ namespace Predex.WinUI.Pages
                 Predex.WinUI.Services.ShellLog.Write("general", $"special key wake apply failed: {ex.Message}");
             }
             PersistWindowBehavior(settings => settings.SpecialKeyWake = on);
+        }
+
+        private void SyncMcpBridgeSwitch()
+        {
+            if (ChkMcpBridge is null) return;
+
+            bool enabled = true;
+            try
+            {
+                enabled = PreySense.Core.Configuration.ConfigurationService.Instance.GetSnapshot().General.McpBridgeEnabled;
+            }
+            catch (Exception ex)
+            {
+                Predex.WinUI.Services.ShellLog.Write("general", $"mcp bridge read failed: {ex.Message}");
+            }
+
+            _syncingMcpBridge = true;
+            try { ChkMcpBridge.IsOn = enabled; }
+            finally { _syncingMcpBridge = false; }
+        }
+
+        private void McpBridge_Toggled(object sender, RoutedEventArgs e)
+        {
+            if (_syncingMcpBridge || sender is not ToggleSwitch toggle) return;
+            bool on = toggle.IsOn;
+
+            try { Predex.WinUI.App.SetMcpBridgeEnabled(on); }
+            catch (Exception ex)
+            {
+                Predex.WinUI.Services.ShellLog.Write("general", $"mcp bridge apply failed: {ex.Message}");
+            }
+
+            try
+            {
+                PreySense.Core.Configuration.ConfigurationService.Instance
+                    .Update(cfg => cfg.General.McpBridgeEnabled = on);
+                Predex.WinUI.Services.ShellLog.Write("general", $"mcp bridge saved enabled={on}");
+            }
+            catch (Exception ex)
+            {
+                Predex.WinUI.Services.ShellLog.Write("general", $"mcp bridge save failed: {ex.Message}");
+            }
         }
 
         /// <summary>

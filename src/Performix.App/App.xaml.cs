@@ -30,6 +30,7 @@ namespace Predex.WinUI
         private static volatile bool _exiting;
         private static bool _ownsMutex;
         private static AcerHotkeyWatcher? _acerHotkeys;
+        private static Services.Mcp.PerformixControlPipeServer? _mcpPipeServer;
 
         /// <summary>
         /// Acer operation-mode bytes live in <see cref="TurboKeyToggle.TurboMode"/> /
@@ -214,9 +215,12 @@ namespace Predex.WinUI
             // signal that this is the first run of a freshly swapped build.
             NotifyUpdatedLaunch(commandLine);
 
-            // ── Acer ACPI-WMI hotkeys (Turbo / extreme mode key) ─────────────────
+            // ── Acer ACPI-WMI hotkeys (Turbo / extreme mode key & keyboard backlight) ──
             // Started after the shell exists: the action must go through the shell's ViewModel.
             StartAcerHotkeyWatcher();
+
+            // ── Local MCP control bridge (on by default; Settings → General has the switch) ──
+            StartMcpBridgeIfEnabled();
 
             // Verification only: replay the Turbo key N times through the real handler.
             StartTurboKeySimulation(commandLine);
@@ -331,11 +335,60 @@ namespace Predex.WinUI
             {
                 _acerHotkeys = new AcerHotkeyWatcher();
                 _acerHotkeys.TurboKeyRequested += detail => OnTurboKeyPress(detail, simulated: false);
+                _acerHotkeys.KeyboardBacklightChanged += OnKeyboardBacklightChanged;
                 _acerHotkeys.Start();
             }
             catch (Exception ex)
             {
                 ShellLog.Write("acer hotkey", $"init failed: {ex.GetType().Name}: {ex.Message}");
+            }
+        }
+
+        private static void OnKeyboardBacklightChanged(byte[] detail)
+        {
+            ShellLog.Write("acer hotkey",
+                $"keyboard backlight event (detail {BitConverter.ToString(detail)})");
+            Shell.ShellWindow? shell = CurrentShell;
+            if (shell is null)
+            {
+                ShellLog.Write("acer hotkey", "keyboard backlight event dropped: shell not created yet");
+                return;
+            }
+            shell.ViewModel.SyncHardwareKeyboardBrightnessFromEvent(detail);
+        }
+
+        private static void StartMcpBridgeIfEnabled()
+        {
+            bool enabled = true;
+            try
+            {
+                enabled = PreySense.Core.Configuration.ConfigurationService.Instance.GetSnapshot().General.McpBridgeEnabled;
+            }
+            catch (Exception ex)
+            {
+                ShellLog.Write("mcp", $"config read failed, defaulting enabled=true: {ex.Message}");
+            }
+
+            SetMcpBridgeEnabled(enabled);
+        }
+
+        internal static void SetMcpBridgeEnabled(bool enabled)
+        {
+            try
+            {
+                if (enabled)
+                {
+                    _mcpPipeServer ??= new Services.Mcp.PerformixControlPipeServer(() => CurrentShell);
+                    _mcpPipeServer.Start();
+                }
+                else
+                {
+                    _mcpPipeServer?.Stop();
+                }
+            }
+            catch (Exception ex)
+            {
+                ShellLog.Write("mcp", $"bridge toggle({enabled}) failed: {ex.GetType().Name}: {ex.Message}");
             }
         }
 
@@ -578,6 +631,8 @@ namespace Predex.WinUI
             try { UpdateAutoRunner.Stop(); } catch { }
             try { Views.UpdateInfoWindow.Shutdown(); } catch { }
             try { Views.ModeOsdWindow.Shutdown(); } catch { }
+            try { _mcpPipeServer?.Dispose(); } catch { }
+            _mcpPipeServer = null;
             _acerHotkeys?.Dispose();
             _acerHotkeys = null;
             try { _showEvent?.Set(); } catch { }

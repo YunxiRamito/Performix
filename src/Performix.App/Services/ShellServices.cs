@@ -42,6 +42,8 @@ namespace Predex.WinUI.Services
         public event Action? ModeKeyPressed;
         /// <summary>Predator + 1..5 → Acer mode byte.</summary>
         public event Action<byte>? ModeShortcutRequested;
+        /// <summary>Fn keyboard-backlight brightness step (-1 dimmer, +1 brighter).</summary>
+        public event Action<int>? KeyboardBrightnessStepRequested;
 
         public ShellServices(IntPtr hWnd, DispatcherQueue queue)
         {
@@ -78,7 +80,8 @@ namespace Predex.WinUI.Services
                         if (mode != 0xFF) ModeShortcutRequested?.Invoke(mode);
                     },
                     onPredatorRPressed: () => OverlayToggleRequested?.Invoke(),
-                    onModeKeyPressed: () => ModeKeyPressed?.Invoke());
+                    onModeKeyPressed: () => ModeKeyPressed?.Invoke(),
+                    onKeyboardBrightnessDelta: delta => KeyboardBrightnessStepRequested?.Invoke(delta));
             }
             catch (Exception ex) { ShellLog.Write("hook", $"init failed: {ex.Message}"); }
 

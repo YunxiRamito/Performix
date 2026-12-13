@@ -485,6 +485,45 @@ public static class TelemetryCoordinator
             ? new HardwareTelemetry(-1, -1, -1, -1, -1, -1, float.NaN, false, 0, PowerSource: PowerSourceKind.Unknown)
             : CurrentSnapshot.ToHardwareTelemetry();
 
+    /// <summary>
+    /// Performs a single on-demand hardware sample without modifying <see cref="ActiveDemand"/>
+    /// or starting <see cref="MasterTimer"/>. Intended for infrequent external callers (such as
+    /// the local MCP bridge) when UI polling may be idle.
+    /// </summary>
+    public static TelemetrySnapshot SampleOnDemand(TelemetryMetrics metrics)
+    {
+        TelemetryMetrics hardwareMetrics = metrics & TelemetryMetrics.Hardware;
+        if (hardwareMetrics == TelemetryMetrics.None)
+            return CurrentSnapshot;
+
+        Func<TelemetryMetrics, bool, TelemetrySnapshot>? metricSampler;
+        Func<TelemetrySnapshot>? fullSampler;
+        lock (SyncLock)
+        {
+            metricSampler = _metricSampler;
+            fullSampler = _customFullSampler;
+        }
+
+        if (metricSampler == null && fullSampler == null)
+            return CurrentSnapshot;
+
+        using var lease = HardwareOperationGate.TryEnterTelemetry(200);
+        if (lease == null)
+            return CurrentSnapshot;
+
+        try
+        {
+            return metricSampler != null
+                ? metricSampler(hardwareMetrics, false)
+                : fullSampler!();
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Log($"On-demand telemetry sample failed: {ex.Message}");
+            return CurrentSnapshot;
+        }
+    }
+
     /// <summary>Samples once at most per second, including explicit requests and timer ticks.</summary>
     public static void Poll()
     {

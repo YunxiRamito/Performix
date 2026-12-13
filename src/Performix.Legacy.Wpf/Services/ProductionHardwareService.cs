@@ -390,8 +390,13 @@ namespace PreySense.Frontend.Services
             _wmi.OemLighting.Discover(refresh: refresh);
         public void ApplyLightingDevice(string deviceId, PreySense.Core.Configuration.DeviceLightingConfig settings)
         {
-            if (_wmi.OemLighting.Discover().Any(d => d.Id == deviceId && d.Kind == "Keyboard") && _lightingEngine.IsValueCreated)
-                LightingEngine.StopAndWait();
+            bool isKeyboard = _wmi.OemLighting.Discover().Any(d => d.Id == deviceId && d.Kind == "Keyboard");
+            if (isKeyboard)
+            {
+                if (_lightingEngine.IsValueCreated)
+                    LightingEngine.StopAndWait();
+                _wmi.NoteBrightness((byte)Math.Clamp(settings.Brightness, 0, 100));
+            }
             byte powerMode = TryGetPowerMode(out byte live) ? live : (byte)0x01;
             var resolved = PreySense.Rgb.ModeKeyLighting.ResolveForApply(settings, powerMode);
             _wmi.OemLighting.Apply(deviceId, resolved);

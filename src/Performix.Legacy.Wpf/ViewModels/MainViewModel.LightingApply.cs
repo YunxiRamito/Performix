@@ -20,6 +20,7 @@ public partial class MainViewModel
         return latest with { Work = pending.Work | latest.Work };
     }
     private readonly LatestBackgroundWorker<LightingRequest> _lightingWorker;
+    private (int TimeoutSeconds, bool IsDynamic)? _lastAppliedKbdTimeout;
 
     // Only the dispatcher captures mutable editor state; the worker owns these copies.
     private LightingRequest CaptureLighting(LightingWork work)
@@ -88,6 +89,7 @@ public partial class MainViewModel
                 if (!dynamic) engine.StopAndWait();
                 else if (Enum.TryParse<CustomEffectMode>(keyboard.EffectTag[4..], out var effect))
                 {
+                    prod.Wmi.NoteBrightness(brightness);
                     engine.SetIdleTimeoutSeconds(keyboard.BacklightTimeoutSeconds);
                     engine.ActiveBrushColor = color;
                     if (engine.IsRunning && engine.CurrentMode == effect)
@@ -103,24 +105,31 @@ public partial class MainViewModel
                 }
             }
             if (!dynamic)
+                ApplyNonDynamicKeyboard(keyboard, color, brightness);
+            if (_lastAppliedKbdTimeout is not { } lastTimeout
+                || lastTimeout.TimeoutSeconds != keyboard.BacklightTimeoutSeconds
+                || lastTimeout.IsDynamic != dynamic)
             {
-                if (keyboard.EffectTag.StartsWith("HW:", StringComparison.Ordinal) &&
-                    int.TryParse(keyboard.EffectTag.AsSpan(3), out int mode) && mode != 0)
-                    _hw.SetRgbHardwareEffect(mode, color.R, color.G, color.B, brightness, ToHidKeyboardSpeed(keyboard.Speed), 1);
-                else
-                {
-                    _hw.SetRgbAllZones(
-                        ColorTranslator.FromHtml(keyboard.Zone1ColorHex), ColorTranslator.FromHtml(keyboard.Zone2ColorHex),
-                        ColorTranslator.FromHtml(keyboard.Zone3ColorHex), ColorTranslator.FromHtml(keyboard.Zone4ColorHex), brightness);
-                }
+                _hw.SetKbdBacklightTimeoutSeconds(keyboard.BacklightTimeoutSeconds);
+                _lastAppliedKbdTimeout = (keyboard.BacklightTimeoutSeconds, dynamic);
             }
-            _hw.SetKbdBacklightTimeoutSeconds(keyboard.BacklightTimeoutSeconds);
         }
         else if (request.Work.HasFlag(LightingWork.Brightness) && _hw is ProductionHardwareService prod)
         {
-            // Fn brightness already changed firmware; only update the cached/software-effect state.
+            // Fn brightness already changed firmware; update cached/software-effect state,
+            // and re-enable EC zones if firmware left them masked off while brightness > 0.
             prod.Wmi.NoteBrightness(brightness);
-            if (prod.LightingEngine.IsRunning) prod.LightingEngine.SetBrightness(brightness);
+            if (prod.LightingEngine.IsRunning)
+            {
+                prod.LightingEngine.SetBrightness(brightness);
+            }
+            else if (brightness > 0
+                && !keyboard.EffectTag.StartsWith("DYN:", StringComparison.Ordinal)
+                && prod.Wmi.OemLighting.TryReadKeyboardZoneMask(out int mask)
+                && mask == 0)
+            {
+                ApplyNonDynamicKeyboard(keyboard, color, brightness);
+            }
         }
         bool dynFrame = request.Work.HasFlag(LightingWork.Frame)
             && keyboard.EffectTag.StartsWith("DYN:", StringComparison.Ordinal);
@@ -147,5 +156,18 @@ public partial class MainViewModel
                 config.Lighting.Keyboard = keyboard;
                 config.Lighting.Cover = cover;
             });
+    }
+
+    private void ApplyNonDynamicKeyboard(KeyboardLightingConfig keyboard, Color color, byte brightness)
+    {
+        if (keyboard.EffectTag.StartsWith("HW:", StringComparison.Ordinal) &&
+            int.TryParse(keyboard.EffectTag.AsSpan(3), out int mode) && mode != 0)
+            _hw.SetRgbHardwareEffect(mode, color.R, color.G, color.B, brightness, ToHidKeyboardSpeed(keyboard.Speed), 1);
+        else
+        {
+            _hw.SetRgbAllZones(
+                ColorTranslator.FromHtml(keyboard.Zone1ColorHex), ColorTranslator.FromHtml(keyboard.Zone2ColorHex),
+                ColorTranslator.FromHtml(keyboard.Zone3ColorHex), ColorTranslator.FromHtml(keyboard.Zone4ColorHex), brightness);
+        }
     }
 }

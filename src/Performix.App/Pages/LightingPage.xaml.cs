@@ -165,6 +165,7 @@ namespace Predex.WinUI.Pages
 
             switch (propertyName)
             {
+                case nameof(MainViewModel.HasLightingDevices):
                 case nameof(MainViewModel.LightingDevices):
                     Sync(RaiseDeviceRowState);
                     break;

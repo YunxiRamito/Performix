@@ -33,6 +33,8 @@ namespace Predex.WinUI.Services
     [SupportedOSPlatform("windows")]
     internal sealed class AcerHotkeyWatcher : IDisposable
     {
+        /// <summary>detail[0] of keyboard-backlight state change notifications (e.g. Fn+F9/Fn+F10).</summary>
+        public const byte CategoryKeyboardBacklight = 0x01;
         /// <summary>detail[0] of the "game key family" branch in PSAdminAgent.</summary>
         public const byte CategoryGameKey = 0x07;
         /// <summary>detail[1] of the Turbo / extreme-mode key inside that branch (inferred,待实测).</summary>
@@ -70,6 +72,10 @@ namespace Predex.WinUI.Services
         /// watcher never touches WMI methods or hardware by itself.
         /// </summary>
         public event Action<byte[]>? TurboKeyRequested;
+        /// <summary>
+        /// detail[0]==1. Raised when firmware changes keyboard backlight state (e.g. Fn+F9/Fn+F10).
+        /// </summary>
+        public event Action<byte[]>? KeyboardBacklightChanged;
 
         /// <summary>True once the WMI subscription is live (evidence line is in shell.log).</summary>
         public bool IsSubscribed { get; private set; }
@@ -221,7 +227,13 @@ namespace Predex.WinUI.Services
 
                 EventDetailReceived?.Invoke(detail);
 
-                if (category == CategoryGameKey && sub == TurboKeySubId)
+                if (category == CategoryKeyboardBacklight)
+                {
+                    ShellLog.Write(LogArea,
+                        "keyboard backlight state change event → raising KeyboardBacklightChanged");
+                    KeyboardBacklightChanged?.Invoke(detail);
+                }
+                else if (category == CategoryGameKey && sub == TurboKeySubId)
                 {
                     WarnIfOfficialStackRunning();
                     ShellLog.Write(LogArea,

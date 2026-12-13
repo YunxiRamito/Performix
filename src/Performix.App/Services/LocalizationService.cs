@@ -496,6 +496,10 @@ namespace PreySense.Frontend.Services
                 ["The Predator key opens the panel from any app. Off leaves the key without that action."] =
                     new(StringComparer.Ordinal)
                     { ["zh-CN"] = "按 Predator 键可在任意程序前面唤出面板。关闭后这个键不再做这件事。" },
+                ["Local MCP Control"] = new(StringComparer.Ordinal) { ["zh-CN"] = "本机 MCP 控制" },
+                ["Allows local AI agents to read telemetry and adjust power modes, fan curves, CPU scheduling, display and lighting through PerformixMcp.exe (current user only, no network port)."] =
+                    new(StringComparer.Ordinal)
+                    { ["zh-CN"] = "允许本机 AI Agent 通过 PerformixMcp.exe 读取状态并调整模式、风扇曲线、CPU 调度、显示与灯效（仅当前用户管道，不开放网络端口）。" },
                 ["Run on Startup"] = new(StringComparer.Ordinal) { ["zh-CN"] = "开机启动" },
                 // UX review item 13: the tooltip used to explain the elevated scheduled task.
                 // What the user gets, not how it is registered.
