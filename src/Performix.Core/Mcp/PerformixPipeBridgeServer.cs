@@ -151,8 +151,8 @@ public sealed class PerformixPipeBridgeServer : IDisposable
                     MaxServerInstances,
                     PipeTransmissionMode.Byte,
                     PipeOptions.Asynchronous,
-                    inBufferSize: 4096,
-                    outBufferSize: 4096,
+                    inBufferSize: 65536,
+                    outBufferSize: 65536,
                     pipeSecurity: _pipeSecurity);
 
                 await server.WaitForConnectionAsync(ct).ConfigureAwait(false);
@@ -313,6 +313,21 @@ public sealed class PerformixPipeBridgeServer : IDisposable
 
         await pipe.WriteAsync(bytes, ct).ConfigureAwait(false);
         await pipe.FlushAsync(ct).ConfigureAwait(false);
+        // Wait for the client to read all buffered bytes before Disconnect() tears down the pipe;
+        // without WaitForPipeDrain(), responses larger than the kernel pipe buffer get truncated.
+        using var cancelReg = ct.Register(() =>
+        {
+            try { pipe.Dispose(); }
+            catch { }
+        });
+        try
+        {
+            await Task.Run(pipe.WaitForPipeDrain, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException)
+        {
+            // Client already consumed the payload and closed its handle, or timeout disposed the pipe.
+        }
     }
 
     private static async Task<string?> ReadBoundedLineAsync(Stream stream, int maxBytes, CancellationToken ct)

@@ -251,6 +251,32 @@ public sealed class McpIntegrationTests
         Assert.AreEqual("PERFORMIX_UNAVAILABLE", offline.ErrorCode);
     }
 
+    [TestMethod]
+    public async Task NamedPipeBridge_PreservesResponsesLargerThanKernelBuffer()
+    {
+        string pipeName = "performix_mcp_large_" + Guid.NewGuid().ToString("N");
+        string largePadding = new('A', 24_000);
+
+        using var bridgeServer = new PerformixPipeBridgeServer(
+            (req, _) =>
+            {
+                var result = JsonSerializer.SerializeToElement(
+                    new { method = req.Method, payload = largePadding },
+                    PerformixMcpProtocol.JsonOptions);
+                return Task.FromResult(new McpBridgeResponse(req.Id, Ok: true, Result: result));
+            },
+            pipeName);
+
+        bridgeServer.Start();
+        await Task.Delay(50);
+
+        var pipeClient = new NamedPipePerformixBridgeClient(pipeName, connectTimeoutMs: 2000, readTimeoutMs: 5000);
+        McpBridgeResponse resp = await pipeClient.InvokeAsync(PerformixMcpProtocol.Methods.GetProfiles, null);
+        Assert.IsTrue(resp.Ok, resp.Error);
+        Assert.IsNotNull(resp.Result);
+        Assert.AreEqual(largePadding, resp.Result.Value.GetProperty("payload").GetString());
+    }
+
     private sealed class FakeBridgeClient(Func<string, JsonElement?, McpBridgeResponse> responder) : IPerformixBridgeClient
     {
         public int CallCount { get; private set; }

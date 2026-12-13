@@ -767,7 +767,7 @@ internal sealed class PerformixControlPipeServer : IDisposable
                     pl1: 0,
                     pl2: 0,
                     tau: 0,
-                    offsets: default,
+                    offsets: new PreySense.Core.Driver.GpuPowerOffsets(0, 0, 0),
                     persist: true,
                     prochotOffsetCelsius: null,
                     applyProchotOffset: false,
