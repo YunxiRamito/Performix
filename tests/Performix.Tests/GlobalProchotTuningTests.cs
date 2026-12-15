@@ -16,6 +16,7 @@ public class GlobalProchotTuningTests
         Set("_hw", new MockHardwareService()); Set("_modeSwitchGate", new SemaphoreSlim(1, 1));
         Set("_modeSwitchLock", new object()); Set("_isHardwareTuningEnabled", true);
         vm.TuningConfigurationReader = () => config;
+        vm.CpuBoostExecutor = _ => true;
         return vm;
     }
 

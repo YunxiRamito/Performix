@@ -72,14 +72,23 @@ public sealed class AcerPipeSensorSource
     private readonly SemaphoreSlim _ioGate = new(1, 1);
     private const int IoLockTimeoutMs = 1000;
     private readonly int _connectTimeoutMs;
+    private readonly string _pipeName;
     private bool _lastAvailable;
     private long _retryAfterTimestamp;
     private string? _lastError;
 
     public AcerPipeSensorSource(int connectTimeoutMs = DefaultConnectTimeoutMs)
+        : this(PipeName, connectTimeoutMs) { }
+
+    internal AcerPipeSensorSource(string pipeName, int connectTimeoutMs)
     {
+        _pipeName = pipeName;
         _connectTimeoutMs = Math.Max(50, connectTimeoutMs);
     }
+
+    // Overlapped I/O allows the read deadline to cancel the pending Windows pipe operation.
+    private NamedPipeClientStream CreatePipe() =>
+        new(".", _pipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
 
     /// <summary>True if the last complete sensor read succeeded (i.e. the pipe answered).</summary>
     public bool IsPipeAvailable
@@ -167,11 +176,7 @@ public sealed class AcerPipeSensorSource
 
             try
             {
-                using var pipe = new NamedPipeClientStream(
-                    serverName: ".",
-                    pipeName: PipeName,
-                    direction: PipeDirection.InOut,
-                    options: PipeOptions.None);
+                using var pipe = CreatePipe();
 
                 pipe.Connect(_connectTimeoutMs);
 
@@ -383,9 +388,7 @@ public sealed class AcerPipeSensorSource
 
             try
             {
-                using var pipe = new NamedPipeClientStream(
-                    serverName: ".", pipeName: PipeName,
-                    direction: PipeDirection.InOut, options: PipeOptions.None);
+                using var pipe = CreatePipe();
                 pipe.Connect(_connectTimeoutMs);
 
                 byte[] frame = BuildCommandFrame(cmd, argument);
@@ -449,33 +452,23 @@ public sealed class AcerPipeSensorSource
     }
 
     /// <summary>
-    /// E3: bounded exact read. The synchronous pipe <see cref="Stream.Read(byte[], int, int)"/> has no
-    /// timeout, so the read runs on a worker and the stream is disposed when the budget expires —
-    /// that unblocks the reader and the caller treats it as one failed request (negative cache).
+    /// Observe I/O completion (including cancellation) before the caller disposes the pipe.
+    /// GetResult preserves IOException for the transport catch filters and negative cache.
     /// </summary>
     private static byte[] ReadExact(Stream stream, int count)
     {
         const int ReadTimeoutMs = 800;
         byte[] buffer = new byte[count];
-        var readTask = Task.Run(() =>
+        using var deadline = new CancellationTokenSource(ReadTimeoutMs);
+        try
         {
-            int read = 0;
-            while (read < count)
-            {
-                int chunk = stream.Read(buffer, read, count - read);
-                if (chunk <= 0)
-                    throw new IOException($"pipe closed after {read}/{count} bytes");
-                read += chunk;
-            }
+            stream.ReadExactlyAsync(buffer, deadline.Token).AsTask().GetAwaiter().GetResult();
             return buffer;
-        });
-
-        if (!readTask.Wait(ReadTimeoutMs))
-        {
-            try { stream.Dispose(); } catch { }
-            throw new TimeoutException($"pipe read timed out after {ReadTimeoutMs} ms ({count} bytes expected)");
         }
-        return readTask.Result;
+        catch (OperationCanceledException ex) when (deadline.IsCancellationRequested)
+        {
+            throw new TimeoutException($"pipe read timed out after {ReadTimeoutMs} ms ({count} bytes expected)", ex);
+        }
     }
 
     // ---- Diagnostics -----------------------------------------------------------------
@@ -567,9 +560,7 @@ public sealed class AcerPipeSensorSource
         {
             try
             {
-                using var pipe = new NamedPipeClientStream(
-                    serverName: ".", pipeName: PipeName,
-                    direction: PipeDirection.InOut, options: PipeOptions.None);
+                using var pipe = CreatePipe();
                 pipe.Connect(Math.Max(50, connectTimeoutMs));
 
                 byte[] request = BuildSensorRequest(sensorId);

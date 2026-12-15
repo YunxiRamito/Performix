@@ -303,6 +303,39 @@ public class FanModeRuntimeTests
         finally { Run(vm, "DisposeFanTelemetry"); TelemetryCoordinator.Reset(); }
     }
 
+    [TestMethod]
+    public void SwitchingCurvesReassertsLastCommandBeforeRampingToNewTarget()
+    {
+        var hardware = new RecordingFans();
+        var vm = Create(hardware);
+        Select(vm, FanControlMode.Curve);
+        var sample = hardware.GetCurrentTelemetry() with { CpuTemp = 58, GpuTemp = 58 };
+        Process(vm, sample);
+        var initial = hardware.Calls.Single();
+        Select(vm, FanControlMode.Curve);
+        Set(vm, "_runningFanProfile", new FanCurveProfile
+        {
+            ControlMode = FanControlMode.Curve,
+            Curve = new() { CpuCurve = GHelperFanCurve.Default(5), GpuCurve = GHelperFanCurve.Default(5) }
+        });
+        Process(vm, sample with { CpuTemp = 81, GpuTemp = 76 });
+        CollectionAssert.AreEqual(new[] { initial, initial }, hardware.Calls);
+    }
+
+    [TestMethod]
+    public void CurveEmergencyBypassesSwitchHoldEvenWhenOnlyGpuIsAvailable()
+    {
+        var hardware = new RecordingFans();
+        var vm = Create(hardware);
+        Select(vm, FanControlMode.Curve);
+        Set(vm, "_fanWriteSuspendUntil", long.MaxValue);
+        var sample = hardware.GetCurrentTelemetry() with { CpuTemp = 60, GpuTemp = 55 };
+        Process(vm, sample);
+        Assert.IsEmpty(hardware.Calls);
+        Process(vm, sample with { CpuTemp = -1, GpuTemp = 88 });
+        CollectionAssert.AreEqual(new[] { "curve:100/100" }, hardware.Calls);
+    }
+
     private sealed class RecordingFans : MockHardwareService, IHardwareService
     {
         public List<string> Calls { get; } = new();

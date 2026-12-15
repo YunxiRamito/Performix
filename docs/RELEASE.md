@@ -78,36 +78,19 @@
 
 ### 通道与文件名
 
-| 通道 | 清单文件名 | 版本形态 | 现在是否发布 |
-|---|---|---|---|
-| `alpha` | `update.json` | `0.1.0-alpha.N` | ✅ 当前唯一通道 |
-| `beta` | `update-beta.json` | `0.2.0-beta.N` | 未启用（客户端已支持；要并行发布时按同样结构加文件） |
-| `stable` | `update-stable.json`（见下方“已知冲突”） | `0.2.0` | 未启用 |
+| 通道 | 清单文件名 | 版本示例 |
+|---|---|---|
+| `stable` | `update-stable.json` | `0.1.1` |
+| `alpha` | `update.json` | `0.1.0-alpha.4` |
+| `beta` | `update-beta.json` | `0.2.0-beta.1` |
 
-清单里的 `channel` 字段必须与文件名/通道一致，客户端会严格比对（`alpha` 客户端拿到 `channel=beta`
-的清单会直接拒绝，而不是装上）。
+从 0.1.1 起，客户端默认检查稳定通道。推送 `v0.1.1` 这样的正式版标签时，
+GitHub Actions 会发布 `update-stable.json` 并将它提交到默认分支。本文其余部分
+用 Alpha 版本演示的 `update.json` 在正式版发布时对应 `update-stable.json`。
 
-> **已知冲突：stable 通道的清单文件名，文档与代码不一致（待决策，暂未改代码）**
->
-> - **文档原本的设计意图**：稳定期把仓库里的 `update.json` 换成 stable 内容，即 stable 也读
->   `update.json`（上一版本文档表格写的就是这个）。
-> - **当前代码的实际行为**：`UpdateSourceCatalog.ManifestFileName(channel)` 只对 `alpha` 返回
->   `update.json`，**其余通道一律返回 `update-<channel>.json`**；因此 stable 客户端会去取
->   `https://…/main/update-stable.json`（以及对应代理/jsDelivr 地址），**不是** `update.json`。
->   `github-releases`（Release 资产）和 npm 两个源带兜底：先找 `update-<channel>.json`，找不到再
->   退回 `update.json`（`UpdateClient` 的 release-asset / `package/` 取名处）；而**仓库文件类的四个
->   源没有兜底**（`github-raw` / `gh-proxy` / `ghproxy.net` / `jsdelivr-gh`），它们只会 404。
-> - **影响面**：目前只发布 `alpha`，两条路都走 `update.json`，线上没有实际故障；但一旦按旧文档
->   发 stable（只放 `update.json`），四个仓库文件源会全部 404，只剩官方 Release / npm 两条路。
-> - **需要决策（二选一，改代码前不要按旧表格操作）**：
->   1. **跟代码**（推荐）：stable 就发 `update-stable.json`，与 beta 结构一致。好处是 alpha/stable
->      可并行发布、互不覆盖仓库里的同一个 `update.json`；代价是 stable 要多维护一个文件名，
->      且 `update.json` 永远保持 alpha（预发布）语义。
->   2. **跟文档**：在 `ManifestFileName` 里把 `stable` 也映射到 `update.json`（alpha 与 stable
->      互斥、同时间只能发一个通道）。好处是发版命令不变；代价是两个通道不能并存，切换通道时要
->      覆盖同一个文件，`--check-update` 的通道断言容易踩错。
->
-> 决策前，**stable 的实际文件名以代码为准**（`update-stable.json`）。
+客户端会核对清单里的 `channel` 字段。旧版 Alpha 客户端继续读取 `update.json`，
+用户可以从 [GitHub Releases](https://github.com/YunxiRamito/Performix/releases/latest)
+手动升级到正式版。检查指定通道时可传入 `--update-channel=stable` 或 `--update-channel=alpha`。
 
 ---
 

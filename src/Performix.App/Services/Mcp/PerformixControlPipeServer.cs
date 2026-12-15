@@ -86,6 +86,8 @@ internal sealed class PerformixControlPipeServer : IDisposable
         if (!snap.IsValid)
             snap = TelemetryCoordinator.CurrentSnapshot;
 
+        // Hardware samples (including cached fan-only samples) don't populate power status.
+        var powerSource = McpPowerSource.Read();
         object payload = await RunOnUiAsync(shell.DispatcherQueue, () =>
         {
             MainViewModel vm = shell.ViewModel;
@@ -98,12 +100,7 @@ internal sealed class PerformixControlPipeServer : IDisposable
                     code = vm.ActivePowerMode,
                     name = McpSafetyGuard.PowerModeToName(vm.ActivePowerMode)
                 },
-                power_source = new
-                {
-                    is_ac_connected = snap.IsValid ? snap.IsAcConnected : vm.IsAcConnected,
-                    kind = snap.PowerSource.ToString(),
-                    battery_percent = float.IsNaN(snap.BatteryPercent) ? (double?)null : Math.Round(snap.BatteryPercent, 1)
-                },
+                power_source = powerSource,
                 cpu = new
                 {
                     temp_c = snap.CpuTemp,

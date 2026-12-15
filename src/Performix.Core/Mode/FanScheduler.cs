@@ -54,6 +54,8 @@ public sealed class FanScheduler
     /// <summary>Hard safety caps: at or above these temperatures the fans run at 100 %.</summary>
     public const int CpuSafetyCelsius = 92;
     public const int GpuSafetyCelsius = 88;
+    public const int HighTempFloorCelsius = 85;
+    public const int HighTempMinDutyPercent = 65;
 
     private int _cpuTrim;
     private int _gpuTrim;

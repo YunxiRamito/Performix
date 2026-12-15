@@ -55,12 +55,15 @@ public partial class MainViewModel
     public int CpuBoostModeForModeIndex(int index) => Math.Clamp(CpuBoostForModeIndex(index), 0, 6);
 
     private bool _lastCpuBoostApplySucceeded = true;
+    // Mocked tuning transactions must not change the host's AC/DC power plan.
+    internal Func<int, bool>? CpuBoostExecutor { get; set; }
+    private bool SetCpuBoost(int boost) => CpuBoostExecutor?.Invoke(boost) ?? PowerLimitController.SetCpuBoost(boost);
 
     public bool ApplyCpuBoostForMode(byte mode)
     {
         int boost = CpuBoostModeForMode(mode);
         CpuBoostMode = boost;
-        _lastCpuBoostApplySucceeded = PowerLimitController.SetCpuBoost(boost);
+        _lastCpuBoostApplySucceeded = SetCpuBoost(boost);
         if (!_lastCpuBoostApplySucceeded) DiagnosticMessage = "Could not apply CPU boost.";
         return _lastCpuBoostApplySucceeded;
     }
@@ -69,7 +72,7 @@ public partial class MainViewModel
     {
         int boost = CpuBoostModeForMode(mode);
         CpuBoostMode = boost;
-        bool applied = await System.Threading.Tasks.Task.Run(() => PowerLimitController.SetCpuBoost(boost));
+        bool applied = await System.Threading.Tasks.Task.Run(() => SetCpuBoost(boost));
         _lastCpuBoostApplySucceeded = applied;
         if (!applied) DiagnosticMessage = "Could not apply CPU boost.";
         return applied;

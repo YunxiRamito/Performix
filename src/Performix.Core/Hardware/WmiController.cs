@@ -238,7 +238,10 @@ namespace PreySense.Helpers
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool GetSystemPowerStatus(out SYSTEM_POWER_STATUS lpSystemPowerStatus);
 
-        public bool TryGetPowerStatus(out bool onAc, out float batteryPercent)
+        public bool TryGetPowerStatus(out bool onAc, out float batteryPercent) =>
+            TryReadSystemPowerStatus(out onAc, out batteryPercent);
+
+        internal static bool TryReadSystemPowerStatus(out bool onAc, out float batteryPercent)
         {
             if (GetSystemPowerStatus(out var status) && status.ACLineStatus is 0 or 1)
             {

@@ -9,8 +9,8 @@ namespace PreySense.Core.Mcp;
 /// </summary>
 public static class McpSafetyGuard
 {
-    public const int HighTempFloorCelsius = 85;
-    public const int HighTempMinDutyPercent = 65;
+    public const int HighTempFloorCelsius = FanScheduler.HighTempFloorCelsius;
+    public const int HighTempMinDutyPercent = FanScheduler.HighTempMinDutyPercent;
 
     public const int MinGpuCoreOffsetMhz = -200;
     public const int MaxGpuCoreOffsetMhz = 500;

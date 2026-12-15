@@ -24,13 +24,14 @@ public sealed class ContinuousFanCurve
     /// <summary>Temperature must move at least this many °C before the target is re-evaluated.</summary>
     public int HysteresisCelsius { get; set; } = 2;
 
-    private int? _cpuDuty;
-    private int? _gpuDuty;
+    // Fractional duty is retained between samples. Round only at the EC boundary.
+    private double? _cpuDuty;
+    private double? _gpuDuty;
     private int? _cpuTarget;
     private int? _gpuTarget;
     private int? _lastCpuTemp;
     private int? _lastGpuTemp;
-    private long _lastMs;
+    private long? _lastMs;
     private long _lastTrimMs;
     private int _cpuTrim;
     private int _gpuTrim;
@@ -42,7 +43,16 @@ public sealed class ContinuousFanCurve
         _lastCpuTemp = _lastGpuTemp = null;
         _cpuTrim = _gpuTrim = 0;
         _lastTrimMs = 0;
-        _lastMs = 0;
+        _lastMs = null;
+    }
+
+    /// <summary>Carry over the last successful commands, never the old profile's targets or trim.</summary>
+    public void StartFrom(int cpuDuty, int gpuDuty, long nowMs)
+    {
+        Reset();
+        _cpuDuty = Math.Clamp(cpuDuty, 0, 100);
+        _gpuDuty = Math.Clamp(gpuDuty, 0, 100);
+        _lastMs = _lastTrimMs = nowMs;
     }
 
     public ContinuousFanCurve Copy() => new()
@@ -76,25 +86,23 @@ public sealed class ContinuousFanCurve
             ? UpdateTarget(ref _gpuTarget, ref _lastGpuTemp, gpuTemp, GpuCurve, gpu: true)
             : 0;
 
-        double seconds = _lastMs == 0 ? 0 : Math.Clamp((nowMs - _lastMs) / 1000.0, 0.2, 5);
-        bool first = _cpuDuty is null;
-        _cpuDuty = Step(_cpuDuty, targetCpu, seconds, first);
-        _gpuDuty = Step(_gpuDuty, targetGpu, seconds, first);
+        // A stalled sensor must not accumulate several seconds of catch-up in one EC write.
+        double seconds = _lastMs is long last ? Math.Clamp((nowMs - last) / 1000.0, 0, 1.5) : 0;
 
         // Same closed-loop rule as the staged scheduler: ±trim %, at most once per second, open
         // loop when RPM is unavailable.
-        if (closedLoopEnabled && _lastMs != 0 && nowMs - _lastTrimMs >= 1000)
+        if (closedLoopEnabled && _lastMs.HasValue && nowMs - _lastTrimMs >= 1000)
         {
             int maxTrim = Math.Clamp(closedLoopTrimPercent, 0, 15);
             if (cpuRpm is int cr && cr > 0)
             {
-                int desiredDuty = FanRpmCalibration.RpmToDuty(cr); int step = Math.Clamp(_cpuDuty.Value - desiredDuty, -maxTrim, maxTrim);
+                int step = Math.Clamp(ToDuty(_cpuDuty ?? targetCpu) - FanRpmCalibration.RpmToDuty(cr), -maxTrim, maxTrim);
                 _cpuTrim = Math.Clamp(_cpuTrim + step, -maxTrim, maxTrim);
             }
             else _cpuTrim = 0;
             if (gpuRpm is int gr && gr > 0)
             {
-                int desiredDuty = FanRpmCalibration.RpmToDuty(gr); int step = Math.Clamp(_gpuDuty.Value - desiredDuty, -maxTrim, maxTrim);
+                int step = Math.Clamp(ToDuty(_gpuDuty ?? targetGpu) - FanRpmCalibration.RpmToDuty(gr), -maxTrim, maxTrim);
                 _gpuTrim = Math.Clamp(_gpuTrim + step, -maxTrim, maxTrim);
             }
             else _gpuTrim = 0;
@@ -102,9 +110,32 @@ public sealed class ContinuousFanCurve
         }
         else if (!closedLoopEnabled) _cpuTrim = _gpuTrim = 0;
 
+        // Trim changes the target, so it cannot bypass ramp limits.
+        _cpuDuty = Step(_cpuDuty, targetCpu + _cpuTrim, seconds);
+        _gpuDuty = Step(_gpuDuty, targetGpu + _gpuTrim, seconds);
         _lastMs = nowMs;
-        return (Math.Clamp(_cpuDuty.Value + _cpuTrim, 0, 100), Math.Clamp(_gpuDuty.Value + _gpuTrim, 0, 100));
+        return (ToDuty(_cpuDuty.Value), ToDuty(_gpuDuty.Value));
     }
+
+    /// <summary>Apply firmware-facing safety overrides and ramp back from the actual boosted duty.</summary>
+    public (int CpuDuty, int GpuDuty) EvaluateForControl(int cpuTemp, int gpuTemp, long nowMs,
+        int? cpuRpm, int? gpuRpm, FanSchedulerSettings scheduler)
+    {
+        if (cpuTemp >= FanScheduler.CpuSafetyCelsius || gpuTemp >= FanScheduler.GpuSafetyCelsius)
+        {
+            StartFrom(100, 100, nowMs);
+            return (100, 100);
+        }
+
+        Evaluate(cpuTemp, gpuTemp, nowMs, cpuRpm, gpuRpm, scheduler.ClosedLoopEnabled, scheduler.ClosedLoopTrimPercent);
+        if (cpuTemp >= FanScheduler.HighTempFloorCelsius)
+            _cpuDuty = Math.Max(_cpuDuty ?? 0, FanScheduler.HighTempMinDutyPercent);
+        if (gpuTemp >= FanScheduler.HighTempFloorCelsius)
+            _gpuDuty = Math.Max(_gpuDuty ?? 0, FanScheduler.HighTempMinDutyPercent);
+        return (ToDuty(_cpuDuty!.Value), ToDuty(_gpuDuty!.Value));
+    }
+
+    private static int ToDuty(double duty) => (int)Math.Round(duty, MidpointRounding.AwayFromZero);
 
     private int UpdateTarget(ref int? target, ref int? lastTemp, int temp, GHelperFanCurve curve, bool gpu)
     {
@@ -117,17 +148,13 @@ public sealed class ContinuousFanCurve
         return target.Value;
     }
 
-    private int Step(int? current, int target, double seconds, bool first)
+    private double Step(double? current, int target, double seconds)
     {
-        if (first || seconds <= 0) return Math.Clamp(target, 0, 100);
-        int duty = current ?? target;
-        int delta = target - duty;
+        target = Math.Clamp(target, 0, 100);
+        if (current is not double duty) return target;
         double maxUp = Math.Clamp(RampUpPercentPerSecond, 1, 50) * seconds;
         double maxDown = Math.Clamp(RampDownPercentPerSecond, 1, 50) * seconds;
-        int limited = delta > 0
-            ? duty + Math.Min(delta, (int)Math.Round(maxUp, MidpointRounding.AwayFromZero))
-            : duty - Math.Min(-delta, (int)Math.Round(maxDown, MidpointRounding.AwayFromZero));
-        return Math.Clamp(limited, 0, 100);
+        return Math.Clamp(target, duty - maxDown, duty + maxUp);
     }
 }
 

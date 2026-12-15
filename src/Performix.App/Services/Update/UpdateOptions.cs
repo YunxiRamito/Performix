@@ -14,7 +14,7 @@ namespace Predex.WinUI.Services.Update
     /// <summary>Immutable update configuration (channel, budgets, override, temp root).</summary>
     public sealed class UpdateOptions
     {
-        public const string DefaultChannel = "alpha";
+        public const string DefaultChannel = "stable";
 
         /// <summary>Channel requested from the feed. Must match the manifest's own channel.</summary>
         public string Channel { get; init; } = DefaultChannel;

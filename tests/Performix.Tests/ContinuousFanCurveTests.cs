@@ -141,4 +141,44 @@ public sealed class ContinuousFanCurveTests
         curve.Evaluate(40, 0, 1000);
         Assert.IsLessThanOrEqualTo(14, curve.Evaluate(100, 0, 1400).CpuDuty);
     }
+
+    [TestMethod]
+    public void QuietToTurboKeepsBothCommandsAndUsesTheNewRampRates()
+    {
+        var curve = new ContinuousFanCurve
+        {
+            CpuCurve = GHelperFanCurve.Default(5), GpuCurve = GHelperFanCurve.Default(5),
+            RampUpPercentPerSecond = 10, RampDownPercentPerSecond = 4
+        };
+        curve.StartFrom(19, 75, 0);
+        Assert.AreEqual((19, 75), curve.Evaluate(80, 50, 0));
+        Assert.AreEqual((29, 71), curve.Evaluate(80, 50, 1000));
+        Assert.AreEqual((29, 71), curve.Evaluate(80, 50, 1000));
+        Assert.AreEqual((44, 65), curve.Evaluate(80, 50, 30000));
+    }
+
+    [TestMethod]
+    public void FractionalStepsAccumulateAndRpmTrimCannotBypassTheRamp()
+    {
+        var curve = new ContinuousFanCurve { RampUpPercentPerSecond = 1 };
+        curve.StartFrom(10, 10, 0);
+        for (int i = 1; i <= 10; i++)
+            curve.Evaluate(80, 80, i * 100, 3529, 3529, true);
+        Assert.AreEqual((11, 11), curve.Evaluate(80, 80, 1000, 3529, 3529, true));
+    }
+
+    [TestMethod]
+    public void HighTemperatureOverridesTheRampAndRecoveryStartsFromFullSpeed()
+    {
+        var curve = new ContinuousFanCurve();
+        (int, int) Sample(int cpu, int gpu, long ms) =>
+            curve.EvaluateForControl(cpu, gpu, ms, null, null, FanSchedulerSettings.Default);
+        curve.StartFrom(10, 20, 1000);
+        Assert.AreEqual((65, 20), Sample(85, 55, 1000));
+        Assert.AreEqual((65, 65), Sample(85, 85, 1000));
+        Assert.AreEqual((100, 100), Sample(92, 60, 1000));
+        Assert.AreEqual((96, 96), Sample(74, 64, 2000));
+        Assert.AreEqual((100, 100), Sample(72, 88, 2000));
+        Assert.AreEqual((99, 99), Sample(70, 62, 2250));
+    }
 }

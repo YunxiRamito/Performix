@@ -22,8 +22,7 @@ public partial class MainViewModel
     private bool _fanSnapshotsSubscribed;
     private object? _foregroundBindingsGate;
     private System.Collections.Generic.IReadOnlyDictionary<string, byte>? _foregroundFanBindingsCache;
-    private HardwareTelemetry _lastFanTelemetry;
-    private bool _hasLastFanTelemetry;
+    private (int Cpu, int Gpu)? _fanTransitionStart;
 
     private bool RequiresFanTemperatures
     {
@@ -84,7 +83,13 @@ public partial class MainViewModel
     }
     private void ResetFanFollower()
     {
+        // Keep the last successful command across rapid profile changes, but still force a
+        // fresh write: switching Acer modes can return the fans to firmware control.
+        if (!_fanOverrideActive || _fanWriteFailed) _fanTransitionStart = null;
+        else if (_sentMaxFanMode) _fanTransitionStart = (100, 100);
+        else if (_sentCpuFan is int cpu && _sentGpuFan is int gpu) _fanTransitionStart = (cpu, gpu);
         _fanFollower.Reset();
+        _fanScheduler.Reset();
         _runningFanProfile?.Curve.Reset();
         _runningFanProfile = null;
         _runningFanProfileMode = 0xFF;
@@ -102,9 +107,6 @@ public partial class MainViewModel
         lock (_fanControlGate)
         {
             if (_disposed || _fanWriteFailed) return;
-            _lastFanTelemetry = telemetry;
-            _hasLastFanTelemetry = true;
-
             // Mode changes already invalidate this profile through the mode event/apply paths.
             // Avoid another ACPI query on every telemetry sample.
             byte mode = _runningFanProfileMode;
@@ -140,6 +142,7 @@ public partial class MainViewModel
                     // Auto hands control back to firmware; one failure pauses (no OEM reclaim retries).
                     if (!_hw.SetFanMode(0)) { FanWriteFailed(); return; }
                     _fanOverrideActive = false;
+                    _fanTransitionStart = null;
                     _autoFanModeApplied = true;
                     _sentCpuFan = _sentGpuFan = null;
                     UpdateFanDemand();
@@ -166,26 +169,20 @@ public partial class MainViewModel
             if (_runningFanProfile.ControlMode == FanControlMode.Curve)
             {
                 long nowCurve = Environment.TickCount64;
-                if (nowCurve < _fanWriteSuspendUntil) return;
-                bool curveValid = FanCurveProfile.ValidTemperatures(telemetry.CpuTemp, telemetry.GpuTemp);
-                if (nowCurve < _fanModeSettlesAt || !curveValid) return;
                 int gpuCurveTemp = telemetry.GpuTemp is > 0 and <= 125 ? telemetry.GpuTemp : 0;
+                bool emergency = telemetry.CpuTemp is >= FanScheduler.CpuSafetyCelsius and <= 125
+                    || gpuCurveTemp >= FanScheduler.GpuSafetyCelsius;
+                if (!emergency && (nowCurve < _fanWriteSuspendUntil ||
+                    !FanCurveProfile.ValidTemperatures(telemetry.CpuTemp, telemetry.GpuTemp))) return;
 
-                int cpuDuty, gpuDuty;
-                if (telemetry.CpuTemp >= FanScheduler.CpuSafetyCelsius || gpuCurveTemp >= FanScheduler.GpuSafetyCelsius)
+                var curve = _runningFanProfile.Curve;
+                if (_fanTransitionStart is { } start)
                 {
-                    cpuDuty = gpuDuty = 100;
+                    curve.StartFrom(start.Cpu, start.Gpu, nowCurve);
+                    _fanTransitionStart = null;
                 }
-                else
-                {
-                    // Continuous piecewise-linear curve: hysteresis + asymmetric slew limiting, plus
-                    // the same optional RPM closed-loop trim the staged mode uses.
-                    (cpuDuty, gpuDuty) = _runningFanProfile.Curve.Evaluate(
-                        telemetry.CpuTemp, gpuCurveTemp, nowCurve,
-                        pipeCpuRpm, pipeGpuRpm,
-                        _runningFanProfile.Scheduler.ClosedLoopEnabled,
-                        _runningFanProfile.Scheduler.ClosedLoopTrimPercent);
-                }
+                var (cpuDuty, gpuDuty) = curve.EvaluateForControl(telemetry.CpuTemp, gpuCurveTemp,
+                    nowCurve, pipeCpuRpm, pipeGpuRpm, _runningFanProfile.Scheduler);
 
                 if (_sentCpuFan == cpuDuty && _sentGpuFan == gpuDuty) return;
                 _fanOverrideActive = true;
@@ -232,43 +229,6 @@ public partial class MainViewModel
     {
         lock (_fanControlGate)
             _fanWriteSuspendUntil = Environment.TickCount64 + 300;
-    }
-
-    /// <summary>
-    /// Mode switch succeeded: the firmware immediately applies its own fan policy, so re-assert the
-    /// custom profile right after the 300 ms hold instead of waiting for the settle timer.
-    /// </summary>
-    internal void ReassertFanControlAfterModeSwitch()
-    {
-        lock (_fanControlGate)
-        {
-            _fanWriteSuspendUntil = Environment.TickCount64 + 300;
-            _fanModeSettlesAt = 0;
-            _fanBoundProfileMode = 0xFF;
-            ResetFanFollower();
-            if (_hw.TryGetPowerMode(out byte mode))
-            {
-                _runningFanProfile = FanCurveStorage.Load(mode);
-                _runningFanProfileMode = mode;
-            }
-            _hw.InvalidateFanTargets();
-            _sentCpuFan = _sentGpuFan = null;
-            UpdateFanDemand();
-        }
-        _ = ReassertFanAfterDelayAsync();
-    }
-
-    private async Task ReassertFanAfterDelayAsync()
-    {
-        try
-        {
-            await Task.Delay(350);
-            HardwareTelemetry telemetry;
-            bool has;
-            lock (_fanControlGate) { telemetry = _lastFanTelemetry; has = _hasLastFanTelemetry; }
-            if (!_disposed && has) ProcessFanCurves(telemetry);
-        }
-        catch (Exception ex) { AppLogger.Log($"Fan re-assert after mode switch failed: {ex.Message}"); }
     }
 
     private System.Collections.Generic.IReadOnlyDictionary<string, byte> GetCachedForegroundFanBindings()
@@ -319,6 +279,7 @@ public partial class MainViewModel
             }
             _runningFanProfile = FanCurveStorage.Load(mode);
             _runningFanProfileMode = mode;
+            _fanBoundProfileMode = mode;
             _hw.InvalidateFanTargets();
             _fanModeSettlesAt = Environment.TickCount64 + 3000;
             if (!RequiresFanTemperatures)

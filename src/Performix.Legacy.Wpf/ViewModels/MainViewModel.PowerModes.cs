@@ -367,12 +367,12 @@ namespace PreySense.Frontend.ViewModels
             }
             NotifyConfirmedPowerMode(mode);
             // OnPowerModeChanged skips RestoreFanMode while the mode-switch gate is held — load here.
+            // Wait for a fresh shared sample after firmware settles, never replay pre-switch temperatures.
+            SuspendFanWritesForModeSwitch();
             await Task.Run(RestoreFanMode).ConfigureAwait(true);
             PersistSessionSettings();
             // Firmware paints Mode Key with the operating-mode color; put the user's lighting back.
             ScheduleHotkeyLightingRestoreAfterModeSwitch();
-            // The mode switch made the firmware reclaim the fans — take them back immediately.
-            ReassertFanControlAfterModeSwitch();
             // Per-mode CPU scheduling (powercfg SUB_PROCESSOR AC/DC values) or legacy boost follows the mode.
             await ApplyCpuSchedulingOrBoostForModeAsync(mode);
             return true;

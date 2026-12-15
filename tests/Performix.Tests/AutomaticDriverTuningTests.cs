@@ -31,6 +31,7 @@ public class AutomaticDriverTuningTests
         Set("_dispatcher", System.Windows.Threading.Dispatcher.CurrentDispatcher);
         Set("_isHardwareTuningEnabled", true);
         vm.TuningConfigurationReader = () => config;
+        vm.CpuBoostExecutor = _ => true;
         return vm;
     }
 
@@ -273,6 +274,17 @@ public class AutomaticDriverTuningTests
         Assert.AreEqual(11, captured.Value.ProchotOffsetCelsius);
         Assert.IsTrue(captured.Value.ApplyCpuLimits);
         Assert.IsFalse(captured.Value.ApplyGpuLimits);
+    }
+
+    [TestMethod]
+    public async Task ManualApply_ReportsFailedCpuBoostAfterSuccessfulTuning()
+    {
+        var vm = Create(new());
+        vm.DriverTuningExecutor = _ => new(true, "verified");
+        vm.CpuBoostExecutor = _ => false;
+        Assert.IsFalse(await vm.ApplyTuningProfileAsync(5, 60, 100, 56, new(25, 15), false,
+            applyCpuLimits: true, applyGpuLimits: false));
+        Assert.AreEqual("Applied, but CPU boost failed.", vm.DiagnosticMessage);
     }
 
     [TestMethod]

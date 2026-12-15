@@ -1532,7 +1532,8 @@ public class UpdateClientTests
         Assert.AreEqual("C:\\temp\\dl", spaceForm.TempRoot);
 
         UpdateOptions defaults = UpdateOptions.FromCommandLine(Array.Empty<string>());
-        Assert.AreEqual(UpdateOptions.DefaultChannel, defaults.Channel);
+        Assert.AreEqual("stable", defaults.Channel);
+        Assert.AreEqual("update-stable.json", UpdateSourceCatalog.ManifestFileName(defaults.Channel));
         Assert.IsNull(defaults.FeedOverride);
         Assert.IsFalse(defaults.AllowLocalUrls);
     }

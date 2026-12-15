@@ -13,9 +13,7 @@
 // parallel. Inside a group the newest complete manifest wins and the source that produced it
 // is recorded so the page can say "hit: gh-proxy" instead of pretending the network is magic.
 //
-// Channel → manifest file name: alpha is the channel this build publishes today and uses the
-// plain update.json the format doc specifies; a future stable/beta channel would publish
-// update-<channel>.json alongside it (docs\RELEASE.md).
+// Alpha keeps update.json for existing clients. Stable and beta use update-<channel>.json.
 
 using System;
 using System.Collections.Generic;
@@ -70,8 +68,7 @@ namespace Predex.WinUI.Services.Update
         public const string DefaultBranch = "main";
 
         /// <summary>
-        /// File name of the manifest inside the release / npm package / repository. alpha is the
-        /// only published channel today, so it keeps the plain "update.json" name.
+        /// File name of the channel manifest inside the release, npm package and repository.
         /// </summary>
         public static string ManifestFileName(string channel)
             => string.Equals(channel, "alpha", StringComparison.OrdinalIgnoreCase)
