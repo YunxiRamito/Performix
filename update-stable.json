@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "channel": "stable",
+  "version": "0.1.1",
+  "publishedAt": "2026-12-15T16:43:20Z",
+  "notes": "### 风扇控制\n\n- 切换性能档位或重新应用连续曲线时，CPU 和 GPU 风扇从上一次成功下发的占空比逐步过渡，减少转速突变。\n- 限制传感器采样中断后单次补偿的幅度，避免转速突然追高。转速闭环修正也遵循升降速限制。\n- 连续曲线下，温度达到 85°C 时对应风扇占空比至少为 65%。CPU 达到 92°C 或 GPU 达到 88°C 时双风扇立即全速，降温后从全速平缓回落。\n\n### 传感器与本机 MCP\n\n- 修复 Acer 传感器读取超时后后台任务仍访问已关闭管道的问题。\n- 修复 MCP 返回的供电类型、接电状态相互矛盾，以及部分响应在管道断开时被截断的问题。\n\n正式版默认检查稳定通道。使用旧版 Alpha 的用户可从 GitHub Releases 手动升级到 0.1.1。",
+  "assets": [
+    {
+      "name": "Performix-win-x64.zip",
+      "url": "https://github.com/YunxiRamito/Performix/releases/download/v0.1.1/Performix-win-x64.zip",
+      "sizeBytes": 33817521,
+      "sha256": "504e6c146e99154984719d198dcfe8736f1bd3dc72ad3ee7c3dabcfe8360612e"
+    }
+  ]
+}
