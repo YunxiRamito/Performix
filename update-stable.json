@@ -1,15 +1,15 @@
 {
   "schema": 1,
   "channel": "stable",
-  "version": "0.1.2",
-  "publishedAt": "2026-12-26T19:48:33Z",
-  "notes": "### 唤醒与窗口\n\n- 再按一次 Predator 唤醒键即可收起面板。置顶、失焦或快速连按时也能切换，收起途中可立即重新打开。\n- 风扇、调校和灯光页面可以展开编辑。切换显示器、缩放比例或任务栏位置时，面板会重新适配工作区。逐键灯光支持按键名选择。\n- 关于页可查看和复制诊断摘要，方便检查唤醒键、传感器和本机 MCP 的状态。\n\n### 风扇与性能模式\n\n- 风扇曲线支持逐点输入温度和占空比、撤销与重做、对照原曲线。切换档位或取消自动应用时，会取消尚未执行的延迟保存。\n- 修复前台应用绑定在自动和全速模式下失效的问题，处理休眠恢复后的过期转速反馈，降低调速误差。\n- 连续切换性能档位和插拔电源时保留最新选择。首页显示切换进度，成功后才记忆对应供电状态的偏好。\n\n### GPU 调校与本机 MCP\n\n- 编辑开关和实际 GPU 偏移分别显示。恢复默认值只影响指定档位，应用失败后重新读取驱动状态。\n- MCP 重置 GPU 偏移默认只处理当前档或指定档。清空全部档位需同时传入 `reset=true` 和 `all_modes=true`，且不指定档位。`apply_now=false` 只保存配置。",
+  "version": "0.1.3",
+  "publishedAt": "2026-12-26T19:57:43Z",
+  "notes": "### 更新与本机 MCP\n\n- 更新脚本保留运行中的 MCP 会话。旧客户端可以继续使用已加载的文件，新启动的客户端使用新版。\n- 如果 Windows 禁止移动正在使用的 MCP 文件，更新脚本会先尝试还原原文件，并在替换主程序前停止。\n- 从旧版本升级时，执行的仍是旧版更新脚本。建议先关闭使用 Performix MCP 的客户端。安装 0.1.3 后，后续更新将使用新脚本。\n\n本版包含 0.1.2 的唤醒键、窗口缩放、风扇曲线、性能模式和 GPU 调校改进。",
   "assets": [
     {
       "name": "Performix-win-x64.zip",
-      "url": "https://github.com/YunxiRamito/Performix/releases/download/v0.1.2/Performix-win-x64.zip",
-      "sizeBytes": 33848374,
-      "sha256": "c0883b0b1df63a065ea0e5dd85b914520ac17713a618ea2bb3487585ce947de5"
+      "url": "https://github.com/YunxiRamito/Performix/releases/download/v0.1.3/Performix-win-x64.zip",
+      "sizeBytes": 33849103,
+      "sha256": "1ffd33ae9f41d4ab86f675a4fcd14d90c4507ac00c24c22c5c8b04dd8294dd26"
     }
   ]
 }
