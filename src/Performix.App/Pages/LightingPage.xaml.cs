@@ -53,6 +53,7 @@ namespace Predex.WinUI.Pages
             InitializeComponent();
             Loaded += OnLoaded;
             Unloaded += OnUnloaded;
+            Loc.TrackPage(this, OnLanguageChanged);
         }
 
         /// <summary>Assigned by the shell right after construction (page contract).</summary>
@@ -88,8 +89,6 @@ namespace Predex.WinUI.Pages
             AppearanceService.ThemeChanged += OnAppearanceChanged;
             AppearanceService.AccentChanged -= OnAppearanceChanged;
             AppearanceService.AccentChanged += OnAppearanceChanged;
-            LocalizationService.LanguageChanged -= OnLanguageChanged;
-            LocalizationService.LanguageChanged += OnLanguageChanged;
             ActualThemeChanged -= OnActualThemeChanged;
             ActualThemeChanged += OnActualThemeChanged;
 
@@ -114,7 +113,6 @@ namespace Predex.WinUI.Pages
             _vmSubscription.Detach();
             AppearanceService.ThemeChanged -= OnAppearanceChanged;
             AppearanceService.AccentChanged -= OnAppearanceChanged;
-            LocalizationService.LanguageChanged -= OnLanguageChanged;
             ActualThemeChanged -= OnActualThemeChanged;
             if (_hidSubscribed)
             {
@@ -136,6 +134,11 @@ namespace Predex.WinUI.Pages
 
         private void OnLanguageChanged(object? sender, EventArgs e)
         {
+            // Refresh labels in place. Replacing the ItemsSource could change selection
+            // and commit an effect while the user is only changing language.
+            foreach (var option in ZonePresetOptions.Concat(HardwareEffectOptions)
+                         .Concat(SoftwareEffectOptions).Concat(CoverModeOptions).Concat(CoverPresetOptions))
+                option.RefreshLanguage();
             try { Bindings.Update(); } catch { }
         }
 
@@ -754,6 +757,17 @@ namespace Predex.WinUI.Pages
             if (DeviceList.SelectedItem is LightingDeviceInfo device) _vm.SelectedLightingDevice = device;
         }
 
+        private void KeyPicker_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_vm is null || sender is not ComboBox { SelectedItem: LightingLedEditor key } ||
+                ReferenceEquals(_vm.SelectedLightingKey, key)) return;
+            // The colour editor targets the selection collection before SelectedLightingKey.
+            // Choosing one name must not recolour a previous Ctrl/Shift selection.
+            _vm.SelectedLightingKeys.Clear();
+            _vm.SelectedLightingKeys.Add(key);
+            _vm.SelectedLightingKey = key;
+        }
+
         private void LedList_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
             if (_syncingUi || _vm is null) return;
@@ -875,88 +889,96 @@ namespace Predex.WinUI.Pages
         // ── Localised option tables (mirror the WPF ComboBoxItems) ──────────────
         public IReadOnlyList<LightingOption> ZonePresetOptions { get; } = new[]
         {
-            new LightingOption("Custom", Loc.T("Custom")),
-            new LightingOption("Predator", Loc.T("Predator")),
-            new LightingOption("Cyberpunk", Loc.T("Cyberpunk")),
-            new LightingOption("FireIce", Loc.T("Fire & Ice")),
-            new LightingOption("Matrix", Loc.T("Matrix")),
-            new LightingOption("Stealth", Loc.T("Stealth")),
-            new LightingOption("Sunset", Loc.T("Sunset")),
-            new LightingOption("Ocean", Loc.T("Ocean")),
-            new LightingOption("Ember", Loc.T("Ember")),
-            new LightingOption("Vaporwave", Loc.T("Vaporwave")),
-            new LightingOption("Sakura", Loc.T("Sakura")),
-            new LightingOption("Rainbow", Loc.T("Rainbow")),
-            new LightingOption("Toxic", Loc.T("Toxic")),
-            new LightingOption("Midnight", Loc.T("Midnight")),
-            new LightingOption("Dracula", Loc.T("Dracula")),
-            new LightingOption("NeonHaze", Loc.T("Neon Haze")),
-            new LightingOption("DeepSpace", Loc.T("Deep Space")),
-            new LightingOption("Inferno", Loc.T("Inferno")),
-            new LightingOption("CyberStorm", Loc.T("Cyber Storm")),
+            new LightingOption("Custom", "Custom"),
+            new LightingOption("Predator", "Predator"),
+            new LightingOption("Cyberpunk", "Cyberpunk"),
+            new LightingOption("FireIce", "Fire & Ice"),
+            new LightingOption("Matrix", "Matrix"),
+            new LightingOption("Stealth", "Stealth"),
+            new LightingOption("Sunset", "Sunset"),
+            new LightingOption("Ocean", "Ocean"),
+            new LightingOption("Ember", "Ember"),
+            new LightingOption("Vaporwave", "Vaporwave"),
+            new LightingOption("Sakura", "Sakura"),
+            new LightingOption("Rainbow", "Rainbow"),
+            new LightingOption("Toxic", "Toxic"),
+            new LightingOption("Midnight", "Midnight"),
+            new LightingOption("Dracula", "Dracula"),
+            new LightingOption("NeonHaze", "Neon Haze"),
+            new LightingOption("DeepSpace", "Deep Space"),
+            new LightingOption("Inferno", "Inferno"),
+            new LightingOption("CyberStorm", "Cyber Storm"),
         };
 
         /// <summary>The seven EC hardware animation patterns (WPF tags HW:1..HW:7).</summary>
         public IReadOnlyList<LightingOption> HardwareEffectOptions { get; } = new[]
         {
-            new LightingOption("HW:1", Loc.T("Breathing")),
-            new LightingOption("HW:2", Loc.T("Neon Wave")),
-            new LightingOption("HW:3", Loc.T("Color Wave")),
-            new LightingOption("HW:4", Loc.T("Ripple")),
-            new LightingOption("HW:5", Loc.T("Zoom")),
-            new LightingOption("HW:6", Loc.T("Snake")),
-            new LightingOption("HW:7", Loc.T("Disco")),
+            new LightingOption("HW:1", "Breathing"),
+            new LightingOption("HW:2", "Neon Wave"),
+            new LightingOption("HW:3", "Color Wave"),
+            new LightingOption("HW:4", "Ripple"),
+            new LightingOption("HW:5", "Zoom"),
+            new LightingOption("HW:6", "Snake"),
+            new LightingOption("HW:7", "Disco"),
         };
 
         /// <summary>Software animation engine effects (WPF tags DYN:&lt;CustomEffectMode&gt;).</summary>
         public IReadOnlyList<LightingOption> SoftwareEffectOptions { get; } = new[]
         {
-            new LightingOption("DYN:RainbowCycle", Loc.T("Rainbow Cycle")),
-            new LightingOption("DYN:PoliceStrobe", Loc.T("Police Strobe")),
-            new LightingOption("DYN:FireEmber", Loc.T("Fire Ember")),
-            new LightingOption("DYN:MatrixCascade", Loc.T("Matrix Cascade")),
-            new LightingOption("DYN:CylonScanner", Loc.T("Cylon Scanner")),
-            new LightingOption("DYN:AuroraDrift", Loc.T("Aurora Drift")),
-            new LightingOption("DYN:Heartbeat", Loc.T("Heartbeat")),
-            new LightingOption("DYN:LightningStorm", Loc.T("Lightning Storm")),
-            new LightingOption("DYN:Starlight", Loc.T("Starlight")),
-            new LightingOption("DYN:NeonPulse", Loc.T("Neon Pulse")),
-            new LightingOption("DYN:PlasmaOrb", Loc.T("Plasma Orb")),
-            new LightingOption("DYN:GlitchStorm", Loc.T("Glitch Storm")),
-            new LightingOption("DYN:BioHazard", Loc.T("Bio Hazard")),
-            new LightingOption("DYN:SolarFlare", Loc.T("Solar Flare")),
+            new LightingOption("DYN:RainbowCycle", "Rainbow Cycle"),
+            new LightingOption("DYN:PoliceStrobe", "Police Strobe"),
+            new LightingOption("DYN:FireEmber", "Fire Ember"),
+            new LightingOption("DYN:MatrixCascade", "Matrix Cascade"),
+            new LightingOption("DYN:CylonScanner", "Cylon Scanner"),
+            new LightingOption("DYN:AuroraDrift", "Aurora Drift"),
+            new LightingOption("DYN:Heartbeat", "Heartbeat"),
+            new LightingOption("DYN:LightningStorm", "Lightning Storm"),
+            new LightingOption("DYN:Starlight", "Starlight"),
+            new LightingOption("DYN:NeonPulse", "Neon Pulse"),
+            new LightingOption("DYN:PlasmaOrb", "Plasma Orb"),
+            new LightingOption("DYN:GlitchStorm", "Glitch Storm"),
+            new LightingOption("DYN:BioHazard", "Bio Hazard"),
+            new LightingOption("DYN:SolarFlare", "Solar Flare"),
         };
 
         public IReadOnlyList<LightingOption> CoverModeOptions { get; } = new[]
         {
-            new LightingOption("1", Loc.T("Static")),
-            new LightingOption("2", Loc.T("Breathing")),
-            new LightingOption("3", Loc.T("Neon")),
+            new LightingOption("1", "Static"),
+            new LightingOption("2", "Breathing"),
+            new LightingOption("3", "Neon"),
         };
 
         public IReadOnlyList<LightingOption> CoverPresetOptions { get; } = new[]
         {
-            new LightingOption("Custom", Loc.T("Custom")),
-            new LightingOption("Predator", Loc.T("Predator")),
-            new LightingOption("Fire", Loc.T("Hellfire Red")),
-            new LightingOption("Amber", Loc.T("Tactical Amber")),
-            new LightingOption("Neon", Loc.T("Cyber Neon")),
-            new LightingOption("Matrix", Loc.T("Matrix Green")),
-            new LightingOption("White", Loc.T("Arctic White")),
-            new LightingOption("Purple", Loc.T("Deep Violet")),
-            new LightingOption("Sunset", Loc.T("Sunset Orange")),
-            new LightingOption("Ocean", Loc.T("Ocean Blue")),
-            new LightingOption("Sakura", Loc.T("Sakura Pink")),
-            new LightingOption("Toxic", Loc.T("Toxic Lime")),
-            new LightingOption("Lava", Loc.T("Lava Orange")),
-            new LightingOption("Midnight", Loc.T("Midnight Indigo")),
-            new LightingOption("Ice", Loc.T("Ice Blue")),
-            new LightingOption("Vapor", Loc.T("Vaporwave Pink")),
+            new LightingOption("Custom", "Custom"),
+            new LightingOption("Predator", "Predator"),
+            new LightingOption("Fire", "Hellfire Red"),
+            new LightingOption("Amber", "Tactical Amber"),
+            new LightingOption("Neon", "Cyber Neon"),
+            new LightingOption("Matrix", "Matrix Green"),
+            new LightingOption("White", "Arctic White"),
+            new LightingOption("Purple", "Deep Violet"),
+            new LightingOption("Sunset", "Sunset Orange"),
+            new LightingOption("Ocean", "Ocean Blue"),
+            new LightingOption("Sakura", "Sakura Pink"),
+            new LightingOption("Toxic", "Toxic Lime"),
+            new LightingOption("Lava", "Lava Orange"),
+            new LightingOption("Midnight", "Midnight Indigo"),
+            new LightingOption("Ice", "Ice Blue"),
+            new LightingOption("Vapor", "Vaporwave Pink"),
         };
     }
 
     /// <summary>One ComboBox row: stable tag sent to the ViewModel + localised label.</summary>
-    public sealed record LightingOption(string Tag, string DisplayName);
+    public sealed partial class LightingOption(string tag, string source) : INotifyPropertyChanged
+    {
+        public string Tag { get; } = tag;
+        public string DisplayName => Loc.T(source);
+        public event PropertyChangedEventHandler? PropertyChanged;
+
+        internal void RefreshLanguage()
+            => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(DisplayName)));
+    }
 
     /// <summary>
     /// x:Bind helpers (WINUI3-MIGRATION.md §3.9: "HexRgbColorConverter -> static functions",

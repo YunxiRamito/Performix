@@ -17,6 +17,7 @@ public static class CpuClockMonitor
     private const int MaxPlausibleMhz = 9000;
     private const string PdhPerformanceCounterPath = @"\Processor Information(_Total)\% Processor Performance";
     private const uint PdhFmtDouble = 0x00000200;
+    private const uint PdhFmtNoCap100 = 0x00008000;
     private const uint PdhCStatusValidData = 0x00000000;
     private const uint PdhCStatusNewData = 0x00000001;
     private const uint PdhInvalidHandle = 0xC0000BBC;
@@ -103,17 +104,22 @@ public static class CpuClockMonitor
     /// Reads the current CPU frequency in MHz without requiring a kernel driver,
     /// or returns <c>null</c> if no plausible frequency can be obtained.
     /// </summary>
-    public static int? ReadCurrentFrequencyMhz()
+    public static int? ReadCurrentFrequencyMhz() => ReadClockSnapshot().PerformanceMhz;
+
+    /// <summary>Only the performance counter measures active frequency. The power
+    /// information fallback may report nominal MHz even while turbo is active.</summary>
+    public static CpuClockSnapshot ReadClockSnapshot()
     {
         lock (SyncLock)
         {
             int? pdhMhz = TryReadPdhFrequencyMhzLocked();
-            if (pdhMhz.HasValue)
-                return pdhMhz;
-
-            return TryReadPowerInfoCurrentMhzLocked();
+            return CreateSnapshot(pdhMhz, pdhMhz.HasValue ? null : TryReadPowerInfoCurrentMhzLocked());
         }
     }
+
+    internal static CpuClockSnapshot CreateSnapshot(int? pdhMhz, int? powerInfoMhz) =>
+        new(PerformanceMhz: pdhMhz ?? powerInfoMhz, EfficiencyMhz: null,
+            ActiveMhz: pdhMhz, EffectiveMhz: null);
 
     private static int? TryReadPdhFrequencyMhzLocked()
     {
@@ -162,7 +168,8 @@ public static class CpuClockMonitor
                 return null;
             }
 
-            uint fmtRc = PdhGetFormattedCounterValue(_counterHandle, PdhFmtDouble, out _, out PDH_FMT_COUNTERVALUE value);
+            uint fmtRc = PdhGetFormattedCounterValue(_counterHandle, PdhFmtDouble | PdhFmtNoCap100,
+                out _, out PDH_FMT_COUNTERVALUE value);
             if (fmtRc == PdhInvalidHandle)
             {
                 ClosePdhQueryLocked();

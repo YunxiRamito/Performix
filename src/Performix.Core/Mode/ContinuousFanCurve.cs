@@ -35,6 +35,11 @@ public sealed class ContinuousFanCurve
     private long _lastTrimMs;
     private int _cpuTrim;
     private int _gpuTrim;
+    private (int Cpu, int Gpu)? _pending;
+    private double _cpuVelocity, _gpuVelocity;
+    private long _sampleMs;
+    public const int RampTickMs = 250;
+    public bool IsRamping => _pending.HasValue;
 
     public void Reset()
     {
@@ -44,6 +49,8 @@ public sealed class ContinuousFanCurve
         _cpuTrim = _gpuTrim = 0;
         _lastTrimMs = 0;
         _lastMs = null;
+        _pending = null;
+        _cpuVelocity = _gpuVelocity = 0;
     }
 
     /// <summary>Carry over the last successful commands, never the old profile's targets or trim.</summary>
@@ -81,13 +88,17 @@ public sealed class ContinuousFanCurve
     public (int CpuDuty, int GpuDuty) Evaluate(int cpuTemp, int gpuTemp, long nowMs,
         int? cpuRpm = null, int? gpuRpm = null, bool closedLoopEnabled = false, int closedLoopTrimPercent = 15)
     {
+        var target = Targets(cpuTemp, gpuTemp, nowMs, cpuRpm, gpuRpm, closedLoopEnabled, closedLoopTrimPercent);
+        return Advance(target, nowMs, interpolate: false);
+    }
+
+    private (int Cpu, int Gpu) Targets(int cpuTemp, int gpuTemp, long nowMs,
+        int? cpuRpm, int? gpuRpm, bool closedLoopEnabled, int closedLoopTrimPercent)
+    {
         int targetCpu = UpdateTarget(ref _cpuTarget, ref _lastCpuTemp, cpuTemp, CpuCurve, gpu: false);
         int targetGpu = gpuTemp > 0
             ? UpdateTarget(ref _gpuTarget, ref _lastGpuTemp, gpuTemp, GpuCurve, gpu: true)
             : 0;
-
-        // A stalled sensor must not accumulate several seconds of catch-up in one EC write.
-        double seconds = _lastMs is long last ? Math.Clamp((nowMs - last) / 1000.0, 0, 1.5) : 0;
 
         // Same closed-loop rule as the staged scheduler: ±trim %, at most once per second, open
         // loop when RPM is unavailable.
@@ -111,10 +122,30 @@ public sealed class ContinuousFanCurve
         else if (!closedLoopEnabled) _cpuTrim = _gpuTrim = 0;
 
         // Trim changes the target, so it cannot bypass ramp limits.
-        _cpuDuty = Step(_cpuDuty, targetCpu + _cpuTrim, seconds);
-        _gpuDuty = Step(_gpuDuty, targetGpu + _gpuTrim, seconds);
+        return (Math.Clamp(targetCpu + _cpuTrim, 0, 100), Math.Clamp(targetGpu + _gpuTrim, 0, 100));
+    }
+
+    private (int CpuDuty, int GpuDuty) Advance((int Cpu, int Gpu) target, long nowMs, bool interpolate)
+    {
+        double seconds = _lastMs is long last ? Math.Clamp((nowMs - last) / 1000.0, 0, 1.5) : 0;
+        // Bound catch-up after a late sample or a slow EC call, even at high configured rates.
+        _cpuDuty = Step(_cpuDuty, target.Cpu, seconds, interpolate, ref _cpuVelocity);
+        _gpuDuty = Step(_gpuDuty, target.Gpu, seconds, interpolate, ref _gpuVelocity);
+        _pending = interpolate && (_cpuDuty != target.Cpu || _gpuDuty != target.Gpu) ? target : null;
         _lastMs = nowMs;
         return (ToDuty(_cpuDuty.Value), ToDuty(_gpuDuty.Value));
+    }
+
+    /// <summary>Interpolate between sensor samples. Never reuse stale temperatures or repeat RPM feedback.</summary>
+    public (int CpuDuty, int GpuDuty)? ContinueRamp(long nowMs)
+    {
+        if (_pending is not { } target || nowMs - _sampleMs >= 3000)
+        {
+            _pending = null;
+            _cpuVelocity = _gpuVelocity = 0;
+            return null;
+        }
+        return Advance(target, nowMs, interpolate: true);
     }
 
     /// <summary>Apply firmware-facing safety overrides and ramp back from the actual boosted duty.</summary>
@@ -127,12 +158,19 @@ public sealed class ContinuousFanCurve
             return (100, 100);
         }
 
-        Evaluate(cpuTemp, gpuTemp, nowMs, cpuRpm, gpuRpm, scheduler.ClosedLoopEnabled, scheduler.ClosedLoopTrimPercent);
+        _sampleMs = nowMs;
+        var target = Targets(cpuTemp, gpuTemp, nowMs, cpuRpm, gpuRpm, scheduler.ClosedLoopEnabled, scheduler.ClosedLoopTrimPercent);
         if (cpuTemp >= FanScheduler.HighTempFloorCelsius)
-            _cpuDuty = Math.Max(_cpuDuty ?? 0, FanScheduler.HighTempMinDutyPercent);
+        {
+            target.Cpu = Math.Max(target.Cpu, FanScheduler.HighTempMinDutyPercent);
+            _cpuDuty = Math.Max(_cpuDuty ?? target.Cpu, FanScheduler.HighTempMinDutyPercent);
+        }
         if (gpuTemp >= FanScheduler.HighTempFloorCelsius)
-            _gpuDuty = Math.Max(_gpuDuty ?? 0, FanScheduler.HighTempMinDutyPercent);
-        return (ToDuty(_cpuDuty!.Value), ToDuty(_gpuDuty!.Value));
+        {
+            target.Gpu = Math.Max(target.Gpu, FanScheduler.HighTempMinDutyPercent);
+            _gpuDuty = Math.Max(_gpuDuty ?? target.Gpu, FanScheduler.HighTempMinDutyPercent);
+        }
+        return Advance(target, nowMs, interpolate: true);
     }
 
     private static int ToDuty(double duty) => (int)Math.Round(duty, MidpointRounding.AwayFromZero);
@@ -148,13 +186,29 @@ public sealed class ContinuousFanCurve
         return target.Value;
     }
 
-    private double Step(double? current, int target, double seconds)
+    private double Step(double? current, int target, double seconds, bool interpolate, ref double velocity)
     {
-        target = Math.Clamp(target, 0, 100);
-        if (current is not double duty) return target;
-        double maxUp = Math.Clamp(RampUpPercentPerSecond, 1, 50) * seconds;
-        double maxDown = Math.Clamp(RampDownPercentPerSecond, 1, 50) * seconds;
-        return Math.Clamp(target, duty - maxDown, duty + maxUp);
+        if (current is not double duty || ToDuty(duty) == target)
+        {
+            velocity = 0;
+            return target;
+        }
+        double delta = target - duty;
+        double rate = Math.Clamp(delta > 0 ? RampUpPercentPerSecond : RampDownPercentPerSecond, 1, 50);
+        if (!interpolate) return duty + Math.Clamp(delta, -rate * seconds, rate * seconds);
+
+        // S-shaped response to a step. Accelerate from rest, cruise at the user's limit,
+        // then taper speed with remaining distance. A moving target in the same direction
+        // retains velocity; a reversal never continues driving away from the new target.
+        double dt = Math.Min(seconds, 0.5);
+        if (delta * velocity < 0) velocity = 0;
+        double accelerated = Math.Min(rate, Math.Abs(velocity) + rate * dt / 1.5);
+        double speed = Math.Min(accelerated, Math.Abs(delta) / 0.85);
+        velocity = Math.CopySign(speed, delta);
+        double next = duty + Math.Clamp(velocity * dt, -4, 4);
+        if (ToDuty(next) != target) return next;
+        velocity = 0;
+        return target;
     }
 }
 

@@ -4,6 +4,7 @@
 // these tests pin down.
 
 using System;
+using System.Runtime.InteropServices;
 using PreySense.Frontend.Services;
 
 namespace PreySense.Tests;
@@ -12,6 +13,41 @@ namespace PreySense.Tests;
 public class DeviceChangeRouterTests
 {
     private const int DbtDevtypVolume = 0x00000002;
+
+    [TestMethod]
+    public void Broadcast_OnlyReadsAnArrivalOrRemovalHeader()
+    {
+        IntPtr header = Marshal.AllocHGlobal(12);
+        try
+        {
+            Marshal.WriteInt32(header, 12);
+            Marshal.WriteInt32(header, 4, DeviceChangeRouter.DbtDevtypDeviceInterface);
+            Assert.IsTrue(DeviceChangeRouter.IsHidBroadcast(
+                DeviceChangeRouter.WmDeviceChange, DeviceChangeRouter.DbtDeviceArrival, header));
+            Assert.IsTrue(DeviceChangeRouter.IsHidBroadcast(
+                DeviceChangeRouter.WmDeviceChange, DeviceChangeRouter.DbtDeviceRemoveComplete, header));
+            Assert.IsFalse(DeviceChangeRouter.IsHidBroadcast(DeviceChangeRouter.WmDeviceChange, 7, header));
+            Assert.IsFalse(DeviceChangeRouter.IsHidBroadcast(0x400, DeviceChangeRouter.DbtDeviceArrival, header));
+            Marshal.WriteInt32(header, 4, DbtDevtypVolume);
+            Assert.IsFalse(DeviceChangeRouter.IsHidBroadcast(
+                DeviceChangeRouter.WmDeviceChange, DeviceChangeRouter.DbtDeviceArrival, header));
+        }
+        finally { Marshal.FreeHGlobal(header); }
+    }
+
+    [TestMethod]
+    public void Broadcast_ShortHeaderIsIgnored()
+    {
+        IntPtr header = Marshal.AllocHGlobal(12);
+        try
+        {
+            Marshal.WriteInt32(header, 8);
+            Marshal.WriteInt32(header, 4, DeviceChangeRouter.DbtDevtypDeviceInterface);
+            Assert.IsFalse(DeviceChangeRouter.IsHidBroadcast(
+                DeviceChangeRouter.WmDeviceChange, DeviceChangeRouter.DbtDeviceArrival, header));
+        }
+        finally { Marshal.FreeHGlobal(header); }
+    }
 
     [TestMethod]
     public void HidArrival_NotifiesTheHub()

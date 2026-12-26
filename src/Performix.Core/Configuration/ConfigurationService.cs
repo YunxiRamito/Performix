@@ -127,7 +127,7 @@ namespace PreySense.Core.Configuration
 
                     if (File.Exists(_configFilePath))
                     {
-                        File.Replace(tempFile, _configFilePath, null);
+                        ReplaceConfigFile(tempFile, _configFilePath, File.Replace);
                     }
                     else
                     {
@@ -143,6 +143,28 @@ namespace PreySense.Core.Configuration
                     {
                         try { File.Delete(tempFile); } catch { }
                     }
+                }
+            }
+        }
+
+        // A short-lived Windows reader (e.g. a file watcher) can deny delete sharing
+        // during ReplaceFile. Only retry when both files are still in place. Other
+        // failures must leave the in-memory snapshot unchanged and reach the caller.
+        internal static void ReplaceConfigFile(string source, string target, Action<string, string, string?> replace)
+        {
+            for (int attempt = 0; ; attempt++)
+            {
+                try
+                {
+                    replace(source, target, null);
+                    return;
+                }
+                catch (IOException ex) when (attempt < 3 &&
+                    ex.HResult is unchecked((int)0x80070020) or unchecked((int)0x80070021) or unchecked((int)0x80070497) &&
+                    File.Exists(source) && File.Exists(target))
+                {
+                    // ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION, ERROR_UNABLE_TO_REMOVE_REPLACED
+                    System.Threading.Thread.Sleep(5 << attempt);
                 }
             }
         }

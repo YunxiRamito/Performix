@@ -67,6 +67,77 @@ public class SharedTelemetryDemandTests
     }
 
     [TestMethod]
+    public void ForegroundWatchKeepsOnlyTheHeartbeatAliveUntilTheLastBindingIsRemoved()
+    {
+        TelemetryCoordinator.Reset();
+        try
+        {
+            int heartbeats = 0, samples = 0;
+            TelemetryCoordinator.Heartbeat += () => heartbeats++;
+            TelemetryCoordinator.ConfigureMetricSampler((_, _) => { samples++; return TelemetrySnapshot.Empty; });
+            TelemetryCoordinator.SetFanDemand(false, false, true);
+            Assert.IsTrue(TimerRunning());
+            TelemetryCoordinator.RunMasterCycle();
+            Assert.AreEqual(1, heartbeats);
+            Assert.AreEqual(0, samples);
+            TelemetryCoordinator.SetFanDemand(false, false, false);
+            Assert.IsFalse(TimerRunning());
+        }
+        finally { TelemetryCoordinator.Reset(); }
+    }
+
+    [TestMethod]
+    public void FanOnlyPollReplacesRpmWithNewFeedbackAndDoesNotReplayOldOrMissingValues()
+    {
+        TelemetryCoordinator.Reset();
+        try
+        {
+            long now = 1;
+            long sampleTime = now;
+            int? cpuRpm = 3500, gpuRpm = 3600;
+            var delivered = new List<TelemetrySnapshot>();
+            TelemetryCoordinator.SnapshotAvailable += delivered.Add;
+            TelemetryCoordinator.ConfigureMetricSampler((metrics, fanOnly) => TelemetrySnapshot.Empty with
+            {
+                IsValid = true, IsFanOnly = fanOnly, CpuTemp = 64, GpuTemp = 52,
+                TimestampTicks = fanOnly ? 0 : sampleTime, ThermalTimestampTicks = sampleTime,
+                CpuRpm = metrics.HasFlag(TelemetryMetrics.CpuFanRpm) ? cpuRpm : null,
+                GpuRpm = metrics.HasFlag(TelemetryMetrics.GpuFanRpm) ? gpuRpm : null
+            }, () => now);
+
+            TelemetryCoordinator.SetDemand(TelemetryDemand.MainWindow, true);
+            TelemetryCoordinator.Poll();
+            Assert.AreEqual(3500, delivered.Last().CpuRpm);
+            TelemetryCoordinator.SetDemand(TelemetryDemand.MainWindow, false);
+            TelemetryCoordinator.SetFanDemand(true, false, false);
+            sampleTime = now += Stopwatch.Frequency;
+            TelemetryCoordinator.Poll();
+            Assert.IsNull(delivered.Last().CpuRpm, "A temperature-only sample cannot reuse RPM from the UI.");
+            Assert.IsNull(delivered.Last().GpuRpm);
+
+            TelemetryCoordinator.SetFanDemand(true, true, false);
+            cpuRpm = 4100;
+            sampleTime = now += Stopwatch.Frequency;
+            TelemetryCoordinator.Poll();
+            Assert.AreEqual(4100, delivered.Last().CpuRpm);
+            Assert.AreEqual(3600, delivered.Last().GpuRpm);
+            Assert.AreEqual(1L, delivered.Last().TimestampTicks);
+
+            gpuRpm = null;
+            sampleTime = now += 5 * Stopwatch.Frequency;
+            TelemetryCoordinator.Poll();
+            Assert.AreEqual(0L, TelemetryCoordinator.CurrentSnapshot.TimestampTicks);
+            Assert.AreEqual(4100, TelemetryCoordinator.CurrentSnapshot.CpuRpm);
+            Assert.IsNull(delivered.Last().GpuRpm, "One failed channel must not keep the previous reading.");
+            now += 5 * Stopwatch.Frequency;
+            Assert.IsNull(TelemetryCoordinator.CurrentSnapshot.CpuRpm, "RPM must expire even without a UI timestamp.");
+            TelemetryCoordinator.Poll();
+            Assert.IsNull(delivered.Last().CpuRpm, "A delayed sample must not drive closed-loop correction.");
+        }
+        finally { TelemetryCoordinator.Reset(); }
+    }
+
+    [TestMethod]
     public void FpsOnlyUsesTheSharedSnapshotWithoutCallingAnyHardwareSampler()
     {
         TelemetryCoordinator.Reset();

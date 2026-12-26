@@ -140,7 +140,8 @@ public partial class MainViewModel
         return new(true, "Applied and read back successfully.");
     }
 
-    internal DriverTuningResult ApplySavedDriverTuning(byte mode)
+    internal DriverTuningResult ApplySavedDriverTuning(byte mode, bool allowGpuClockReplay = true,
+        bool allowDriverWrites = true)
     {
         var tuning = (TuningConfigurationReader?.Invoke() ?? TuningStore.GetSnapshot()).Tuning;
         var profile = mode switch
@@ -148,20 +149,25 @@ public partial class MainViewModel
             0 => tuning.Quiet, 1 => tuning.Balanced, 4 => tuning.Performance,
             5 => tuning.Turbo, 6 => tuning.Eco, _ => throw new ArgumentOutOfRangeException(nameof(mode))
         };
-        int? prochot = tuning.ApplyProchotOffset && !IsProchotOffsetLocked ? tuning.ProchotOffsetCelsius : null;
-        bool applyGpu = profile.ApplyGpuLimits && IsGpuProfileTuningAvailable;
-        if (profile.ApplyGpuClockOffsets && !profile.HasGpuClockValues)
+        // Clock offsets and driver-backed limits have independent replay permissions.
+        // Startup/resume must never write saved offsets, even with the driver enabled.
+        int? prochot = allowDriverWrites && tuning.ApplyProchotOffset && !IsProchotOffsetLocked
+            ? tuning.ProchotOffsetCelsius : null;
+        bool applyCpu = allowDriverWrites && profile.ApplyCpuLimits;
+        bool applyGpu = allowDriverWrites && profile.ApplyGpuLimits && IsGpuProfileTuningAvailable;
+        bool applyClocks = allowGpuClockReplay && profile.ApplyGpuClockOffsets;
+        if (applyClocks && !profile.HasGpuClockValues)
             return new(false, "Set GPU core and memory offsets before applying.");
         DriverTuningResult ApplyProfile(DriverTuningRequest request) => ExecuteRequestedTuning(request,
-            profile.ApplyGpuClockOffsets, profile.HasGpuClockValues
+            applyClocks, applyClocks
                 ? new(profile.GpuCoreClockOffsetMhz!.Value, profile.GpuMemoryClockOffsetMhz!.Value) : null);
-        if (!profile.ApplyCpuLimits && !applyGpu)
+        if (!applyCpu && !applyGpu)
         {
             if (!_hw.SetPowerMode(mode))
                 return new(false, "Could not switch Acer mode.");
             return ApplyProfile(new(mode, 0, 0, 0, new(0, 0, 0), prochot, false, false));
         }
-        if (!profile.HasValues)
+        if ((applyCpu && !profile.HasCpuLimitValues) || (applyGpu && !profile.HasGpuLimitValues))
             return _hw.SetPowerMode(mode) ? new(true, "Acer mode selected.")
                 : new(false, "Could not switch Acer mode.");
         // GPU apply switches Acer mode itself; CPU/PROCHOT-only restores must switch first.
@@ -170,7 +176,7 @@ public partial class MainViewModel
         return ApplyProfile(new(mode,
             profile.CpuPl1Watts ?? 0, profile.CpuPl2Watts ?? 0, profile.TauSeconds ?? 0,
             new(profile.GpuDeltaWatts ?? 0, profile.GpuDynamicBoostWatts ?? 0, profile.PlatformPowerOffsetWatts ?? 0),
-            prochot, profile.ApplyCpuLimits, applyGpu));
+            prochot, applyCpu, applyGpu));
     }
 
     /// <summary>True when the mode has saved GPU clock offsets that can be applied without the kernel driver.</summary>
@@ -189,11 +195,9 @@ public partial class MainViewModel
     {
         try
         {
-            if (IsHardwareTuningEnabled) return ApplySavedDriverTuning(mode);
-            // GPU clock offsets do not need the kernel driver, so a mode with saved offsets still
-            // goes through the tuning path (it applies the offsets and switches the Acer mode).
-            // Session restore passes allowGpuClockReplay:false so startup never replays offsets.
-            if (allowGpuClockReplay && HasSavedGpuClockOffsets(mode)) return ApplySavedDriverTuning(mode);
+            bool driverEnabled = IsHardwareTuningEnabled;
+            if (driverEnabled || (allowGpuClockReplay && HasSavedGpuClockOffsets(mode)))
+                return ApplySavedDriverTuning(mode, allowGpuClockReplay, allowDriverWrites: driverEnabled);
             return _hw.SetPowerMode(mode) ? new(true, "Acer mode restored.")
                 : new(false, "Could not switch Acer mode.");
         }
@@ -298,15 +302,23 @@ public partial class MainViewModel
             }
             catch (Exception ex) { DiagnosticMessage = $"Could not save tuning: {ex.Message}"; return false; }
         }
+        bool requireCurrentMode = gpuClockOnly && mode == ActivePowerMode;
         CancelPendingModeSwitch();
         if (!await TryEnterModeSwitchGateAsync())
         {
             DiagnosticMessage = "Tuning stays off — PreySense is shutting down.";
             return false;
         }
+        bool refreshClocks = false;
         IsBusy = true;
         try
         {
+            if (requireCurrentMode && mode != ActivePowerMode)
+            {
+                DiagnosticMessage = "The active power mode changed. Try again.";
+                return false;
+            }
+            refreshClocks = applyGpuClockOffsets;
             AppLogger.Log($"[Tuning] Apply mode=0x{mode:X2} CPU={(applyCpuLimits ? $"{pl1}/{pl2}/τ{tau}" : "off")} GPU={(applyGpuLimits ? $"Δ{offsets.DeltaWatts}/DB{offsets.DynamicBoostWatts}/CP{offsets.PlatformOffsetWatts}" : "off")}");
             var applied = await Task.Run(() => ExecuteRequestedTuning(new(mode, pl1, pl2, tau, offsets,
                 applyProchotOffset ? prochotOffsetCelsius : null, applyCpuLimits, applyGpuLimits, restoreMsrToStaticFloor),
@@ -327,8 +339,6 @@ public partial class MainViewModel
                     var profile = mode switch { 0 => cfg.Tuning.Quiet, 1 => cfg.Tuning.Balanced,
                         4 => cfg.Tuning.Performance, 5 => cfg.Tuning.Turbo, 6 => cfg.Tuning.Eco,
                         _ => throw new ArgumentOutOfRangeException(nameof(mode)) };
-                    profile.ApplyCpuLimits = saveCpu;
-                    profile.ApplyGpuLimits = saveGpu;
                     profile.ApplyGpuClockOffsets = persistApplySwitches && applyGpuClockOffsets;
                     if (applyGpuClockOffsets)
                     {
@@ -337,6 +347,8 @@ public partial class MainViewModel
                     }
                     if (!gpuClockOnly)
                     {
+                        profile.ApplyCpuLimits = saveCpu;
+                        profile.ApplyGpuLimits = saveGpu;
                         profile.CpuPl1Watts = pl1; profile.CpuPl2Watts = pl2; profile.TauSeconds = tau;
                         cfg.Tuning.ProchotOffsetCelsius = prochotOffsetCelsius;
                         cfg.Tuning.ApplyProchotOffset = saveProchot;
@@ -365,6 +377,13 @@ public partial class MainViewModel
             try { ActivePowerMode = await Task.Run(() => _hw.CurrentPowerMode); UpdateModeName(ActivePowerMode); NotifyModeSelectionsChanged(); } catch { }
             return false;
         }
-        finally { IsBusy = false; ExitModeSwitchGate(); }
+        finally
+        {
+            IsBusy = false;
+            ExitModeSwitchGate();
+            // Drivers can partially accept a write and then fail verification. Never keep
+            // displaying a pre-write snapshot after a rejected apply or a failed save.
+            if (refreshClocks && !_disposed) await RefreshGpuClockTuningAsync();
+        }
     }
 }

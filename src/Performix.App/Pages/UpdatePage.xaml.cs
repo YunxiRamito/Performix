@@ -67,6 +67,7 @@ namespace Predex.WinUI.Pages
             _queue = DispatcherQueue;
             Loaded += OnLoaded;
             Unloaded += OnUnloaded;
+            Loc.TrackPage(this, OnLanguageChanged);
         }
 
         /// <summary>Shell page contract (SHELL-CONTRACT §3). The page needs no property from it.</summary>
@@ -91,8 +92,6 @@ namespace Predex.WinUI.Pages
         // ── Lifetime ─────────────────────────────────────────────────────────────
         private void OnLoaded(object sender, RoutedEventArgs e)
         {
-            LocalizationService.LanguageChanged -= OnLanguageChanged;
-            LocalizationService.LanguageChanged += OnLanguageChanged;
 
             UpdateSession.Changed -= OnSessionChanged;
             UpdateSession.Changed += OnSessionChanged;
@@ -102,7 +101,6 @@ namespace Predex.WinUI.Pages
 
         private void OnUnloaded(object sender, RoutedEventArgs e)
         {
-            LocalizationService.LanguageChanged -= OnLanguageChanged;
             UpdateSession.Changed -= OnSessionChanged;
         }
 

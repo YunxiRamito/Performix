@@ -99,6 +99,7 @@ namespace Predex.WinUI.Pages
             InitializeComponent();
             Loaded += OnLoaded;
             Unloaded += OnUnloaded;
+            Loc.TrackPage(this, OnLanguageChanged);
             try
             {
                 LoadSettings();
@@ -124,15 +125,12 @@ namespace Predex.WinUI.Pages
 
         private void OnLoaded(object sender, RoutedEventArgs e)
         {
-            LocalizationService.LanguageChanged -= OnLanguageChanged;
-            LocalizationService.LanguageChanged += OnLanguageChanged;
             ActualThemeChanged -= OnActualThemeChanged;
             ActualThemeChanged += OnActualThemeChanged;
         }
 
         private void OnUnloaded(object sender, RoutedEventArgs e)
         {
-            LocalizationService.LanguageChanged -= OnLanguageChanged;
             ActualThemeChanged -= OnActualThemeChanged;
         }
 

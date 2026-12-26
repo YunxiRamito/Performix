@@ -70,6 +70,7 @@
       fans-page re-subscription bug is testable without a WinUI host.
     -->
     <Compile Include="..\..\src\Performix.App\Services\PropertyChangedSubscription.cs" Link="Pages\PropertyChangedSubscription.cs" />
+    <Compile Include="..\..\src\Performix.App\Controls\FanCurveEditHistory.cs" Link="Pages\FanCurveEditHistory.cs" />
 
     <!--
       Shell animation guards + WM_DEVICECHANGE decoding. Both are pure (no WinUI, no HWND, no
@@ -78,6 +79,7 @@
       and tested directly instead of being duplicated in a test double.
     -->
     <Compile Include="..\..\src\Performix.App\Shell\ShellAnimationGuards.cs" Link="Shell\ShellAnimationGuards.cs" />
+    <Compile Include="..\..\src\Performix.App\Shell\ShellWindowPlacement.cs" Link="Shell\ShellWindowPlacement.cs" />
     <Compile Include="..\..\src\Performix.App\Shell\BrandMarkTint.cs" Link="Shell\BrandMarkTint.cs" />
     <Compile Include="..\..\src\Performix.App\Services\DeviceChangeRouter.cs" Link="Services\DeviceChangeRouter.cs" />
 

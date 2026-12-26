@@ -14,8 +14,7 @@
 //     so kills the *next* round's timer, then writes its own half-way height
 //     (ShellWindow.AnimateWindowSize).
 //
-// Threading: the UI dispatcher serialises the actual work, but ShowAndActivate may be entered
-// from the cross-process show thread, so the fields are touched with Interlocked/Volatile.
+// The UI dispatcher serialises shell visibility decisions and animation callbacks.
 
 using System.Threading;
 
@@ -28,19 +27,32 @@ namespace Predex.WinUI.Shell
     public sealed class HideCompletionGate
     {
         private long _generation;
+        private long _pending;
+
+        // Windows keeps the HWND visible until the exit animation completes. During that
+        // interval another toggle should reverse the hide, regardless of keyboard focus.
+        public bool IsPending => _pending != 0;
+        public bool ShouldShowOnToggle(bool windowVisible) => !windowVisible || IsPending;
 
         /// <summary>Starts a hide; the completion callback must present the returned token.</summary>
-        public long Arm() => Interlocked.Increment(ref _generation);
+        public long Arm() => _pending = ++_generation;
 
         /// <summary>
         /// Makes every outstanding completion callback stale. Called before the window is shown
         /// again: the show owns the window from that point, so a hide that is still playing its
         /// 160 ms must not hide it or drop the page tree afterwards.
         /// </summary>
-        public void CancelPending() => Interlocked.Increment(ref _generation);
+        public void CancelPending() => _pending = 0;
 
         /// <summary>True when <paramref name="token"/> is still the newest, un-cancelled hide.</summary>
-        public bool IsArmed(long token) => Interlocked.Read(ref _generation) == token;
+        public bool IsArmed(long token) => token != 0 && _pending == token;
+
+        public bool TryComplete(long token)
+        {
+            if (!IsArmed(token)) return false;
+            _pending = 0;
+            return true;
+        }
     }
 
     /// <summary>

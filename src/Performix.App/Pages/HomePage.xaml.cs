@@ -41,6 +41,8 @@ namespace Predex.WinUI.Pages
         {
             _dispatcher = DispatcherQueue.GetForCurrentThread();
             InitializeComponent();
+            // Refresh localized tile labels before OnLoaded assigns any pending-mode tooltip.
+            Loc.TrackPage(this, (_, _) => Bindings.Update());
             Loaded += OnLoaded;
             Unloaded += OnUnloaded;
         }
@@ -49,6 +51,7 @@ namespace Predex.WinUI.Pages
         {
             ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
             ViewModel.PropertyChanged += OnViewModelPropertyChanged;
+            UpdateModeProgress();
             UpdateGpuTileLayout();
 
             // Personalisation → Interface: four switches hide four rows of this panel, and four
@@ -85,6 +88,7 @@ namespace Predex.WinUI.Pages
             _densityAnimId++;
             _collapseInProgress = false;
             ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
+            HideModeProgress();
             Predex.WinUI.Services.AppearanceService.UiPanelsChanged -= OnUiPanelsChanged;
             TelemetryCoordinator.SnapshotAvailable -= OnTelemetrySnapshot;
             // Nobody is looking at the status bar any more: stop paying for usage / clock reads.
@@ -444,11 +448,88 @@ namespace Predex.WinUI.Pages
             catch { return true; }
         }
 
+        private Button? _pendingTile;
+        private int _modeProgressRevision;
+
+        private void UpdateModeProgress()
+        {
+            if (!IsLoaded) return;
+            Button? next = null;
+            if (ViewModel.PendingPowerMode is byte mode)
+            {
+                foreach (var child in ModeTiles.Children)
+                {
+                    if (child is Button tile && tile.CommandParameter is string parameter &&
+                        byte.TryParse(parameter, out byte target) && target == mode)
+                    {
+                        next = tile;
+                        break;
+                    }
+                }
+            }
+            if (next == _pendingTile) return;
+            RestoreModeTooltip();
+            int revision = ++_modeProgressRevision;
+            _pendingTile = next;
+            if (next != null)
+            {
+                string status = Loc.T("Switching power mode…");
+                AutomationProperties.SetItemStatus(next, status);
+                ToolTipService.SetToolTip(next, status);
+                Grid.SetColumn(ModeSwitchProgress, Grid.GetColumn(next));
+                ModeSwitchProgress.Visibility = Visibility.Visible;
+                ModeSwitchProgress.IsIndeterminate = true;
+            }
+
+            var visual = ElementCompositionPreview.GetElementVisual(ModeSwitchProgress);
+            if (!MotionEnabled())
+            {
+                visual.Opacity = 1;
+                if (next == null) HideModeProgress();
+                return;
+            }
+            var compositor = visual.Compositor;
+            var fade = compositor.CreateScalarKeyFrameAnimation();
+            fade.InsertKeyFrame(0f, next == null ? 1f : 0f);
+            fade.InsertKeyFrame(1f, next == null ? 0f : 1f,
+                compositor.CreateCubicBezierEasingFunction(new Vector2(0.16f, 1f), new Vector2(0.3f, 1f)));
+            fade.Duration = next == null ? FadeOutDuration : FadeInDuration;
+            var batch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
+            visual.StartAnimation("Opacity", fade);
+            batch.Completed += (_, _) =>
+            {
+                if (revision == _modeProgressRevision && next == null) HideModeProgress();
+            };
+            batch.End();
+        }
+
+        private void RestoreModeTooltip()
+        {
+            if (_pendingTile == null) return;
+            AutomationProperties.SetItemStatus(_pendingTile, string.Empty);
+            ToolTipService.SetToolTip(_pendingTile, AutomationProperties.GetName(_pendingTile));
+            _pendingTile = null;
+        }
+
+        private void HideModeProgress()
+        {
+            _modeProgressRevision++;
+            RestoreModeTooltip();
+            ModeSwitchProgress.IsIndeterminate = false;
+            ModeSwitchProgress.Visibility = Visibility.Collapsed;
+        }
+
         // ── GPU tiles ────────────────────────────────────────────────────────────
         private bool _telemetryLogged;
 
         private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
         {
+            if (e.PropertyName == nameof(MainViewModel.PendingPowerMode))
+            {
+                if (_dispatcher.HasThreadAccess) UpdateModeProgress();
+                else _dispatcher.TryEnqueue(UpdateModeProgress);
+                return;
+            }
             // The GPU row is a fixed three-column layout, so no property drives a re-flow here:
             // each tile's IsEnabled / tooltip / selected state comes straight from x:Bind.
 

@@ -32,6 +32,7 @@ namespace Predex.WinUI.Services
         public event Action? OpenRequested;
         /// <summary>Tray icon left-clicked: show the window, or hide it when it is visible.</summary>
         public event Action? TrayToggleRequested;
+        public event Action? DisplayMetricsChanged;
         /// <summary>Predator key pressed (toggle window visibility).</summary>
         public event Action? ToggleRequested;
         /// <summary>Tray menu Quit.</summary>
@@ -56,6 +57,7 @@ namespace Predex.WinUI.Services
                     onOpen: () => OpenRequested?.Invoke(),
                     onQuit: () => QuitRequested?.Invoke(),
                     onLeftClick: () => TrayToggleRequested?.Invoke());
+                _tray.DisplayMetricsChanged += () => DisplayMetricsChanged?.Invoke();
             }
             catch (Exception ex) { ShellLog.Write("tray", $"init failed: {ex.Message}"); }
 

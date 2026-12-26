@@ -70,6 +70,7 @@ namespace Predex.WinUI.Pages
             _dispatcher = DispatcherQueue ?? DispatcherQueue.GetForCurrentThread();
             Loaded += OnLoaded;
             Unloaded += OnUnloaded;
+            Loc.TrackPage(this, OnLanguageChanged);
         }
 
         // ── Page contract ────────────────────────────────────────────────────────
@@ -127,8 +128,6 @@ namespace Predex.WinUI.Pages
         private void OnLoaded(object sender, RoutedEventArgs e)
         {
             _vmSubscription.Attach(_vm, OnVmPropertyChanged);
-            LocalizationService.LanguageChanged -= OnLanguageChanged;
-            LocalizationService.LanguageChanged += OnLanguageChanged;
             BuildLanguageItems();
             BuildPowerModeItems();
             SyncWindowBehaviorSwitches();
@@ -138,7 +137,6 @@ namespace Predex.WinUI.Pages
 
         private void OnUnloaded(object sender, RoutedEventArgs e)
         {
-            LocalizationService.LanguageChanged -= OnLanguageChanged;
             _vmSubscription.Detach();
         }
 
@@ -167,16 +165,8 @@ namespace Predex.WinUI.Pages
             if (_vm is null) return;
             switch (propertyName)
             {
-                case nameof(MainViewModel.IsRunOnStartupEnabled):
-                case nameof(MainViewModel.CanChangeRunOnStartup):
-                case nameof(MainViewModel.BatteryLimitPercent):
-                    Bindings.Update();
-                    break;
                 case nameof(MainViewModel.UsbChargingCutoffPercent):
                     SyncUsbChargingSelection();
-                    break;
-                case nameof(MainViewModel.UsbChargingStatus):
-                    Bindings.Update();   // function-bound visibility
                     break;
                 case nameof(MainViewModel.SourceProfileNames):
                     OnPropertyChanged(nameof(ProfileNames));
@@ -192,6 +182,9 @@ namespace Predex.WinUI.Pages
 
         private void OnLanguageChanged(object? sender, EventArgs e)
         {
+            // Keep the picker selection intact while refreshing the non-XAML tooltips.
+            foreach (var item in CmbLanguage.Items.OfType<ComboBoxItem>())
+                if (!item.IsEnabled) ToolTipService.SetToolTip(item, UnavailableLanguageHint());
             SyncLanguageSelection();
             SyncUsbChargingSelection();
             OnPropertyChanged(nameof(ProfileNames));
@@ -201,6 +194,9 @@ namespace Predex.WinUI.Pages
         }
 
         // ── Language ─────────────────────────────────────────────────────────────
+        private static string UnavailableLanguageHint()
+            => Loc.T("No translation table yet — this language is listed so a later PR can add it.");
+
         /// <summary>
         /// Builds the picker from LocalizationService.LanguageOptions. Each item shows the
         /// language's own name (never a translated one) and carries its tag; a language with no
@@ -225,8 +221,7 @@ namespace Predex.WinUI.Pages
                     };
                     if (!option.HasTranslation)
                     {
-                        ToolTipService.SetToolTip(item,
-                            Loc.T("No translation table yet — this language is listed so a later PR can add it."));
+                        ToolTipService.SetToolTip(item, UnavailableLanguageHint());
                     }
                     CmbLanguage.Items.Add(item);
                 }
@@ -257,9 +252,6 @@ namespace Predex.WinUI.Pages
             LocalizationService.SetLanguage(normalized);
             PersistLanguage(normalized);
             Vm?.RefreshLocalizedText();
-
-            // OneTime x:Bind text (labels, tooltips) is re-evaluated on Update.
-            Bindings.Update();
         }
 
         /// <summary>

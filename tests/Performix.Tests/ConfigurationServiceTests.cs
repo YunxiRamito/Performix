@@ -33,6 +33,48 @@ namespace PreySense.Tests
         }
 
         [TestMethod]
+        [DataRow(32)]
+        [DataRow(33)]
+        [DataRow(1175)]
+        public void ReplaceConfigFile_RetriesARecoverableWindowsFileLock(int error)
+        {
+            string source = _testConfigPath + ".tmp";
+            File.WriteAllText(source, "new");
+            File.WriteAllText(_testConfigPath, "old");
+            int attempts = 0;
+            ConfigurationService.ReplaceConfigFile(source, _testConfigPath, (from, to, backup) =>
+            {
+                if (++attempts == 1)
+                    throw new IOException("locked", unchecked((int)0x80070000) | error);
+                File.Replace(from, to, backup);
+            });
+            Assert.AreEqual(2, attempts);
+            Assert.AreEqual("new", File.ReadAllText(_testConfigPath));
+            Assert.IsFalse(File.Exists(source));
+        }
+
+        [TestMethod]
+        [DataRow(32, 4)]
+        [DataRow(112, 1)]
+        public void ReplaceConfigFile_PropagatesPersistentFailuresAndKeepsPreviousData(int error, int expectedAttempts)
+        {
+            string source = _testConfigPath + ".tmp";
+            File.WriteAllText(source, "new");
+            File.WriteAllText(_testConfigPath, "old");
+            int attempts = 0;
+            var failure = new IOException("failed", unchecked((int)0x80070000) | error);
+            var thrown = Assert.ThrowsExactly<IOException>(() =>
+                ConfigurationService.ReplaceConfigFile(source, _testConfigPath, (_, _, _) =>
+                {
+                    attempts++;
+                    throw failure;
+                }));
+            Assert.AreSame(failure, thrown);
+            Assert.AreEqual(expectedAttempts, attempts);
+            Assert.AreEqual("old", File.ReadAllText(_testConfigPath));
+        }
+
+        [TestMethod]
         public void RemovedOverlayMetrics_AreClearedAndNvapiClockIsRetained()
         {
             var service = new ConfigurationService(_testConfigPath);

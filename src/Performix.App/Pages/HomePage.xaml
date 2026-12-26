@@ -126,6 +126,13 @@
             <TextBlock Text="{x:Bind local:Loc.T('Beast')}" Style="{x:Bind local:Converters.BoolToStyle(ViewModel.IsTurboActive, 'ModeTileLabelSelectedStyle', 'ModeTileLabelStyle'), Mode=OneWay}"/>
           </StackPanel>
         </Button>
+
+        <!-- Use the existing top gutter. A queued switch never blocks a subsequent click. -->
+        <ProgressBar x:Name="ModeSwitchProgress" VerticalAlignment="Top" Height="2"
+                     Margin="4,-5,4,0" Visibility="Collapsed" IsHitTestVisible="False"
+                     AutomationProperties.AutomationId="ModeSwitchProgress"
+                     AutomationProperties.LiveSetting="Polite"
+                     AutomationProperties.Name="{x:Bind local:Loc.T('Switching power mode…')}"/>
       </Grid>
 
       <!-- ═══ EXPANDED AREA ═══ -->

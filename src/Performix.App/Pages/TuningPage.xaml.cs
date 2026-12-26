@@ -3,7 +3,7 @@
 // PAGE CONTRACT (shared by the four page agents):
 //   public MainViewModel? Vm { get; set; }   // assigned by the shell
 //   public TuningPage() { InitializeComponent(); }
-// The page never constructs a ViewModel, never touches hardware on load and never writes a
+// The page never constructs a ViewModel, never writes hardware on load and never writes a
 // setting on its own — every write happens behind an explicit Apply button that the user
 // (or an integration test) has to click. On Loaded the page falls back to
 // App.CurrentShell.ViewModel so it also works when a host forgets to assign Vm.
@@ -62,6 +62,7 @@ namespace Predex.WinUI.Pages
             _dispatcher = DispatcherQueue ?? DispatcherQueue.GetForCurrentThread();
             Loaded += OnLoaded;
             Unloaded += OnUnloaded;
+            Loc.TrackPage(this, OnLanguageChanged);
         }
 
         public event PropertyChangedEventHandler? PropertyChanged;
@@ -119,7 +120,12 @@ namespace Predex.WinUI.Pages
             Loc.T("CPU undervolt and power limits need the kernel driver and are locked by this BIOS - here you can only tune frequency caps, Boost and EPP.");
 
         public string GpuOverclockTooltip =>
-            Loc.T("NVIDIA core and memory clock offsets via NVAPI. This works without the kernel driver.");
+            Loc.T("Editing does not change the GPU. Apply writes the offsets now. Restore resets the GPU and clears only this mode's saved offsets.");
+
+        public string GpuLiveOffsets => _vm?.GpuClockTuningState is { } state
+            ? LocalizationService.Format("GPU now · Core {0} MHz · Memory {1} MHz",
+                state.Current.CoreMhz, state.Current.MemoryMhz)
+            : string.Empty;
 
         public string FanPolicyTooltip =>
             Loc.T("The fan profile follows the operating mode. Open the Fans page to edit the curve.");
@@ -201,12 +207,17 @@ namespace Predex.WinUI.Pages
             }
         }
 
-        /// <summary>
-        /// T5: the core/memory sliders and the Apply / Restore buttons are only usable when the
-        /// overclock switch is on AND the GPU allows clock offsets. One property so the XAML
-        /// cannot enable half of the block.
-        /// </summary>
-        public bool GpuChildrenEnabled => _gpuOverclockEnabled && (Vm?.IsGpuClockTuningAvailable ?? false);
+        private bool _gpuWorking;
+        public bool CanRestoreGpu => !_gpuWorking && _vm is { IsGpuClockTuningAvailable: true } vm
+            && ProfileManager.IsSupportedMode(vm.ActivePowerMode);
+        public bool GpuChildrenEnabled => _gpuOverclockEnabled && CanRestoreGpu;
+
+        private void RefreshGpuControls()
+        {
+            Raise(nameof(CanRestoreGpu));
+            Raise(nameof(GpuChildrenEnabled));
+            Raise(nameof(GpuLiveOffsets));
+        }
 
         private double _gpuCoreOffset;
         public double GpuCoreOffset { get => _gpuCoreOffset; set => Set(ref _gpuCoreOffset, Clamp(value, 0, GpuClockTuningState.MaximumCoreOffsetMhz)); }
@@ -246,19 +257,17 @@ namespace Predex.WinUI.Pages
         {
             if (_vm is null) Vm = App.CurrentShell?.ViewModel;      // host did not assign it
             _vmSubscription.Attach(_vm, OnVmPropertyChanged);
-            LocalizationService.LanguageChanged -= OnLanguageChanged;
-            LocalizationService.LanguageChanged += OnLanguageChanged;
             ActualThemeChanged -= OnActualThemeChanged;
             ActualThemeChanged += OnActualThemeChanged;
             ReloadFromVm();
             StartLiveStamp();
+            if (_vm is { } vm) _ = vm.RefreshGpuClockTuningAsync();
             _ = CheckExternalTunersAsync();
         }
 
         private void OnUnloaded(object sender, RoutedEventArgs e)
         {
             _vmSubscription.Detach();
-            LocalizationService.LanguageChanged -= OnLanguageChanged;
             ActualThemeChanged -= OnActualThemeChanged;
             StopLiveStamp();
         }
@@ -337,22 +346,29 @@ namespace Predex.WinUI.Pages
         {
             if (_vm is null) return;
 
-            // A changed reading is freshness evidence too (the snapshot event can be missed while
-            // the page is being rebuilt), and it re-renders the freshness line.
+            // Redraw from the sample timestamp, even if delivery was delayed.
             if (propertyName is nameof(MainViewModel.CpuTemperatureText)
                 or nameof(MainViewModel.GpuTemperatureText)
                 or nameof(MainViewModel.CpuFanText)
                 or nameof(MainViewModel.GpuFanText))
             {
-                _lastTelemetryAt = DateTimeOffset.Now;
                 RefreshLiveStamp();
                 return;
             }
 
+            if (propertyName is nameof(MainViewModel.GpuClockTuningState))
+            {
+                // A readback must not reset unsaved CPU edits.
+                LoadGpuOverclock();
+                return;
+            }
+            if (propertyName is nameof(MainViewModel.IsGpuClockTuningAvailable))
+            {
+                RefreshGpuControls();
+                return;
+            }
             // The page edits the active mode, so a mode switch re-seeds every block.
             if (propertyName is nameof(MainViewModel.ActivePowerMode)
-                or nameof(MainViewModel.GpuClockTuningState)
-                or nameof(MainViewModel.IsGpuClockTuningAvailable)
                 or nameof(MainViewModel.IsGpuProfileTuningAvailable))
             {
                 ReloadFromVm();
@@ -410,6 +426,7 @@ namespace Predex.WinUI.Pages
         private void LoadGpuOverclock()
         {
             if (_vm is null) return;
+            RefreshGpuControls();
             var state = _vm.GpuClockTuningState;
             if (state is null)
             {
@@ -565,7 +582,7 @@ namespace Predex.WinUI.Pages
 
         private async void ApplyGpuClock_Click(object sender, RoutedEventArgs e)
         {
-            if (_vm is null) return;
+            if (_vm is not { } vm || !CanRestoreGpu) return;
             if (!GpuOverclockEnabled)
             {
                 SetStatus(Loc.T("Turn on GPU clock offsets before applying."), false);
@@ -588,22 +605,28 @@ namespace Predex.WinUI.Pages
                 return;
             }
 
-            if (sender is Button button) button.IsEnabled = false;
+            _gpuWorking = true;
+            RefreshGpuControls();
             try
             {
                 // Clock offsets are the only thing this button touches: no CPU/GPU wattage and
                 // no PROCHOT, so the driver-backed switches stay out of the request.
-                var powerOffsets = _vm.GpuOffsetsForMode(ModeIndex) ?? new GpuPowerOffsets(0, 0, 0);
-                bool applied = await _vm.ApplyTuningProfileAsync(
-                    CurrentModeByte, 0, 0, 0, powerOffsets, persist: false,
+                byte mode = vm.ActivePowerMode;
+                bool applied = await vm.ApplyTuningProfileAsync(
+                    mode, 0, 0, 0, new GpuPowerOffsets(0, 0, 0), persist: false,
                     applyCpuLimits: false, applyGpuLimits: false,
                     clockOffsets: offsets, applyGpuClockOffsets: true);
 
-                GpuCoreOffset = core;
-                GpuMemoryOffset = memory;
+                if (_vm != vm || vm.ActivePowerMode != mode) return;
+                if (applied && vm.IsGpuClockTuningAvailable)
+                {
+                    GpuOverclockEnabled = true;
+                    GpuCoreOffset = core;
+                    GpuMemoryOffset = memory;
+                }
                 SetStatus(applied
                         ? Loc.T("GPU clock offsets applied.")
-                        : Loc.T("GPU clock offsets were not applied."),
+                        : Loc.T(vm.DiagnosticMessage),
                     applied);
             }
             catch (Exception ex)
@@ -612,17 +635,20 @@ namespace Predex.WinUI.Pages
             }
             finally
             {
-                if (sender is Button b) b.IsEnabled = true;
+                _gpuWorking = false;
+                RefreshGpuControls();
             }
         }
 
         private async void ResetGpuClock_Click(object sender, RoutedEventArgs e)
         {
-            if (_vm is null) return;
-            if (sender is Button button) button.IsEnabled = false;
+            if (_vm is not { } vm || !CanRestoreGpu) return;
+            _gpuWorking = true;
+            RefreshGpuControls();
             try
             {
-                var result = await _vm.ResetGpuClockOffsetsAsync();
+                var result = await vm.ResetGpuClockOffsetsAsync(new MainViewModel.GpuClockResetPlan(vm.ActivePowerMode));
+                if (_vm != vm) return;
                 if (result.Success)
                 {
                     GpuOverclockEnabled = false;
@@ -639,7 +665,8 @@ namespace Predex.WinUI.Pages
             }
             finally
             {
-                if (sender is Button b) b.IsEnabled = true;
+                _gpuWorking = false;
+                RefreshGpuControls();
             }
         }
 
@@ -724,14 +751,10 @@ namespace Predex.WinUI.Pages
         // ─────────────────────────────────────────────────────────────────────────
         private const int StaleAfterSeconds = 5;
 
-        private DateTimeOffset _lastTelemetryAt;
-        private bool _telemetryInvalid;
         private Microsoft.UI.Dispatching.DispatcherQueueTimer? _liveStampTimer;
 
         private void StartLiveStamp()
         {
-            _lastTelemetryAt = DateTimeOffset.Now;
-            _telemetryInvalid = AllTelemetryMissing();
             RefreshLiveStamp();
 
             PreySense.Core.Services.TelemetryCoordinator.SnapshotAvailable -= OnTelemetrySnapshot;
@@ -754,15 +777,12 @@ namespace Predex.WinUI.Pages
             }
         }
 
-        /// <summary>Worker thread: record the sample time and let the UI thread redraw the line.</summary>
+        /// <summary>Read the latest snapshot on the UI thread so late callbacks cannot rewind it.</summary>
         private void OnTelemetrySnapshot(PreySense.Core.Services.TelemetrySnapshot snapshot)
         {
-            bool invalid = !snapshot.IsValid;
             _dispatcher?.TryEnqueue(() =>
             {
-                _lastTelemetryAt = DateTimeOffset.Now;
-                _telemetryInvalid = invalid;
-                RefreshLiveStamp();
+                if (IsLoaded) RefreshLiveStamp();
             });
         }
 
@@ -773,7 +793,9 @@ namespace Predex.WinUI.Pages
         {
             if (TxtLiveStamp is null) return;
 
-            if (_telemetryInvalid || AllTelemetryMissing())
+            var snapshot = PreySense.Core.Services.TelemetryCoordinator.CurrentSnapshot;
+            long sampleTicks = snapshot.EffectiveThermalTicks;
+            if (!snapshot.IsValid || sampleTicks <= 0 || AllTelemetryMissing())
             {
                 TxtLiveStamp.Text = Loc.T("No live data: the sensor read failed.");
                 TxtLiveStamp.Foreground = AppearanceService.ResolveThemeBrush(
@@ -781,7 +803,7 @@ namespace Predex.WinUI.Pages
                 return;
             }
 
-            int age = (int)Math.Max(0, Math.Round((DateTimeOffset.Now - _lastTelemetryAt).TotalSeconds));
+            int age = (int)Math.Max(0, Math.Round(Stopwatch.GetElapsedTime(sampleTicks).TotalSeconds));
             if (age > StaleAfterSeconds)
             {
                 TxtLiveStamp.Text = LocalizationService.Format(

@@ -195,7 +195,7 @@ public static class McpToolCatalog
 
         new McpToolDefinition(
             Name: PerformixMcpProtocol.Methods.SetGpuClockOffset,
-            Description: "Set NVIDIA GPU core and memory clock offsets (MHz) for the active or specified power mode, or pass reset=true to zero both offsets. Values are clamped to safety bounds (core -200..500 MHz, memory -500..3000 MHz) and driver hardware limits.",
+            Description: "Set NVIDIA GPU clock offsets for one power mode. Reset clears only the specified or active profile unless all_modes=true. Use dry_run to preview the scope and live GPU action.",
             InputSchema: ObjectSchema(new JsonObject
             {
                 ["mode"] = PowerModeSchema("Optional target mode; defaults to the active power mode."),
@@ -207,14 +207,15 @@ public static class McpToolCatalog
                     McpSafetyGuard.MinGpuMemoryOffsetMhz,
                     McpSafetyGuard.MaxGpuMemoryOffsetMhz,
                     "GPU memory clock offset in MHz (-500 to 3000). Required unless reset=true."),
-                ["reset"] = BoolSchema("When true, reset GPU core and memory clock offsets to 0 MHz.", defaultValue: false),
-                ["apply_now"] = BoolSchema("Apply immediately to the NVIDIA GPU.", defaultValue: true),
-                ["dry_run"] = BoolSchema("Validate and clamp against hardware/safety bounds without applying.", defaultValue: false)
+                ["reset"] = BoolSchema("Clear saved offsets for the target mode. If applied now, also set the GPU to 0/0 MHz. Omit core_mhz and memory_mhz.", defaultValue: false),
+                ["all_modes"] = BoolSchema("Clear all five profiles. Requires reset=true and no mode.", defaultValue: false),
+                ["apply_now"] = BoolSchema("Write the live GPU as well. Defaults to true for the active mode or all_modes, false for an inactive mode."),
+                ["dry_run"] = BoolSchema("Preview the affected modes and live action without writing to the GPU or profiles.", defaultValue: false)
             }),
             Annotations: new McpToolAnnotations(
                 Title: "Set GPU Clock Offset",
                 ReadOnlyHint: false,
-                DestructiveHint: false,
+                DestructiveHint: true,
                 IdempotentHint: true,
                 OpenWorldHint: false)),
 

@@ -36,6 +36,7 @@
               <TextBlock Text="{x:Bind local:Loc.T('Profile Mode')}"
                          Style="{StaticResource SectionTitleStyle}"/>
               <ComboBox x:Name="ProfileCombo" Grid.Column="1"
+                        AutomationProperties.AutomationId="CmbFanProfile"
                         Width="132" Height="30"
                         CornerRadius="{ThemeResource AppControlCornerRadius}"
                         FontSize="12"
@@ -119,6 +120,28 @@
 
             <StackPanel Spacing="8">
 
+              <Grid ColumnSpacing="6">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="Auto"/>
+                  <ColumnDefinition Width="Auto"/>
+                  <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <Button x:Name="UndoButton" Padding="9,6" IsEnabled="False" Click="History_Click"
+                        ToolTipService.ToolTip="{x:Bind local:Loc.T('Undo curve edit')}"
+                        AutomationProperties.Name="{x:Bind local:Loc.T('Undo curve edit')}">
+                  <SymbolIcon Symbol="Undo"/>
+                </Button>
+                <Button x:Name="RedoButton" Grid.Column="1" Padding="9,6" IsEnabled="False" Click="History_Click"
+                        ToolTipService.ToolTip="{x:Bind local:Loc.T('Redo curve edit')}"
+                        AutomationProperties.Name="{x:Bind local:Loc.T('Redo curve edit')}">
+                  <SymbolIcon Symbol="Redo"/>
+                </Button>
+                <CheckBox x:Name="CompareOption" Grid.Column="2" MinWidth="0" HorizontalAlignment="Right"
+                          FontSize="12" Click="Compare_Click"
+                          Content="{x:Bind local:Loc.T('Show original curve')}"
+                          ToolTipService.ToolTip="{x:Bind local:Loc.T('The dashed line shows the curve when you opened this profile.')}"/>
+              </Grid>
+
               <!-- CPU curve -->
               <StackPanel Spacing="4">
                 <Grid ColumnSpacing="6">
@@ -131,6 +154,7 @@
                              Style="{StaticResource SectionTitleStyle}"/>
                   <TextBlock Grid.Column="1"
                              Text="{x:Bind CpuPointText, Mode=OneWay}"
+                             ToolTipService.ToolTip="{x:Bind local:Loc.T('Curve preview at the current temperature. Estimated RPM uses PH317-55 calibration.')}"
                              Style="{StaticResource StatusTextStyle}"/>
                 </Grid>
                 <controls:FanCurveCanvas x:Name="CpuChart" Height="136"
@@ -139,6 +163,28 @@
                                          GridBrush="{ThemeResource BorderSubtleBrush}"
                                          LabelBrush="{ThemeResource TileTextMutedBrush}"
                                          DotFillBrush="{ThemeResource CardBackgroundFillColorDefaultBrush}"/>
+                <Grid ColumnSpacing="4">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="64"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                  </Grid.ColumnDefinitions>
+                  <ComboBox x:Name="CpuIndex" MinWidth="0" HorizontalAlignment="Stretch"
+                            FontSize="12" SelectionChanged="PointIndex_Changed"
+                            AutomationProperties.Name="{x:Bind local:Loc.T('CPU curve point')}"/>
+                  <NumberBox x:Name="CpuDegrees" Grid.Column="1" MinWidth="0" FontSize="12"
+                             Minimum="20" Maximum="110" SpinButtonPlacementMode="Compact"
+                             ValueChanged="PointValue_Changed"
+                             AutomationProperties.Name="{x:Bind local:Loc.T('CPU temperature in degrees Celsius')}"/>
+                  <TextBlock Grid.Column="2" Text="°C" VerticalAlignment="Center" Style="{StaticResource SettingHintStyle}"/>
+                  <NumberBox x:Name="CpuPercent" Grid.Column="3" MinWidth="0" FontSize="12"
+                             Minimum="0" Maximum="100" SpinButtonPlacementMode="Compact"
+                             ValueChanged="PointValue_Changed"
+                             AutomationProperties.Name="{x:Bind local:Loc.T('CPU fan duty in percent')}"/>
+                  <TextBlock Grid.Column="4" Text="%" VerticalAlignment="Center" Style="{StaticResource SettingHintStyle}"/>
+                </Grid>
               </StackPanel>
 
               <!-- GPU curve -->
@@ -152,6 +198,7 @@
                              Style="{StaticResource SectionTitleStyle}"/>
                   <TextBlock Grid.Column="1"
                              Text="{x:Bind GpuPointText, Mode=OneWay}"
+                             ToolTipService.ToolTip="{x:Bind local:Loc.T('Curve preview at the current temperature. Estimated RPM uses PH317-55 calibration.')}"
                              Style="{StaticResource StatusTextStyle}"/>
                 </Grid>
                 <controls:FanCurveCanvas x:Name="GpuChart" Height="136"
@@ -160,6 +207,28 @@
                                          GridBrush="{ThemeResource BorderSubtleBrush}"
                                          LabelBrush="{ThemeResource TileTextMutedBrush}"
                                          DotFillBrush="{ThemeResource CardBackgroundFillColorDefaultBrush}"/>
+                <Grid ColumnSpacing="4">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="64"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                  </Grid.ColumnDefinitions>
+                  <ComboBox x:Name="GpuIndex" MinWidth="0" HorizontalAlignment="Stretch"
+                            FontSize="12" SelectionChanged="PointIndex_Changed"
+                            AutomationProperties.Name="{x:Bind local:Loc.T('GPU curve point')}"/>
+                  <NumberBox x:Name="GpuDegrees" Grid.Column="1" MinWidth="0" FontSize="12"
+                             Minimum="20" Maximum="110" SpinButtonPlacementMode="Compact"
+                             ValueChanged="PointValue_Changed"
+                             AutomationProperties.Name="{x:Bind local:Loc.T('GPU temperature in degrees Celsius')}"/>
+                  <TextBlock Grid.Column="2" Text="°C" VerticalAlignment="Center" Style="{StaticResource SettingHintStyle}"/>
+                  <NumberBox x:Name="GpuPercent" Grid.Column="3" MinWidth="0" FontSize="12"
+                             Minimum="0" Maximum="100" SpinButtonPlacementMode="Compact"
+                             ValueChanged="PointValue_Changed"
+                             AutomationProperties.Name="{x:Bind local:Loc.T('GPU fan duty in percent')}"/>
+                  <TextBlock Grid.Column="4" Text="%" VerticalAlignment="Center" Style="{StaticResource SettingHintStyle}"/>
+                </Grid>
               </StackPanel>
 
               <Border Height="1" Background="{ThemeResource BorderSubtleBrush}"/>
@@ -220,9 +289,11 @@
                   <ColumnDefinition Width="*"/>
                 </Grid.ColumnDefinitions>
                 <CheckBox x:Name="ClampOption" Grid.Column="0"
+                          AutomationProperties.AutomationId="ChkFanClamp"
                           Content="{x:Bind local:Loc.T('Clamp to Grid (5 %)')}" FontSize="11"
                           AutomationProperties.Name="{x:Bind local:Loc.T('Clamp to Grid (5 %)')}"/>
                 <CheckBox x:Name="AutoApplyOption" Grid.Column="1"
+                          AutomationProperties.AutomationId="ChkFanAutoApply"
                           Content="{x:Bind local:Loc.T('Auto Apply')}" FontSize="11"
                           AutomationProperties.Name="{x:Bind local:Loc.T('Auto Apply')}"/>
               </Grid>
@@ -258,6 +329,8 @@
         </Border>
 
         <TextBlock x:Name="ErrorText" Visibility="Collapsed"
+                   TextWrapping="Wrap" AutomationProperties.LiveSetting="Assertive"
+                   AutomationProperties.AutomationId="TxtFanError"
                    Foreground="{ThemeResource DangerTextBrush}"
                    Style="{StaticResource BodyTextStyle}"/>
       </StackPanel>

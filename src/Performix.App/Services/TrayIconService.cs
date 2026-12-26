@@ -108,22 +108,26 @@ namespace PreySense.Frontend.Services
         [DllImport("uxtheme.dll", EntryPoint = "#135")] private static extern int SetPreferredAppMode(int mode);
         [DllImport("uxtheme.dll", EntryPoint = "#136")] private static extern void FlushMenuThemes();
 
-        // Window subclassing so we can intercept WM_TRAY_CALLBACK on the WinUI 3 HWND.
-        private delegate IntPtr WndProcDelegate(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
-        [DllImport("user32.dll")] private static extern IntPtr SetWindowLongPtr(IntPtr hWnd, int nIndex, WndProcDelegate lpfn);
-        [DllImport("user32.dll")] private static extern IntPtr SetWindowLongPtr(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
-        [DllImport("user32.dll")] private static extern IntPtr CallWindowProc(IntPtr lpPrevWndFunc, IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
-        private const int GWLP_WNDPROC = -4;
+        // Let comctl32 maintain the subclass chain. Restoring a saved GWLP_WNDPROC can
+        // overwrite a newer WinUI subclass and leave it holding a freed delegate.
+        private const uint WM_NCDESTROY = 0x0082;
+        private const uint TraySubclassId = 1001;
+        private delegate IntPtr SubclassProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam, nuint id, nuint data);
+        [DllImport("comctl32.dll")] private static extern bool SetWindowSubclass(IntPtr hWnd, SubclassProc proc, nuint id, nuint data);
+        [DllImport("comctl32.dll")] private static extern bool RemoveWindowSubclass(IntPtr hWnd, SubclassProc proc, nuint id);
+        [DllImport("comctl32.dll")] private static extern IntPtr DefSubclassProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
 
         private readonly IntPtr _hWnd;
         private readonly Action _onOpen;
         private readonly Action _onQuit;
         private readonly Action _onLeftClick;
+        internal event Action? DisplayMetricsChanged;
         private readonly uint _taskbarCreatedMsg;
         private NOTIFYICONDATA _nid;
         private IntPtr _hIcon = IntPtr.Zero;
-        private IntPtr _prevWndProc = IntPtr.Zero;
-        private WndProcDelegate? _wndProcDelegate; // keep alive — GC guard
+        private bool _ownsIcon;
+        private readonly SubclassProc _subclass;
+        private GCHandle _callbackRoot;
         private bool _isCreated;
         private bool _disposed;
 
@@ -135,26 +139,45 @@ namespace PreySense.Frontend.Services
             _onLeftClick = onLeftClick ?? onOpen;
             _taskbarCreatedMsg = RegisterWindowMessage("TaskbarCreated");
             ApplyMenuTheme(ThemeManager.IsLightTheme);
-            SubclassWindow();
-            InitTrayIcon();
+            _subclass = OnWindowMessage;
+            _callbackRoot = GCHandle.Alloc(_subclass);
+            try
+            {
+                if (!SetWindowSubclass(_hWnd, _subclass, TraySubclassId, 0))
+                    throw new InvalidOperationException("Unable to subclass the tray HWND.");
+            }
+            catch
+            {
+                _callbackRoot.Free();
+                throw;
+            }
+            try { InitTrayIcon(); }
+            catch { Dispose(); throw; }
         }
 
-        private void SubclassWindow()
+        private IntPtr OnWindowMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam, nuint id, nuint data)
         {
-            _wndProcDelegate = WndProcImpl;
-            _prevWndProc = SetWindowLongPtr(_hWnd, GWLP_WNDPROC, _wndProcDelegate);
+            try
+            {
+                if (msg == WM_NCDESTROY) Dispose();
+                else if (WndProcImpl(hWnd, msg, wParam, lParam)) return IntPtr.Zero;
+            }
+            catch (Exception ex)
+            {
+                // Managed handlers must never unwind through a native callback.
+                ShellLog.Write("tray", $"message 0x{msg:X} failed: {ex.GetType().Name}");
+            }
+            return DefSubclassProc(hWnd, msg, wParam, lParam);
         }
 
-        private IntPtr WndProcImpl(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
+        private bool WndProcImpl(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
         {
             if (!_disposed)
             {
                 if (_taskbarCreatedMsg != 0 && msg == _taskbarCreatedMsg)
                 {
-                    Shell_NotifyIcon(NIM_ADD, ref _nid);
-                    _nid.uTimeoutOrVersion = NOTIFYICON_VERSION_4;
-                    Shell_NotifyIcon(NIM_SETVERSION, ref _nid);
-                    return IntPtr.Zero;
+                    AddTrayIcon();
+                    return true;
                 }
                 if (msg == WM_TRAY_CALLBACK)
                 {
@@ -162,10 +185,18 @@ namespace PreySense.Frontend.Services
                     // Left click toggles: the panel has no close button any more, so
                     // clicking the tray icon again must hide it.
                     if (evt == WM_LBUTTONUP || evt == WM_LBUTTONDBLCLK)
-                        { (_onLeftClick ?? _onOpen)?.Invoke(); return IntPtr.Zero; }
+                        { _onLeftClick(); return true; }
                     if (evt == WM_RBUTTONUP || evt == WM_CONTEXTMENU)
-                        { ShowContextMenu(); return IntPtr.Zero; }
+                        { ShowContextMenu(); return true; }
                 }
+
+                // Keep the default DPI handler in the chain. The shell posts the
+                // actual reflow so Windows can apply its suggested rectangle first.
+                const uint WmDisplayChange = 0x007E, WmDpiChanged = 0x02E0, WmSettingChange = 0x001A;
+                const int SpiSetWorkArea = 0x002F;
+                if (msg is WmDisplayChange or WmDpiChanged ||
+                    (msg == WmSettingChange && wParam == SpiSetWorkArea))
+                    DisplayMetricsChanged?.Invoke();
 
                 // HID hot-plug. HidDeviceArrivalWatcher registered the HID interface GUID on this
                 // same HWND, so the arrival/removal is posted here — and this hook is the only
@@ -175,16 +206,14 @@ namespace PreySense.Frontend.Services
                 // procedure so nothing else loses it, and the tray branches above are untouched.
                 if (msg == DeviceChangeRouter.WmDeviceChange)
                 {
-                    if (DeviceChangeRouter.IsHidInterfaceChange(
-                            msg, wParam.ToInt32(), DeviceChangeRouter.ReadDeviceType(lParam)))
+                    if (DeviceChangeRouter.IsHidBroadcast(msg, wParam, lParam))
                     {
                         ShellLog.Write("hid", "WM_DEVICECHANGE: HID interface arrived/removed → HidArrivalHub.NotifyArrived()");
                         HidArrivalHub.NotifyArrived();
                     }
                 }
             }
-            IntPtr prev = _prevWndProc;
-            return prev != IntPtr.Zero ? CallWindowProc(prev, hWnd, msg, wParam, lParam) : IntPtr.Zero;
+            return false;
         }
 
         /// <summary>True when Shell_NotifyIcon(NIM_ADD) succeeded (used by the S1 trace log).</summary>
@@ -196,7 +225,7 @@ namespace PreySense.Frontend.Services
 
         private void InitTrayIcon()
         {
-            _hIcon = LoadAppIcon();
+            _hIcon = LoadAppIcon(out _ownsIcon);
             _nid = new NOTIFYICONDATA
             {
                 cbSize = Marshal.SizeOf<NOTIFYICONDATA>(),
@@ -205,14 +234,30 @@ namespace PreySense.Frontend.Services
                 uCallbackMessage = WM_TRAY_CALLBACK,
                 hIcon = _hIcon, szTip = "Performix"
             };
+            AddTrayIcon();
+        }
+
+        private void AddTrayIcon()
+        {
             _isCreated = Shell_NotifyIcon(NIM_ADD, ref _nid);
             if (_isCreated) { _nid.uTimeoutOrVersion = NOTIFYICON_VERSION_4; Shell_NotifyIcon(NIM_SETVERSION, ref _nid); }
         }
 
-        private static IntPtr LoadAppIcon()
+        private static IntPtr LoadAppIcon(out bool ownsIcon)
         {
+            ownsIcon = true;
             try { string p = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "appicon.ico"); if (File.Exists(p)) { var h = LoadImage(IntPtr.Zero, p, IMAGE_ICON, 16, 16, LR_LOADFROMFILE); if (h != IntPtr.Zero) return h; } } catch { }
-            try { string? exe = Environment.ProcessPath ?? Process.GetCurrentProcess().MainModule?.FileName; if (!string.IsNullOrEmpty(exe)) { ExtractIconEx(exe, 0, out _, out IntPtr small, 1); if (small != IntPtr.Zero) return small; } } catch { }
+            try
+            {
+                if (Environment.ProcessPath is { Length: > 0 } exe)
+                {
+                    ExtractIconEx(exe, 0, out IntPtr large, out IntPtr small, 1);
+                    if (large != IntPtr.Zero && large != small) DestroyIcon(large);
+                    if (small != IntPtr.Zero) return small;
+                }
+            }
+            catch { }
+            ownsIcon = false; // LoadIcon returns a shared system icon.
             return LoadIcon(IntPtr.Zero, (IntPtr)IDI_APPLICATION);
         }
 
@@ -241,16 +286,14 @@ namespace PreySense.Frontend.Services
 
         public void Dispose()
         {
+            // On failure keep the delegate rooted until WM_NCDESTROY can retry.
+            if (_callbackRoot.IsAllocated && RemoveWindowSubclass(_hWnd, _subclass, TraySubclassId))
+                _callbackRoot.Free();
             if (_disposed) return;
             _disposed = true;
-            if (_prevWndProc != IntPtr.Zero && _hWnd != IntPtr.Zero)
-            {
-                try { SetWindowLongPtr(_hWnd, GWLP_WNDPROC, _prevWndProc); } catch { }
-                _prevWndProc = IntPtr.Zero;
-            }
-            _wndProcDelegate = null;
             if (_isCreated) { Shell_NotifyIcon(NIM_DELETE, ref _nid); _isCreated = false; }
-            if (_hIcon != IntPtr.Zero) { DestroyIcon(_hIcon); _hIcon = IntPtr.Zero; }
+            if (_ownsIcon && _hIcon != IntPtr.Zero) DestroyIcon(_hIcon);
+            _hIcon = IntPtr.Zero;
         }
     }
 }

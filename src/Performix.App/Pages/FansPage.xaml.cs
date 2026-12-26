@@ -3,20 +3,25 @@
 // Live model write-back: FanCurveCanvas mutates the arrays it is given, and those arrays ARE
 // _profile.Curve.CpuCurve.Temps / .Duties / GpuCurve.GpuTemps / .Duties. So every pointer move
 // writes straight into the ViewModel's curve arrays (no copy, no deferred commit); Apply only
-// persists them via Vm.SaveFanProfile + Vm.SaveForegroundFanBindings + Vm.ApplyFanProfileAsync.
+// persists them via FanCurveStorage.SaveAndApplyAsync.
 
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO;
 using System.Linq;
+using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Hosting;
 using Predex.WinUI.Controls;
+using Predex.WinUI.Controls.Pure;
 using Predex.WinUI.Services;
+using PreySense.Core.Configuration;
 using PreySense.Core.Services;
 using PreySense.Frontend.Services;
 using PreySense.Frontend.ViewModels;
@@ -39,6 +44,9 @@ namespace Predex.WinUI.Pages
         private readonly DispatcherQueue? _dispatcher;
         private readonly PropertyChangedSubscription _vmSubscription = new();
         private readonly Dictionary<byte, FanCurveProfile> _drafts = new();
+        private readonly Dictionary<byte, FanCurveEditHistory> _histories = new();
+        private readonly bool _hasRpmCalibration = HasRpmCalibration();
+        private bool _syncingPoint;
         private readonly Dictionary<byte, string> _bindingDrafts = new();
 
         private MainViewModel? _vm;
@@ -47,7 +55,10 @@ namespace Predex.WinUI.Pages
         private byte _mode = 1;                 // Balanced
         private bool _loading = true;           // true until OnLoaded has loaded the profile
         private bool _applying;
-        private DispatcherQueueTimer? _autoApplyTimer;
+        private CancellationTokenSource? _autoApply;
+        private byte? _actualMode;
+        private int _loadVersion;
+        private bool _editing;
 
         public FansPage()
         {
@@ -62,9 +73,14 @@ namespace Predex.WinUI.Pages
             GpuChart.SelectionChanged += OnChartSelectionChanged;
             ClampOption.Checked += OnClampOptionChanged;
             ClampOption.Unchecked += OnClampOptionChanged;
+            AutoApplyOption.Unchecked += (_, _) => CancelAutoApply();
+            var choices = Enumerable.Range(1, GHelperFanCurve.PointCount).Select(i => $"#{i}").ToArray();
+            CpuIndex.ItemsSource = choices;
+            GpuIndex.ItemsSource = choices;
 
             Loaded += OnLoaded;
             Unloaded += OnUnloaded;
+            Loc.TrackPage(this, OnLanguageChanged);
         }
 
         /// <summary>Assigned by the shell before the page is shown (page contract).</summary>
@@ -77,6 +93,8 @@ namespace Predex.WinUI.Pages
                 _vm = value;
                 if (_vm is null)
                 {
+                    CancelAutoApply();
+                    ++_loadVersion;
                     _vmSubscription.Detach();
                     try { Bindings.StopTracking(); } catch { }
                     return;
@@ -110,6 +128,12 @@ namespace Predex.WinUI.Pages
 
         private void HandleVmPropertyChanged(string? propertyName)
         {
+            if (propertyName == nameof(MainViewModel.ActivePowerMode) && Vm is { } vm && IsLoaded)
+            {
+                ++_loadVersion;
+                _actualMode = ProfileManager.IsSupportedMode(vm.ActivePowerMode) ? vm.ActivePowerMode : null;
+                RefreshHints();
+            }
             if (propertyName is nameof(MainViewModel.CpuFanText) or nameof(MainViewModel.GpuFanText))
                 RaiseFanTexts();
         }
@@ -157,13 +181,11 @@ namespace Predex.WinUI.Pages
 
         // ── Lifetime ────────────────────────────────────────────────────────────
 
-        private void OnLoaded(object sender, RoutedEventArgs e)
+        private async void OnLoaded(object sender, RoutedEventArgs e)
         {
             if (_vm is null) Vm = TryGetShellViewModel();
             _vmSubscription.Attach(_vm, OnVmPropertyChanged);
 
-            LocalizationService.LanguageChanged -= OnLanguageChanged;
-            LocalizationService.LanguageChanged += OnLanguageChanged;
 
             AppearanceService.AccentChanged -= OnAccentChanged;
             AppearanceService.AccentChanged += OnAccentChanged;
@@ -172,18 +194,18 @@ namespace Predex.WinUI.Pages
             TelemetryCoordinator.SnapshotAvailable += OnTelemetrySnapshot;
             ApplyChartTemperatures(TelemetryCoordinator.CurrentSnapshot);
 
-            if (Vm is null)
+            if (Vm is not { } vm)
             {
                 _loading = false;
                 RefreshHints();
                 return;
             }
 
+            int load = ++_loadVersion;
+            _actualMode = ProfileManager.IsSupportedMode(vm.ActivePowerMode) ? vm.ActivePowerMode : null;
+            if (!_editing && !_applying) _mode = _actualMode ?? 1;
             _loading = true;
             PopulateProfileCombo(_mode);
-            _mode = SafeMode();
-            int index = Array.IndexOf(Modes, _mode);
-            ProfileCombo.SelectedIndex = index >= 0 ? index : 2;
 
             LoadProfile();
             _loading = false;
@@ -192,13 +214,28 @@ namespace Predex.WinUI.Pages
             GpuChart.DeviceLabel = Loc.T("GPU Fan");
             RefreshHints();
             UpdateClampFromOption();
+
+            // Read the pipe/WMI once off the UI thread. A late read must never switch
+            // profiles after the user has selected one or started editing.
+            byte? actual = await Task.Run(() => ReadHardwareMode(vm));
+            if (load != _loadVersion || !ReferenceEquals(vm, Vm) || !IsLoaded || !actual.HasValue) return;
+            _actualMode = actual;
+            if (!_editing && !_applying && _mode != actual.Value && !ProfileCombo.IsDropDownOpen)
+            {
+                _loading = true;
+                _mode = actual.Value;
+                ProfileCombo.SelectedIndex = Array.IndexOf(Modes, _mode);
+                LoadProfile();
+                _loading = false;
+            }
+            RefreshHints();
         }
 
         private void OnUnloaded(object sender, RoutedEventArgs e)
         {
-            _autoApplyTimer?.Stop();
+            ++_loadVersion;
+            CancelAutoApply();
             _vmSubscription.Detach();
-            LocalizationService.LanguageChanged -= OnLanguageChanged;
             AppearanceService.AccentChanged -= OnAccentChanged;
             TelemetryCoordinator.SnapshotAvailable -= OnTelemetrySnapshot;
         }
@@ -247,14 +284,16 @@ namespace Predex.WinUI.Pages
         private void ApplyChartTemperatures(TelemetrySnapshot snapshot)
         {
             if (CpuChart is null || GpuChart is null) return;
-            if (!snapshot.IsValid)
+            if (!snapshot.IsValid || TelemetryCoordinator.IsThermalExpired())
             {
                 CpuChart.CurrentTemperature = 0;
                 GpuChart.CurrentTemperature = 0;
+                RefreshPreview();
                 return;
             }
             CpuChart.CurrentTemperature = snapshot.CpuTemp is > 0 and <= 125 ? snapshot.CpuTemp.Value : 0;
             GpuChart.CurrentTemperature = snapshot.GpuTemp is > 0 and <= 125 ? snapshot.GpuTemp.Value : 0;
+            RefreshPreview();
         }
 
         private static MainViewModel? TryGetShellViewModel()
@@ -264,15 +303,15 @@ namespace Predex.WinUI.Pages
         }
 
         /// <summary>Mode the firmware actually reports (pipe cmd 33), not the optimistic UI state.</summary>
-        private byte SafeMode()
+        private static byte? ReadHardwareMode(MainViewModel vm)
         {
             try
             {
-                if (Vm is { } vm && vm.TryGetPowerMode(out byte actual) && ProfileManager.IsSupportedMode(actual))
+                if (vm.TryGetPowerMode(out byte actual) && ProfileManager.IsSupportedMode(actual))
                     return actual;
             }
             catch { /* hardware unavailable → fall back to the saved mode */ }
-            return Vm?.ActivePowerMode ?? 1;
+            return null;
         }
 
         // ── Profile loading ─────────────────────────────────────────────────────
@@ -287,6 +326,8 @@ namespace Predex.WinUI.Pages
                 : Vm?.LoadFanProfile(_mode) ?? FanCurveProfile.CreateDefault(_mode);
 
             _profile.Normalize(_mode);
+            if (draft is null || !_histories.ContainsKey(_mode))
+                _histories[_mode] = new FanCurveEditHistory(_profile.Curve);
 
             SetControlModeSelection(_profile.ControlMode);
             RampUpBox.Value = _profile.Curve.RampUpPercentPerSecond;
@@ -294,8 +335,8 @@ namespace Predex.WinUI.Pages
             HysteresisBox.Value = _profile.Curve.HysteresisCelsius;
             LoadForegroundBindingsForMode();
             SyncChartsFromProfile();
-            CpuChart.SelectedIndex = -1;
-            GpuChart.SelectedIndex = -1;
+            CpuChart.SelectedIndex = 0;
+            GpuChart.SelectedIndex = 0;
             _loading = wasLoading;
 
             RefreshPointReadout();
@@ -325,10 +366,9 @@ namespace Predex.WinUI.Pages
         private void SyncChartsFromProfile()
         {
             ContinuousFanCurve curve = _profile.Curve;
-            CpuChart.Temperatures = curve.CpuCurve.Temps;
-            CpuChart.Duties = curve.CpuCurve.Duties;
-            GpuChart.Temperatures = curve.GpuCurve.GpuTemps;
-            GpuChart.Duties = curve.GpuCurve.GpuDuties;
+            CpuChart.SetCurve(curve.CpuCurve.Temps, curve.CpuCurve.Duties);
+            GpuChart.SetCurve(curve.GpuCurve.GpuTemps, curve.GpuCurve.GpuDuties);
+            RefreshComparison();
         }
 
         private void SetControlModeSelection(FanControlMode mode)
@@ -349,7 +389,8 @@ namespace Predex.WinUI.Pages
         private void OnChartCurveEdited(object? sender, EventArgs e)
         {
             if (_loading) return;
-            _drafts[_mode] = _profile.Copy();
+            _editing = true;
+            CancelAutoApply();
             RefreshPointReadout();
         }
 
@@ -358,40 +399,176 @@ namespace Predex.WinUI.Pages
         private void OnChartEditCompleted(object? sender, EventArgs e)
         {
             if (_loading || _applying) return;
-            if (AutoApplyOption?.IsChecked != true) return;
+            RecordCurve();
             ScheduleAutoApply();
         }
 
-        private void ScheduleAutoApply()
+        private async void ScheduleAutoApply()
         {
-            _autoApplyTimer ??= DispatcherQueue.CreateTimer();
-            _autoApplyTimer.Stop();
-            _autoApplyTimer.Interval = TimeSpan.FromMilliseconds(500);
-            _autoApplyTimer.IsRepeating = false;
-            _autoApplyTimer.Tick -= OnAutoApplyTick;
-            _autoApplyTimer.Tick += OnAutoApplyTick;
-            _autoApplyTimer.Start();
+            if (AutoApplyOption?.IsChecked != true) return;
+            CancelAutoApply();
+            using var pending = new CancellationTokenSource();
+            _autoApply = pending;
+            byte mode = _mode;
+            var snapshot = _profile.Copy();
+            try
+            {
+                await Task.Delay(500, pending.Token);
+                if (pending.IsCancellationRequested || !IsLoaded || _mode != mode ||
+                    _loading || _applying || AutoApplyOption.IsChecked != true) return;
+                _autoApply = null;
+                await ApplyAsync(snapshot);
+            }
+            catch (OperationCanceledException) when (pending.IsCancellationRequested) { }
+            finally
+            {
+                if (ReferenceEquals(_autoApply, pending)) _autoApply = null;
+            }
         }
 
-        private void OnAutoApplyTick(DispatcherQueueTimer sender, object args)
+        private void CancelAutoApply()
         {
-            sender.Stop();
-            _ = ApplyAsync();
+            _autoApply?.Cancel();
+            _autoApply = null;
         }
 
         private void RefreshPointReadout()
         {
-            CpuPointText = FormatPoint(CpuChart);
-            GpuPointText = FormatPoint(GpuChart);
+            if (_syncingPoint) return;
+            _syncingPoint = true;
+            try
+            {
+                SyncPoint(CpuChart, CpuIndex, CpuDegrees, CpuPercent);
+                SyncPoint(GpuChart, GpuIndex, GpuDegrees, GpuPercent);
+            }
+            finally { _syncingPoint = false; }
+            RefreshPreview();
         }
 
-        private static string FormatPoint(FanCurveCanvas chart)
+        private static void SyncPoint(FanCurveCanvas chart, ComboBox picker, NumberBox degrees, NumberBox percent)
         {
-            int index = chart.SelectedIndex;
-            if (index < 0) return string.Empty;
-            if (chart.Temperatures is not { } temps || chart.Duties is not { } duties) return string.Empty;
-            if (index >= temps.Length || index >= duties.Length) return string.Empty;
-            return $"{Loc.T("Selected Point")}: {temps[index]} °C / {duties[index]} %";
+            int i = chart.SelectedIndex;
+            picker.SelectedIndex = i;
+            if (i < 0 || chart.Temperatures is not { } temps || chart.Duties is not { } duties ||
+                i >= temps.Length || i >= duties.Length)
+            {
+                degrees.IsEnabled = percent.IsEnabled = false;
+                degrees.Value = percent.Value = double.NaN;
+                return;
+            }
+            degrees.IsEnabled = percent.IsEnabled = true;
+            var (min, max) = FanCurveMath.TemperatureBounds(temps, i);
+            if (min > degrees.Maximum) degrees.Maximum = max;
+            degrees.Minimum = min;
+            degrees.Maximum = max;
+            degrees.Value = temps[i];
+            percent.Value = duties[i];
+        }
+
+        private void PointIndex_Changed(object sender, SelectionChangedEventArgs args)
+        {
+            if (_loading || _syncingPoint || _applying || sender is not ComboBox picker) return;
+            var chart = picker == CpuIndex ? CpuChart : GpuChart;
+            chart.SelectedIndex = picker.SelectedIndex;
+        }
+
+        private void PointValue_Changed(NumberBox sender, NumberBoxValueChangedEventArgs args)
+        {
+            if (_loading || _syncingPoint || _applying || !EditorEnabled) return;
+            if (double.IsFinite(sender.Value))
+            {
+                var chart = sender == CpuDegrees || sender == CpuPercent ? CpuChart : GpuChart;
+                int value = (int)Math.Round(sender.Value, MidpointRounding.AwayFromZero);
+                if (sender == CpuDegrees || sender == GpuDegrees) chart.SetSelectedPoint(value, null);
+                else chart.SetSelectedPoint(null, value);
+            }
+            RefreshPointReadout();
+        }
+
+        private static bool HasRpmCalibration()
+        {
+            try
+            {
+                string? model = Microsoft.Win32.Registry.GetValue(
+                    @"HKEY_LOCAL_MACHINE\HARDWARE\DESCRIPTION\System\BIOS", "SystemProductName", null) as string;
+                return model?.Trim().EndsWith("PH317-55", StringComparison.OrdinalIgnoreCase) == true;
+            }
+            catch (Exception) { return false; }
+        }
+
+        private void RefreshPreview()
+        {
+            CpuPointText = Preview(CpuChart);
+            GpuPointText = Preview(GpuChart);
+        }
+
+        private string Preview(FanCurveCanvas chart)
+        {
+            if (chart.CurrentTemperature is < 20 or > 110 || chart.Temperatures is null ||
+                chart.Duties is null) return string.Empty;
+            int temperature = (int)Math.Round(chart.CurrentTemperature);
+            int duty = FanCurveMath.Interpolate(chart.Temperatures, chart.Duties, temperature);
+            string preview = $"{temperature} °C · {duty}%";
+            return _hasRpmCalibration ? $"{preview} · ≈{FanRpmCalibration.DutyToRpm(duty)} RPM" : preview;
+        }
+
+        private void Compare_Click(object sender, RoutedEventArgs e) => RefreshComparison();
+
+        private void RefreshComparison()
+        {
+            if (!_histories.TryGetValue(_mode, out var history)) return;
+            bool show = CompareOption.IsChecked == true;
+            var original = history.Original;
+            CpuChart.SetComparison(original.CpuCurve.Temps, original.CpuCurve.Duties, show);
+            GpuChart.SetComparison(original.GpuCurve.GpuTemps, original.GpuCurve.GpuDuties, show);
+        }
+
+        private void RecordCurve()
+        {
+            _drafts[_mode] = _profile.Copy();
+            if (_histories.TryGetValue(_mode, out var history)) history.Record(_profile.Curve);
+            RefreshHistoryButtons();
+        }
+
+        private void RefreshHistoryButtons()
+        {
+            _histories.TryGetValue(_mode, out var history);
+            UndoButton.IsEnabled = EditorEnabled && history?.CanUndo == true;
+            RedoButton.IsEnabled = EditorEnabled && history?.CanRedo == true;
+        }
+
+        private void History_Click(object sender, RoutedEventArgs e)
+        {
+            if (_loading || _applying || !EditorEnabled || !_histories.TryGetValue(_mode, out var history)) return;
+            var curve = ReferenceEquals(sender, UndoButton) ? history.Undo() : history.Redo();
+            if (curve is null) return;
+            CancelAutoApply();
+            _loading = true;
+            try
+            {
+                _profile.Curve = curve;
+                RampUpBox.Value = curve.RampUpPercentPerSecond;
+                RampDownBox.Value = curve.RampDownPercentPerSecond;
+                HysteresisBox.Value = curve.HysteresisCelsius;
+                SyncChartsFromProfile();
+                RefreshPointReadout();
+                _drafts[_mode] = _profile.Copy();
+                RefreshHistoryButtons();
+            }
+            finally { _loading = false; }
+            ScheduleAutoApply();
+
+            if (!new Windows.UI.ViewManagement.UISettings().AnimationsEnabled) return;
+            foreach (var chart in new[] { CpuChart, GpuChart })
+            {
+                var visual = ElementCompositionPreview.GetElementVisual(chart);
+                var fade = visual.Compositor.CreateScalarKeyFrameAnimation();
+                fade.InsertKeyFrame(0, 0.55f);
+                fade.InsertKeyFrame(1, 1, visual.Compositor.CreateCubicBezierEasingFunction(
+                    new Vector2(0.23f, 1), new Vector2(0.32f, 1)));
+                fade.Duration = TimeSpan.FromMilliseconds(150);
+                visual.StartAnimation("Opacity", fade);
+            }
         }
 
         private void OnClampOptionChanged(object sender, RoutedEventArgs e) => UpdateClampFromOption();
@@ -406,6 +583,8 @@ namespace Predex.WinUI.Pages
         private void CurveField_Changed(NumberBox sender, NumberBoxValueChangedEventArgs args)
         {
             if (_loading || double.IsNaN(sender.Value)) return;
+            _editing = true;
+            CancelAutoApply();
             ContinuousFanCurve curve = _profile.Curve;
             if (ReferenceEquals(sender, RampUpBox))
                 curve.RampUpPercentPerSecond = (int)Math.Round(sender.Value);
@@ -415,12 +594,14 @@ namespace Predex.WinUI.Pages
                 curve.HysteresisCelsius = (int)Math.Round(sender.Value);
             else
                 return;
-            _drafts[_mode] = _profile.Copy();
+            RecordCurve();
+            ScheduleAutoApply();
         }
 
         private void ForegroundBindingsBox_TextChanged(object sender, TextChangedEventArgs e)
         {
             if (_loading) return;
+            if (ForegroundBindingsBox.FocusState != FocusState.Unfocused) _editing = true;
             _bindingDrafts[_mode] = ForegroundBindingsBox.Text ?? string.Empty;
         }
 
@@ -439,6 +620,8 @@ namespace Predex.WinUI.Pages
 
         private void SelectControlMode(FanControlMode mode)
         {
+            _editing = true;
+            CancelAutoApply();
             SetControlModeSelection(mode);
             RefreshEditorState();
 
@@ -457,6 +640,7 @@ namespace Predex.WinUI.Pages
             }
 
             FanControlMode previous = _profile.ControlMode;
+            ErrorText.Visibility = Visibility.Collapsed;
             _applying = true;
             RefreshEditorState();
 
@@ -464,12 +648,15 @@ namespace Predex.WinUI.Pages
             {
                 _profile.ControlMode = mode;
                 _profile.Normalize(_mode);
+                // Normalize replaces the arrays. Dragging must still write to this profile.
+                SyncChartsFromProfile();
+                RefreshPointReadout();
                 _drafts[_mode] = _profile.Copy();
 
                 byte operatingMode = _mode;
                 FanCurveProfile snapshot = _profile.Copy();
-                await Task.Run(() => vm.SaveFanProfile(operatingMode, snapshot));
-                await vm.ApplyFanProfileAsync();
+                await FanCurveStorage.SaveAndApplyAsync(ConfigurationService.Instance, operatingMode, snapshot,
+                    null, vm.InvalidateForegroundFanBindings, vm.ApplyFanProfileAsync);
 
                 ShellLog.Write("fans",
                     $"controlMode {previous} -> {mode} applied for operating mode {operatingMode}");
@@ -477,11 +664,11 @@ namespace Predex.WinUI.Pages
             }
             catch (Exception ex)
             {
-                _profile.ControlMode = previous;
+                _profile.ControlMode = vm.LoadFanProfile(_mode).ControlMode;
                 _drafts[_mode] = _profile.Copy();
-                SetControlModeSelection(previous);
+                SetControlModeSelection(_profile.ControlMode);
                 ShellLog.Write("fans",
-                    $"controlMode {previous} -> {mode} FAILED, rolled back: {ex.Message}");
+                    $"controlMode {previous} -> {mode} failed: {ex.Message}");
                 ShowError(ex);
             }
             finally
@@ -499,6 +686,8 @@ namespace Predex.WinUI.Pages
             byte next = Modes[index];
             if (next == _mode) return;
 
+            _editing = true;
+            CancelAutoApply();
             _drafts[_mode] = _profile.Copy();
             if (ForegroundBindingsBox is not null)
                 _bindingDrafts[_mode] = ForegroundBindingsBox.Text ?? string.Empty;
@@ -509,9 +698,10 @@ namespace Predex.WinUI.Pages
 
         private void RefreshHints()
         {
-            byte actual = SafeMode();
             string editing = Loc.T(ProfileManager.ModeToProfileName(_mode));
-            EditingHint = _mode == actual
+            EditingHint = _actualMode is not byte actual
+                ? LocalizationService.Format("Editing {0} · current mode unavailable", editing)
+                : _mode == actual
                 ? LocalizationService.Format("Editing: {0} (current mode)", editing)
                 : LocalizationService.Format("Editing: {0} — current mode is {1}",
                     editing, Loc.T(ProfileManager.ModeToProfileName(actual)));
@@ -523,6 +713,7 @@ namespace Predex.WinUI.Pages
         {
             bool editable = IsEditableMode(_selectedControlMode) && !_applying;
             EditorEnabled = editable;
+            RefreshHistoryButtons();
             EditorOpacity = editable ? 1.0 : 0.45;
             LockedHintVisibility = editable ? Visibility.Collapsed : Visibility.Visible;
             EditorTooltip = Loc.T(editable ? DragHintSource : LockedHintSource);
@@ -539,14 +730,15 @@ namespace Predex.WinUI.Pages
         private async void Restore_Click(object sender, RoutedEventArgs e)
         {
             if (_applying) return;
+            CancelAutoApply();
 
             FanCurveProfile defaults = FanCurveProfile.CreateDefault(_mode);
             defaults.ControlMode = FanControlMode.Curve;
             defaults.Curve.CpuCurve = GHelperFanCurve.Default(_mode);
             defaults.Curve.GpuCurve = GHelperFanCurve.Default(_mode);
-            _drafts[_mode] = defaults;
             _profile = defaults.Copy();
             _profile.Normalize(_mode);
+            RecordCurve();
 
             bool wasLoading = _loading;
             _loading = true;
@@ -565,9 +757,11 @@ namespace Predex.WinUI.Pages
             await ApplyAsync();
         }
 
-        private async Task ApplyAsync()
+        private async Task ApplyAsync(FanCurveProfile? autoSnapshot = null)
         {
             if (_applying) return;
+            CancelAutoApply();
+            _editing = true;
             _applying = true;
             RefreshEditorState();
             ErrorText.Visibility = Visibility.Collapsed;
@@ -579,6 +773,8 @@ namespace Predex.WinUI.Pages
                 if (!double.IsNaN(RampDownBox.Value)) _profile.Curve.RampDownPercentPerSecond = (int)Math.Round(RampDownBox.Value);
                 if (!double.IsNaN(HysteresisBox.Value)) _profile.Curve.HysteresisCelsius = (int)Math.Round(HysteresisBox.Value);
                 _profile.Normalize(_mode);
+                SyncChartsFromProfile();
+                RefreshPointReadout();
 
                 if (Vm is not { } vm)
                 {
@@ -587,7 +783,7 @@ namespace Predex.WinUI.Pages
                 }
 
                 byte mode = _mode;
-                FanCurveProfile snapshot = _profile.Copy();
+                FanCurveProfile snapshot = autoSnapshot ?? _profile.Copy();
                 _bindingDrafts[mode] = ForegroundBindingsBox?.Text ?? string.Empty;
 
                 var mergedBindings = new Dictionary<string, byte>(
@@ -610,22 +806,23 @@ namespace Predex.WinUI.Pages
                     }
                 }
 
-                await Task.Run(() =>
-                {
-                    vm.SaveFanProfile(mode, snapshot);
-                    vm.SaveForegroundFanBindings(mergedBindings);
-                });
-                await vm.ApplyFanProfileAsync();
+                await FanCurveStorage.SaveAndApplyAsync(ConfigurationService.Instance, mode, snapshot,
+                    autoSnapshot is null ? mergedBindings : null,
+                    vm.InvalidateForegroundFanBindings, vm.ApplyFanProfileAsync);
 
-                _bindingDrafts.Clear();
+                if (autoSnapshot is null) _bindingDrafts.Clear();
                 _drafts[mode] = _profile.Copy();
                 SetControlModeSelection(_profile.ControlMode);
-                SyncChartsFromProfile();
-                RefreshPointReadout();
                 RefreshHints();
             }
             catch (Exception ex)
             {
+                if (Vm is { } vm)
+                {
+                    _profile.ControlMode = vm.LoadFanProfile(_mode).ControlMode;
+                    _drafts[_mode] = _profile.Copy();
+                    SetControlModeSelection(_profile.ControlMode);
+                }
                 ShowError(ex);
             }
             finally

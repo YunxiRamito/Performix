@@ -6,9 +6,9 @@
 // The LED is owned by firmware / EC and follows the operating mode; nothing in this file
 // (or in its callers) may write keyboard lighting (SetGamingRgbKb / LED paths).
 //
-// Direction comes from the live mode, not from a stored flag: MainViewModel.ActivePowerMode
-// is the mode the ViewModel last confirmed against the EC (pipe cmd 33), so a press after a
-// process restart still toggles the right way without a new config field. The remembered
+// A second press follows the latest queued selection during the EC transition window.
+// Otherwise the ViewModel supplies the last confirmed mode, so a press after a process
+// restart still toggles the right way without a new config field. The remembered
 // "previous" byte is only a shortcut for the way back, and the fallback when the live mode
 // cannot be read (0xFF after a failed switch).
 
@@ -105,13 +105,12 @@ namespace Predex.WinUI.Services
         }
 
         /// <summary>
-        /// Live operating mode. <c>ActivePowerMode</c> is the fast path (it is reconciled to the
-        /// EC after every confirmed switch); 0xFF / garbage means the last switch failed, so ask
-        /// the hardware once — the pipe round trip blocks, hence the Task.Run.
+        /// Follow the pending selection or the confirmed mode. If neither is available
+        /// after a failed switch, read the hardware once off the UI thread.
         /// </summary>
         private static async Task<byte> ResolveCurrentModeAsync(MainViewModel viewModel)
         {
-            byte mode = viewModel.ActivePowerMode;
+            byte mode = viewModel.PeekPendingOrActiveMode();
             if (ProfileManager.IsSupportedMode(mode))
                 return mode;
 

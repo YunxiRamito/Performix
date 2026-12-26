@@ -41,7 +41,7 @@ namespace Predex.WinUI.Pages
         {
             InitializeComponent();
             Loaded += OnLoaded;
-            Unloaded += OnUnloaded;
+            Loc.TrackPage(this, OnLanguageChanged);
         }
 
         // ── Selection state read by the x:Bind function bindings ─────────────────
@@ -59,13 +59,8 @@ namespace Predex.WinUI.Pages
         // ── Lifetime ─────────────────────────────────────────────────────────────
         private void OnLoaded(object sender, RoutedEventArgs e)
         {
-            LocalizationService.LanguageChanged -= OnLanguageChanged;
-            LocalizationService.LanguageChanged += OnLanguageChanged;
             SyncFromState();
         }
-
-        private void OnUnloaded(object sender, RoutedEventArgs e)
-            => LocalizationService.LanguageChanged -= OnLanguageChanged;
 
         private void OnLanguageChanged(object? sender, EventArgs e)
         {

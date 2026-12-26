@@ -53,7 +53,7 @@
     <ScrollViewer x:Name="PageScroll" Grid.Row="0" Padding="12,12,12,12"
                   HorizontalScrollBarVisibility="Disabled"
                   VerticalScrollBarVisibility="Auto">
-      <StackPanel Spacing="8" MaxWidth="720" HorizontalAlignment="Stretch">
+      <StackPanel Spacing="8" MaxWidth="920" HorizontalAlignment="Stretch">
 
         <!-- ═══ Header: refreshing chip only (collapsed cleanly when idle) ═══ -->
         <Grid ColumnSpacing="8"
@@ -716,6 +716,13 @@
               <StackPanel Spacing="4" x:Name="KeyboardLayoutPanel" Visibility="Collapsed">
                 <TextBlock Text="{x:Bind local:Loc.T('Individual key / LED colors (Direct mode)')}"
                            Style="{StaticResource CaptionTextStyle}" TextWrapping="Wrap"/>
+                <ComboBox x:Name="KeyPicker" HorizontalAlignment="Stretch"
+                          ItemsSource="{x:Bind Vm.LightingLedEditors, Mode=OneWay}"
+                          SelectedItem="{x:Bind Vm.SelectedLightingKey, Mode=OneWay}"
+                          SelectionChanged="KeyPicker_SelectionChanged" DisplayMemberPath="Name"
+                          PlaceholderText="{x:Bind local:Loc.T('Select a key by name')}"
+                          AutomationProperties.Name="{x:Bind local:Loc.T('Select a key by name')}"
+                          AutomationProperties.AutomationId="CmbLightingKey"/>
                 <Viewbox Stretch="Uniform" StretchDirection="DownOnly" MaxHeight="280"
                          HorizontalAlignment="Stretch">
                   <controls:KeyboardLayoutView x:Name="KeyboardLayout"

@@ -500,7 +500,7 @@
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="Auto"/>
               </Grid.ColumnDefinitions>
-              <TextBlock Grid.Column="0" Text="{x:Bind local:Loc.T('GPU Overclocking')}"
+              <TextBlock Grid.Column="0" Text="{x:Bind local:Loc.T('Edit GPU offsets')}"
                          Style="{StaticResource SectionTitleStyle}"/>
               <FontIcon Grid.Column="1"
                         Style="{StaticResource SettingHelpGlyphStyle}"
@@ -512,11 +512,17 @@
                           OnContent="{x:Bind local:Loc.T('On')}"
                           OffContent="{x:Bind local:Loc.T('Off')}"
                           IsOn="{x:Bind GpuOverclockEnabled, Mode=TwoWay}"
-                          IsEnabled="{x:Bind Vm.IsGpuClockTuningAvailable, Mode=OneWay}"
+                          IsEnabled="{x:Bind CanRestoreGpu, Mode=OneWay}"
                           AutomationProperties.AutomationId="ChkEnableGpuOverclocking"
-                          AutomationProperties.Name="{x:Bind local:Loc.T('Apply GPU clock offsets')}"
-                          ToolTipService.ToolTip="{x:Bind local:Loc.T('Apply GPU clock offsets')}"/>
+                          AutomationProperties.Name="{x:Bind local:Loc.T('Edit GPU offsets')}"
+                          AutomationProperties.HelpText="{x:Bind GpuOverclockTooltip}"
+                          ToolTipService.ToolTip="{x:Bind GpuOverclockTooltip}"/>
           </Grid>
+
+          <TextBlock Text="{x:Bind GpuLiveOffsets, Mode=OneWay}"
+                     Style="{StaticResource SettingHintStyle}" TextWrapping="Wrap"
+                     Visibility="{x:Bind local:Converters.BoolToVis(Vm.IsGpuClockTuningAvailable), Mode=OneWay}"
+                     AutomationProperties.AutomationId="TxtGpuLiveOffsets"/>
 
           <!-- Unsupported GPU / driver: the block stays visible and says why -->
           <TextBlock Text="{x:Bind Vm.GpuClockTuningUnavailableReason, Mode=OneWay}"
@@ -586,11 +592,13 @@
                     AutomationProperties.Name="{x:Bind local:Loc.T('Apply GPU clock offsets')}"
                     Content="{x:Bind local:Loc.T('Apply')}"/>
             <Button Grid.Column="1" Style="{StaticResource SecondaryButtonStyle}"
-                    IsEnabled="{x:Bind GpuChildrenEnabled, Mode=OneWay}"
+                    IsEnabled="{x:Bind CanRestoreGpu, Mode=OneWay}"
                     Click="ResetGpuClock_Click"
                     AutomationProperties.AutomationId="BtnResetGpuClockOffsets"
-                    AutomationProperties.Name="{x:Bind local:Loc.T('Restore Default 0/0 MHz')}"
-                    Content="{x:Bind local:Loc.T('Restore Default 0/0 MHz')}"/>
+                    AutomationProperties.Name="{x:Bind local:Loc.T('Restore this mode')}"
+                    AutomationProperties.HelpText="{x:Bind GpuOverclockTooltip}"
+                    ToolTipService.ToolTip="{x:Bind GpuOverclockTooltip}"
+                    Content="{x:Bind local:Loc.T('Restore this mode')}"/>
           </Grid>
         </StackPanel>
       </Border>

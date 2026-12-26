@@ -15,6 +15,36 @@ public class ShellAnimationGuardsTests
     // ── HideCompletionGate (problem 3) ────────────────────────────────────────────
 
     [TestMethod]
+    public void Toggle_ShowsHiddenPanelAndHidesVisiblePanelRegardlessOfFocus()
+    {
+        var gate = new HideCompletionGate();
+        Assert.IsTrue(gate.ShouldShowOnToggle(windowVisible: false));
+        Assert.IsFalse(gate.ShouldShowOnToggle(windowVisible: true));
+
+        long hide = gate.Arm();
+        Assert.IsTrue(gate.TryComplete(hide));
+        Assert.IsFalse(gate.IsPending);
+        Assert.IsFalse(gate.TryComplete(hide), "A hide must only release the page tree once.");
+        Assert.IsTrue(gate.ShouldShowOnToggle(windowVisible: false));
+    }
+
+    [TestMethod]
+    public void RapidToggle_ReversesPendingHideAndRejectsItsLateCompletion()
+    {
+        var gate = new HideCompletionGate();
+        long first = gate.Arm();
+        Assert.IsTrue(gate.ShouldShowOnToggle(windowVisible: true), "The HWND is visible during the exit animation.");
+        gate.CancelPending();
+        Assert.IsFalse(gate.ShouldShowOnToggle(windowVisible: true));
+
+        long second = gate.Arm();
+        Assert.IsFalse(gate.TryComplete(first));
+        Assert.IsTrue(gate.IsPending, "The stale callback must leave the newer hide alone.");
+        Assert.IsTrue(gate.TryComplete(second));
+        Assert.IsFalse(gate.IsPending);
+    }
+
+    [TestMethod]
     public void ArmedHide_IsStillAllowedToHideWhenNothingShowsInBetween()
     {
         var gate = new HideCompletionGate();

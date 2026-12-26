@@ -12,7 +12,11 @@ public enum TelemetryDemand
     Overlay = 1 << 1,
     FanController = 1 << 2,
     /// <summary>Load metrics for the fan scheduler predictive layer (CPU/GPU usage only).</summary>
-    FanScheduler = 1 << 3
+    FanScheduler = 1 << 3,
+    /// <summary>Keep the shared heartbeat alive without requiring a sensor read.</summary>
+    ForegroundFanBindings = 1 << 4,
+    /// <summary>Closed-loop feedback for the active curve only.</summary>
+    FanRpmFeedback = 1 << 5
 }
 
 public readonly record struct FrameTelemetry(double? FramesPerSecond, double? FrameTimeMilliseconds, int? ProcessId);
@@ -106,25 +110,39 @@ public readonly record struct TelemetrySnapshot(
         IsFanOnly: false,
         ThermalTimestampTicks: 0);
 
-    public TelemetrySnapshot WithFanTemperatures(int? cpuTemp, int? gpuTemp, long fanTimestampTicks) => this with
+    public TelemetrySnapshot WithFanTemperatures(int? cpuTemp, int? gpuTemp, long fanTimestampTicks,
+        int? cpuRpm = null, int? gpuRpm = null) => this with
     {
         ThermalTimestampTicks = fanTimestampTicks,
         CpuTemp = cpuTemp,
         GpuTemp = gpuTemp,
+        // Never promote the previous UI sample's RPM to the new thermal timestamp.
+        CpuRpm = cpuRpm,
+        GpuRpm = gpuRpm,
         IsValid = IsValid || (cpuTemp > 0 || gpuTemp > 0),
         IsFanOnly = true
     };
 
+    internal TelemetrySnapshot ExpireFanFeedback(long now, double maxAgeSeconds)
+    {
+        // A hidden window can have fresh fan feedback but no full UI timestamp.
+        if ((CpuRpm.HasValue || GpuRpm.HasValue) &&
+            (EffectiveThermalTicks <= 0 || Stopwatch.GetElapsedTime(EffectiveThermalTicks, now).TotalSeconds > maxAgeSeconds))
+            return this with { CpuRpm = null, GpuRpm = null };
+        return this;
+    }
+
     public TelemetrySnapshot ExpireFullTelemetryIfStale(long now, double maxAgeSeconds = 4.0, Func<long>? timestampProvider = null)
     {
-        if (TimestampTicks <= 0) return this;
+        var current = ExpireFanFeedback(now, maxAgeSeconds);
+        if (TimestampTicks <= 0) return current;
         double age = timestampProvider != null
             ? (double)(now - TimestampTicks) / Stopwatch.Frequency
             : Stopwatch.GetElapsedTime(TimestampTicks, now).TotalSeconds;
 
         if (age > maxAgeSeconds)
         {
-            return this with
+            return current with
             {
                 CpuUsage = null,
                 CpuMaxCoreUsage = null,
@@ -159,7 +177,7 @@ public readonly record struct TelemetrySnapshot(
                 TimestampTicks = 0
             };
         }
-        return this;
+        return current;
     }
 
     public HardwareTelemetry ToHardwareTelemetry() => new(
@@ -211,6 +229,13 @@ public static class TelemetryCoordinator
     private static int _cycleInProgress;
     private static TelemetrySnapshot _currentSnapshot = TelemetrySnapshot.Empty;
     private static long _lastPollTicks;
+    // A read started before resume must not repopulate the cleared cache, even if
+    // its hardware call returns a timestamp that appears fresh after wake.
+    private static int _snapshotGeneration;
+    // A full MCP read may take longer than the timer interval. Give the next hardware turn
+    // to the fan poll even when a client immediately asks for another full sample.
+    private static (TelemetryMetrics Metrics, TelemetrySnapshot Snapshot, long Completed)? _awaitingFanPoll;
+    private const double OnDemandFreshnessSeconds = 1.5;
 
     private const double StaleSnapshotSeconds = 4.0;
     private const double MaxThermalStalenessSeconds = 3.0;
@@ -276,7 +301,11 @@ public static class TelemetryCoordinator
                 if (demand.HasFlag(TelemetryDemand.MainWindow)) metrics |= MainWindowMetrics | _mainWindowExtraMetrics;
                 if (demand.HasFlag(TelemetryDemand.Overlay)) metrics |= _overlayMetrics;
                 if (demand.HasFlag(TelemetryDemand.FanController))
+                {
                     metrics |= TelemetryMetrics.Temperatures;
+                    if (demand.HasFlag(TelemetryDemand.FanRpmFeedback))
+                        metrics |= TelemetryMetrics.CpuFanRpm | TelemetryMetrics.GpuFanRpm;
+                }
                 return metrics;
             }
         }
@@ -383,7 +412,11 @@ public static class TelemetryCoordinator
         {
             bool needsHardware = (RequestedMetrics & TelemetryMetrics.Hardware) != TelemetryMetrics.None &&
                 (_metricSampler != null || _customFullSampler != null || _customFanOnlySampler != null);
-            if (!_overlayActive && !needsHardware) { MasterTimer.Stop(); return; }
+            if (!_overlayActive && !needsHardware && !ActiveDemand.HasFlag(TelemetryDemand.ForegroundFanBindings))
+            {
+                MasterTimer.Stop();
+                return;
+            }
             if (Volatile.Read(ref _cycleInProgress) == 0 && !MasterTimer.Enabled) MasterTimer.Start();
         }
     }
@@ -399,13 +432,27 @@ public static class TelemetryCoordinator
     }
 
     public static void SetDemand(TelemetryDemand demand, bool active)
+        => ReplaceDemand(demand, active ? demand : TelemetryDemand.None);
+
+    public static void SetFanDemand(bool temperatures, bool closedLoop, bool foregroundBindings)
+    {
+        const TelemetryDemand fanFlags = TelemetryDemand.FanController | TelemetryDemand.FanRpmFeedback |
+                                         TelemetryDemand.ForegroundFanBindings;
+        var enabled = temperatures ? TelemetryDemand.FanController : TelemetryDemand.None;
+        if (temperatures && closedLoop) enabled |= TelemetryDemand.FanRpmFeedback;
+        if (foregroundBindings) enabled |= TelemetryDemand.ForegroundFanBindings;
+        ReplaceDemand(fanFlags, enabled);
+    }
+
+    private static void ReplaceDemand(TelemetryDemand mask, TelemetryDemand enabled)
     {
         lock (SyncLock)
         {
             int oldMask = _demandMask;
-            int newMask = active ? oldMask | (int)demand : oldMask & ~(int)demand;
+            int newMask = (oldMask & ~(int)mask) | (int)enabled;
             if (oldMask == newMask) return;
             Volatile.Write(ref _demandMask, newMask);
+            if ((newMask & (int)TelemetryDemand.FanController) == 0) _awaitingFanPoll = null;
             ScheduleNextMasterTick();
         }
     }
@@ -416,6 +463,7 @@ public static class TelemetryCoordinator
         lock (SyncLock)
         {
             _metricSampler = sampler;
+            _awaitingFanPoll = null;
             _customFullSampler = _customFanOnlySampler = null;
             _customTimestampProvider = timestampProvider;
             ScheduleNextMasterTick();
@@ -440,6 +488,7 @@ public static class TelemetryCoordinator
         {
             _customFullSampler = fullSampler;
             _customFanOnlySampler = fanOnlySampler;
+            _awaitingFanPoll = null;
             _customTimestampProvider = timestampProvider;
 
             _metricSampler = null;
@@ -464,7 +513,9 @@ public static class TelemetryCoordinator
             _metricSampler = null;
             _frameSampler = null;
             _currentSnapshot = TelemetrySnapshot.Empty;
+            _snapshotGeneration++;
             _lastPollTicks = 0;
+            _awaitingFanPoll = null;
             Volatile.Write(ref _demandMask, 0);
             Interlocked.Exchange(ref _pollInProgress, 0);
             TelemetryInstrumentation.Reset();
@@ -476,6 +527,8 @@ public static class TelemetryCoordinator
         lock (SyncLock)
         {
             _currentSnapshot = TelemetrySnapshot.Empty;
+            _snapshotGeneration++;
+            _awaitingFanPoll = null;
         }
     }
 
@@ -484,6 +537,21 @@ public static class TelemetryCoordinator
         IsThermalExpired(MaxThermalStalenessSeconds)
             ? new HardwareTelemetry(-1, -1, -1, -1, -1, -1, float.NaN, false, 0, PowerSource: PowerSourceKind.Unknown)
             : CurrentSnapshot.ToHardwareTelemetry();
+
+    private static TelemetrySnapshot OnDemandFallback(TelemetryMetrics requested)
+    {
+        lock (SyncLock)
+        {
+            long now = _customTimestampProvider?.Invoke() ?? Stopwatch.GetTimestamp();
+            if (_awaitingFanPoll is { } cached && cached.Snapshot.IsValid &&
+                (cached.Metrics & requested) == requested &&
+                Stopwatch.GetElapsedTime(cached.Completed, now).TotalSeconds <= OnDemandFreshnessSeconds)
+                return cached.Snapshot;
+
+            // RPM belongs to the thermal sample, including a fan-only closed-loop poll.
+            return CurrentSnapshot.ExpireFanFeedback(now, OnDemandFreshnessSeconds);
+        }
+    }
 
     /// <summary>
     /// Performs a single on-demand hardware sample without modifying <see cref="ActiveDemand"/>
@@ -498,8 +566,12 @@ public static class TelemetryCoordinator
 
         Func<TelemetryMetrics, bool, TelemetrySnapshot>? metricSampler;
         Func<TelemetrySnapshot>? fullSampler;
+        int generation;
         lock (SyncLock)
         {
+            generation = _snapshotGeneration;
+            if (_awaitingFanPoll.HasValue)
+                return OnDemandFallback(hardwareMetrics);
             metricSampler = _metricSampler;
             fullSampler = _customFullSampler;
         }
@@ -507,20 +579,43 @@ public static class TelemetryCoordinator
         if (metricSampler == null && fullSampler == null)
             return CurrentSnapshot;
 
-        using var lease = HardwareOperationGate.TryEnterTelemetry(200);
+        // Don't queue external readers ahead of the shared temperature sampler. Check
+        // under the lease too, in case fan control started while we waited for the gate.
+        using var lease = HardwareOperationGate.TryEnterTelemetry(
+            ActiveDemand.HasFlag(TelemetryDemand.FanController) ? 0 : 200);
         if (lease == null)
-            return CurrentSnapshot;
+            return OnDemandFallback(hardwareMetrics);
 
+        lock (SyncLock)
+        {
+            if (_awaitingFanPoll.HasValue ||
+                (ActiveDemand.HasFlag(TelemetryDemand.FanController) && Volatile.Read(ref _pollInProgress) != 0))
+                return OnDemandFallback(hardwareMetrics);
+        }
+
+        var sample = TelemetrySnapshot.Empty;
         try
         {
-            return metricSampler != null
+            sample = metricSampler != null
                 ? metricSampler(hardwareMetrics, false)
                 : fullSampler!();
+            lock (SyncLock)
+                return generation == _snapshotGeneration ? sample : TelemetrySnapshot.Empty;
         }
         catch (Exception ex)
         {
             AppLogger.Log($"On-demand telemetry sample failed: {ex.Message}");
-            return CurrentSnapshot;
+            return OnDemandFallback(hardwareMetrics);
+        }
+        finally
+        {
+            // Even a failed or slow MCP read yields the next turn. Never publish the
+            // external sample as a new controller tick or advance the shared poll clock.
+            lock (SyncLock)
+            {
+                if (generation == _snapshotGeneration && ActiveDemand.HasFlag(TelemetryDemand.FanController))
+                    _awaitingFanPoll = (hardwareMetrics, sample, _customTimestampProvider?.Invoke() ?? Stopwatch.GetTimestamp());
+            }
         }
     }
 
@@ -537,9 +632,11 @@ public static class TelemetryCoordinator
         TelemetryMetrics metrics;
         bool uiDemand;
         bool wantsFrames;
+        int generation;
         Func<long>? timestampProvider;
         lock (SyncLock)
         {
+            generation = _snapshotGeneration;
             timestampProvider = _customTimestampProvider;
             metrics = RequestedMetrics;
             wantsFrames = (metrics & TelemetryMetrics.FrameRate) != 0;
@@ -566,6 +663,7 @@ public static class TelemetryCoordinator
         var snapshot = TelemetrySnapshot.Empty;
         bool producedSnapshot = false;
         bool sampled = false;
+        bool sampledTemperatures = false;
         try
         {
             if (metrics != TelemetryMetrics.None && (metricSampler != null || fullSampler != null || fanOnlySampler != null))
@@ -590,6 +688,7 @@ public static class TelemetryCoordinator
                     sampled = true;
                     snapshot = metricSampler != null ? metricSampler(metrics, !uiDemand)
                         : uiDemand ? (fullSampler ?? fanOnlySampler!)() : (fanOnlySampler ?? fullSampler!)();
+                    sampledTemperatures = (metrics & TelemetryMetrics.Temperatures) == TelemetryMetrics.Temperatures;
                     if (!uiDemand && snapshot.IsFanOnly)
                     {
                         lock (SyncLock)
@@ -598,7 +697,8 @@ public static class TelemetryCoordinator
                             {
                                 long now = _customTimestampProvider != null ? _customTimestampProvider() : Stopwatch.GetTimestamp();
                                 snapshot = _currentSnapshot.ExpireFullTelemetryIfStale(now, StaleSnapshotSeconds, _customTimestampProvider)
-                                    .WithFanTemperatures(snapshot.CpuTemp, snapshot.GpuTemp, snapshot.EffectiveThermalTicks);
+                                    .WithFanTemperatures(snapshot.CpuTemp, snapshot.GpuTemp, snapshot.EffectiveThermalTicks,
+                                        snapshot.CpuRpm, snapshot.GpuRpm);
                             }
                         }
                     }
@@ -628,9 +728,13 @@ public static class TelemetryCoordinator
             {
                 lock (SyncLock)
                 {
+                    if (generation != _snapshotGeneration) return;
+                    long completed = _customTimestampProvider?.Invoke() ?? Stopwatch.GetTimestamp();
+                    snapshot = snapshot.ExpireFanFeedback(completed, MaxThermalStalenessSeconds);
                     _currentSnapshot = snapshot;
+                    if (sampledTemperatures) _awaitingFanPoll = null;
                     // A busy hardware gate only invalidates stale data; it does not consume a sampling interval.
-                    if (sampled) _lastPollTicks = _customTimestampProvider != null ? _customTimestampProvider() : Stopwatch.GetTimestamp();
+                    if (sampled) _lastPollTicks = completed;
                 }
                 Interlocked.Increment(ref TelemetryInstrumentation.TotalSnapshotsProduced);
             }
@@ -642,6 +746,7 @@ public static class TelemetryCoordinator
         if (handler == null) return;
         foreach (Action<TelemetrySnapshot> subscriber in handler.GetInvocationList())
         {
+            if (generation != Volatile.Read(ref _snapshotGeneration)) return;
             try
             {
                 subscriber(snapshot);

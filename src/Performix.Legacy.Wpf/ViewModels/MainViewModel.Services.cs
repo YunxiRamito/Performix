@@ -11,17 +11,17 @@ namespace PreySense.Frontend.ViewModels
         // Acer OEM Services Debloater
         [ObservableProperty]
         [NotifyPropertyChangedFor(nameof(IsAcerServicesEnabled))]
-        private bool _isAcerServicesDebloated = false;
-        [ObservableProperty] private string _debloaterStatusText = "Acer OEM Services: Active";
+        public partial bool IsAcerServicesDebloated { get; set; }
+        [ObservableProperty] public partial string DebloaterStatusText { get; set; } = "Acer OEM Services: Active";
         public bool IsAcerServicesEnabled => !IsAcerServicesDebloated;
 
         // Battery Care Limit
-        [ObservableProperty] private bool _isBatteryLimitEnabled = true;
-        [ObservableProperty] private int _batteryLimitPercent = 80;
+        [ObservableProperty] public partial bool IsBatteryLimitEnabled { get; set; } = true;
+        [ObservableProperty] public partial int BatteryLimitPercent { get; set; } = 80;
 
         // Platform Features
-        [ObservableProperty] private bool _isRunOnStartupEnabled = false;
-        [ObservableProperty] private bool _isBootSoundEnabled = false;
+        [ObservableProperty] public partial bool IsRunOnStartupEnabled { get; set; }
+        [ObservableProperty] public partial bool IsBootSoundEnabled { get; set; }
 
         private int _startupPreferenceRevision;
         private int _startupPreferenceReads;

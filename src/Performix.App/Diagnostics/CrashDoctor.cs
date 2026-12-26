@@ -26,7 +26,6 @@
 // The final one or two switches never write hardware; they exist for the crash
 // investigation only and are inert without the command-line argument.
 
-using Microsoft.UI.Dispatching;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -51,6 +50,8 @@ namespace Predex.WinUI.Diagnostics
         private static int _firstChanceUnique;
         private static int _firstChanceTotal;
         private static int _droppedRecords;
+        private static string _stage = "bootstrap";
+        [ThreadStatic] private static bool _recordingException;
 
         internal static string CrashLogPath => Path.Combine(AppContext.BaseDirectory, "crash.log");
         internal static string FirstChanceLogPath => Path.Combine(AppContext.BaseDirectory, "crashdiag.log");
@@ -66,10 +67,6 @@ namespace Predex.WinUI.Diagnostics
             {
                 _firstChanceEnabled = commandLine.Any(a =>
                     a.Equals("--crashdiag", StringComparison.OrdinalIgnoreCase));
-                if (_firstChanceEnabled)
-                    File.WriteAllText(FirstChanceLogPath,
-                        $"# Predex first-chance trace {DateTime.Now:yyyy-MM-dd HH:mm:ss} pid={Environment.ProcessId} uiThread={_uiThreadId}\n");
-
                 AppDomain.CurrentDomain.UnhandledException += (_, e) =>
                     Log("AppDomain.UnhandledException",
                         $"terminating={e.IsTerminating}\n{e.ExceptionObject}");
@@ -83,13 +80,27 @@ namespace Predex.WinUI.Diagnostics
                 };
 
                 if (_firstChanceEnabled)
+                {
+                    // A read-only installation must not prevent the standard hooks above.
+                    File.WriteAllText(FirstChanceLogPath,
+                        $"# Performix startup trace {DateTime.Now:yyyy-MM-dd HH:mm:ss} pid={Environment.ProcessId} uiThread={_uiThreadId}\n");
                     AppDomain.CurrentDomain.FirstChanceException += (_, e) => OnFirstChance(e.Exception);
+                }
             }
             catch (Exception ex)
             {
                 // Diagnostics must never be the reason a launch fails.
                 try { File.AppendAllText(CrashLogPath, $"CrashDoctor.Install failed: {ex}\n\n"); } catch { }
             }
+        }
+
+        // Normal runs only update a reference. An opt-in trace also survives native
+        // fail-fast, where managed unhandled-exception handlers may never run.
+        internal static void MarkStage(string stage)
+        {
+            Volatile.Write(ref _stage, stage);
+            if (_firstChanceEnabled)
+                Append(FirstChanceLogPath, $"+{Up.ElapsedMilliseconds} ms stage={stage}\n");
         }
 
         /// <summary>
@@ -107,6 +118,10 @@ namespace Predex.WinUI.Diagnostics
 
         private static void OnFirstChance(Exception ex)
         {
+            // Stack formatting and file I/O can throw here too. Avoid recursion and
+            // stop retaining unique exception strings after reaching the trace limit.
+            if (_recordingException || Volatile.Read(ref _firstChanceUnique) >= MaxFirstChanceEntries) return;
+            _recordingException = true;
             try
             {
                 Interlocked.Increment(ref _firstChanceTotal);
@@ -142,15 +157,18 @@ namespace Predex.WinUI.Diagnostics
                     $"{Header($"first-chance #{n}")}{ex.GetType().FullName}: {ex.Message}\n{stack}\n\n");
             }
             catch { }
+            finally { _recordingException = false; }
         }
 
         private static string Header(string where)
         {
-            bool ui = DispatcherQueue.GetForCurrentThread() is not null;
+            // Avoid calling back into WinRT on an exception path during XAML teardown.
+            bool ui = Environment.CurrentManagedThreadId == _uiThreadId;
             string name = Thread.CurrentThread.Name is { Length: > 0 } n ? $" \"{n}\"" : string.Empty;
             return $"[{DateTime.Now:HH:mm:ss.fff} +{Up.ElapsedMilliseconds} ms] {where} " +
                    $"thread={Environment.CurrentManagedThreadId}{name} uiThread={ui} " +
-                   $"(uiThreadId={_uiThreadId}) shellLogDrops={Services.ShellLog.ContendedDrops}\n";
+                   $"(uiThreadId={_uiThreadId}) stage={Volatile.Read(ref _stage)} " +
+                   $"shellLogDrops={Services.ShellLog.ContendedDrops} diagnosticDrops={Volatile.Read(ref _droppedRecords)}\n";
         }
 
         private static void Append(string path, string text)

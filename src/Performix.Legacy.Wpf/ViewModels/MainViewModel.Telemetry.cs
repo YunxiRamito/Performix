@@ -5,11 +5,11 @@ namespace PreySense.Frontend.ViewModels;
 
 public partial class MainViewModel
 {
-    [ObservableProperty] private string _cpuTemperatureText = "N/A";
-    [ObservableProperty] private string _gpuTemperatureText = "N/A";
-    [ObservableProperty] private string _cpuFanText = "N/A";
-    [ObservableProperty] private string _gpuFanText = "N/A";
-    [ObservableProperty] private string _activeGpuDisplayMode = "N/A";
+    [ObservableProperty] public partial string CpuTemperatureText { get; set; } = "N/A";
+    [ObservableProperty] public partial string GpuTemperatureText { get; set; } = "N/A";
+    [ObservableProperty] public partial string CpuFanText { get; set; } = "N/A";
+    [ObservableProperty] public partial string GpuFanText { get; set; } = "N/A";
+    [ObservableProperty] public partial string ActiveGpuDisplayMode { get; set; } = "N/A";
     private volatile bool _mainWindowTelemetryVisible;
     private int _mainWindowTelemetryRevision;
 

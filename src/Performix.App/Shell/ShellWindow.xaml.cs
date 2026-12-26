@@ -93,7 +93,35 @@ namespace Predex.WinUI.Shell
         };
 
         // ── DIP sizes (converted with the window DPI before reaching AppWindow) ──
-        private const int WindowWidth = 320;
+        private const int WindowWidth = ShellWindowPlacement.CompactWidthDip;
+        private bool _wideEditor;
+
+        private static int EditorWidthFor(string tag) => tag switch
+        {
+            "Lighting" => 920,
+            "Fans" => 600,
+            "Tuning" => 540,
+            _ => WindowWidth
+        };
+
+        private int CurrentWidthDip() => _wideEditor ? EditorWidthFor(_currentTag) : WindowWidth;
+
+        private void EditorWidthButton_Click(object sender, RoutedEventArgs e)
+        {
+            _wideEditor = !_wideEditor;
+            UpdateEditorWidthButton();
+            AnimateWindowSize(CurrentTargetHeightDip(_currentTag, CurrentPage()), ExpandDurationMs, 0);
+        }
+
+        private void UpdateEditorWidthButton()
+        {
+            EditorWidthButton.Visibility = EditorWidthFor(_currentTag) > WindowWidth
+                ? Visibility.Visible : Visibility.Collapsed;
+            string label = Loc.T(_wideEditor ? "Compact editor" : "Expand editor");
+            EditorWidthGlyph.Glyph = _wideEditor ? "\uE923" : "\uE922";
+            ToolTipService.SetToolTip(EditorWidthButton, label);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(EditorWidthButton, label);
+        }
         private const int CompactHeight = 116;
         // Expanded Home height is computed from AppearanceService.UiPanels so hiding rows in
         // Personalisation → Interface resizes the window with zero dead empty space:
@@ -113,10 +141,8 @@ namespace Predex.WinUI.Shell
 
         /// <summary>Height of the shell title bar; the page host gets everything below it.</summary>
         private const int TitleBarHeightDip = 40;
-        /// <summary>Screen edge margin used when the window is pinned to the work-area corner.</summary>
-        private const int PlacementMarginDip = 16;
         /// <summary>Lower bound for an auto-height page window (title bar + a usable body).</summary>
-        private const int PageMinHeightDip = 200;
+        private const int PageMinHeightDip = ShellWindowPlacement.PageMinHeightDip;
         /// <summary>
         /// Upper bound for a secondary page window. Above this the page does not grow any more:
         /// the remaining content scrolls inside the page's own ScrollViewer. The cap is the whole
@@ -187,7 +213,7 @@ namespace Predex.WinUI.Shell
 
         /// <summary>
         /// Settings → General → "Special Key Wake": the vendor hotkey (Predator logo key,
-        /// E0 75) summons the panel while another app is in front.
+        /// E0 75) toggles the panel even while another app is in front.
         /// </summary>
         private bool _specialKeyWake = true;
 
@@ -271,7 +297,8 @@ namespace Predex.WinUI.Shell
             IntPtr hWnd = WindowNative.GetWindowHandle(this);
             _services = new ShellServices(hWnd, _uiQueue);
             _services.OpenRequested += ShowAndActivate;
-            _services.TrayToggleRequested += TrayClicked;
+            _services.TrayToggleRequested += ToggleVisibility;
+            _services.DisplayMetricsChanged += QueueDisplayReflow;
             _services.ToggleRequested += OnVendorHotkeyPressed;
             _services.QuitRequested += QuitApplication;
             _services.OverlayToggleRequested += () => _uiQueue.TryEnqueue(OverlayBridge.Toggle);
@@ -380,6 +407,18 @@ namespace Predex.WinUI.Shell
         [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr hWnd);
         [DllImport("user32.dll")] private static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
         [DllImport("user32.dll")] private static extern uint GetDpiForWindow(IntPtr hWnd);
+        [DllImport("user32.dll")] private static extern IntPtr MonitorFromWindow(IntPtr hWnd, uint flags);
+        [DllImport("user32.dll", EntryPoint = "GetMonitorInfoW")]
+        private static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo info);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MonitorInfo
+        {
+            public int Size;
+            public int Left, Top, Right, Bottom;
+            public int WorkLeft, WorkTop, WorkRight, WorkBottom;
+            public uint Flags;
+        }
 
         private const int GWL_STYLE = -16;
         private const int GWL_EXSTYLE = -20;
@@ -404,8 +443,6 @@ namespace Predex.WinUI.Shell
         private const int DwmwaColorNone = unchecked((int)0xFFFFFFFE);
 
         private IntPtr Hwnd => WindowNative.GetWindowHandle(this);
-
-        private int Scale(double dip) => (int)Math.Round(dip * GetDpiForWindow(Hwnd) / 96.0);
 
         private void SetupWindowChrome()
         {
@@ -491,17 +528,49 @@ namespace Predex.WinUI.Shell
             return (WindowWidth, height);
         }
 
+        private ShellWindowPlacement QueryPlacement()
+        {
+            // Use the work rect of this HWND's monitor in virtual desktop coordinates,
+            // including any taskbar at the top or left and any non-primary origin.
+            const uint MonitorDefaultToNearest = 2;
+            IntPtr hwnd = Hwnd;
+            IntPtr monitor = MonitorFromWindow(hwnd, MonitorDefaultToNearest);
+            uint dpi = GetDpiForWindow(hwnd);
+            var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
+            if (monitor != IntPtr.Zero && GetMonitorInfo(monitor, ref info) &&
+                info.WorkRight > info.WorkLeft && info.WorkBottom > info.WorkTop)
+                return new ShellWindowPlacement(info.WorkLeft, info.WorkTop,
+                    info.WorkRight - info.WorkLeft, info.WorkBottom - info.WorkTop, dpi);
+
+            var work = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary).WorkArea;
+            return new ShellWindowPlacement(work.X, work.Y, work.Width, work.Height, dpi);
+        }
+
+        private void ApplyBounds(ShellBounds bounds) =>
+            AppWindow.MoveAndResize(new Windows.Graphics.RectInt32(
+                bounds.X, bounds.Y, bounds.Width, bounds.Height));
+
         private void PlaceBottomRight(int widthDip, int heightDip)
         {
-            var work = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary).WorkArea;
-            int w = Scale(widthDip);
-            int h = Scale(heightDip);
-            int margin = Scale(PlacementMarginDip);
-            int x = work.X + work.Width - w - margin;
-            int y = work.Y + work.Height - h - margin;
-            x = Math.Clamp(x, work.X, work.X + Math.Max(0, work.Width - w));
-            y = Math.Clamp(y, work.Y, work.Y + Math.Max(0, work.Height - h));
-            AppWindow.MoveAndResize(new Windows.Graphics.RectInt32(x, y, w, h));
+            StopSizeAnimation();
+            ApplyBounds(QueryPlacement().Target(widthDip, heightDip));
+        }
+
+        private bool _displayReflowQueued;
+
+        private void QueueDisplayReflow()
+        {
+            if (_displayReflowQueued || _isExplicitExit) return;
+            _displayReflowQueued = _uiQueue.TryEnqueue(() =>
+            {
+                _displayReflowQueued = false;
+                if (_isExplicitExit || _hideGate.IsPending || !AppWindow.IsVisible) return;
+                try
+                {
+                    PlaceBottomRight(CurrentWidthDip(), CurrentTargetHeightDip(_currentTag, CurrentPage()));
+                }
+                catch (Exception ex) { ShellLog.Write("layout", $"display reflow failed: {ex.Message}"); }
+            });
         }
 
         /// <summary>
@@ -527,37 +596,22 @@ namespace Predex.WinUI.Shell
             // *new* round too) and wrote its own half-way height. Supersede it up front instead.
             StopSizeAnimation();
 
-            int targetWidth = Scale(WindowWidth);
-            int targetHeight = Scale(targetHeightDip);
-
+            ShellWindowPlacement placement = QueryPlacement();
+            ShellBounds target = placement.Target(CurrentWidthDip(), targetHeightDip);
             var size = AppWindow.Size;
-            var position = AppWindow.Position;
-
-            void ApplyImmediately()
-            {
-                int x = position.X + size.Width - targetWidth;
-                int y = position.Y + size.Height - targetHeight;
-                try
-                {
-                    AppWindow.MoveAndResize(new Windows.Graphics.RectInt32(x, y, targetWidth, targetHeight));
-                }
-                catch { }
-            }
 
             // Reduced motion (or a first layout pass): switch size without animating. The
             // previous round is already stopped above — an instant resize must not be undone by
             // a leftover tick writing an interpolated height.
-            if (durationMs <= 0 || !MotionEnabled())
+            if (durationMs <= 0 || (size.Width == target.Width && size.Height == target.Height) || !MotionEnabled())
             {
-                ApplyImmediately();
+                try { ApplyBounds(target); }
+                catch { /* window may be closing */ }
                 return;
             }
 
-            // Anchored bottom-right: interpolate the right/bottom edges, derive x/y.
-            int right = position.X + size.Width;
-            int bottom = position.Y + size.Height;
-            int fromHeight = size.Height;
-            int fromWidth = size.Width;
+            // Anchor each frame to the current work area, even if the starting
+            // rectangle came from a different monitor or no longer fits.
             int ticks = 0;
             int skipped = 0;
             const int frameMs = 16;
@@ -581,12 +635,9 @@ namespace Predex.WinUI.Shell
 
                 double progress = Math.Min(1.0, (double)(ticks * frameMs) / durationMs);
                 double eased = CubicBezierEase(progress);
-                int width = (int)Math.Round(fromWidth + ((targetWidth - fromWidth) * eased));
-                int height = (int)Math.Round(fromHeight + ((targetHeight - fromHeight) * eased));
                 try
                 {
-                    AppWindow.MoveAndResize(new Windows.Graphics.RectInt32(
-                        right - width, bottom - height, width, height));
+                    ApplyBounds(placement.Frame(size.Width, size.Height, target, eased));
                 }
                 catch { /* window may be closing */ }
 
@@ -830,8 +881,8 @@ namespace Predex.WinUI.Shell
         /// the full content height regardless of the current viewport, so the window can be
         /// sized before/while the page fades in.
         ///
-        /// R3: the result is capped at <see cref="SecondaryPageMaxHeightDip"/> (520 DIP of
-        /// window = 480 DIP of page) before the work-area clamp, because the user scrolls a
+        /// The result is capped at <see cref="SecondaryPageMaxHeightDip"/> before the
+        /// work-area clamp, because the user scrolls a
         /// long page with the wheel instead of growing a screen-high panel. Above the cap the
         /// page's ScrollViewer scrolls (every secondary page already has one with
         /// VerticalScrollBarVisibility=Auto), so nothing is lost. The cap also keeps the
@@ -863,15 +914,12 @@ namespace Predex.WinUI.Shell
                 contentHeight = ExpandedDefaultHeight - TitleBarHeightDip;
             }
 
-            var work = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary).WorkArea;
-            double workHeightDip = work.Height * 96.0 / Math.Max(1u, GetDpiForWindow(Hwnd));
-            double maxHeightDip = Math.Max(PageMinHeightDip, workHeightDip - (PlacementMarginDip * 2));
-            maxHeightDip = Math.Min(maxHeightDip, SecondaryPageMaxHeightDip);
+            // Physical work-area constraints apply once, in ShellWindowPlacement.
             double wanted = TitleBarHeightDip + Math.Ceiling(contentHeight);
-            int height = (int)Math.Round(Math.Clamp(wanted, PageMinHeightDip, maxHeightDip));
+            int height = (int)Math.Round(Math.Clamp(wanted, PageMinHeightDip, SecondaryPageMaxHeightDip));
             ShellLog.Write("layout",
                 $"page={page.GetType().Name} content={contentHeight:F0}DIP wanted={wanted:F0}DIP " +
-                $"cap={SecondaryPageMaxHeightDip}DIP workArea={workHeightDip:F0}DIP → {height}DIP");
+                $"cap={SecondaryPageMaxHeightDip}DIP → {height}DIP");
             return height;
         }
 
@@ -988,9 +1036,10 @@ namespace Predex.WinUI.Shell
             if (!ReferenceEquals(page.GetType(), PageTypes[_currentTag])) return;
 
             int target = SecondaryPageHeightDip(page);
-            int current = Scale(CurrentTargetHeightDip(_currentTag, page));
-            if (Math.Abs(AppWindow.Size.Height - current) <= Scale(8)) return;
-            AnimateWindowSize(CurrentTargetHeightDip(_currentTag, page), ExpandDurationMs, 0);
+            ShellWindowPlacement placement = QueryPlacement();
+            int height = placement.Target(CurrentWidthDip(), target).Height;
+            if (Math.Abs(AppWindow.Size.Height - height) <= placement.Scale(8)) return;
+            AnimateWindowSize(target, ExpandDurationMs, 0);
             ShellLog.Write("nav", $"refit page={_currentTag} targetHeight={target}DIP");
         }
 
@@ -1104,6 +1153,7 @@ namespace Predex.WinUI.Shell
 
         private void UpdateChrome()
         {
+            UpdateEditorWidthButton();
             bool home = string.Equals(_currentTag, "Home", StringComparison.Ordinal);
             HomeChrome.Visibility = home ? Visibility.Visible : Visibility.Collapsed;
             PageChrome.Visibility = home ? Visibility.Collapsed : Visibility.Visible;
@@ -1299,38 +1349,29 @@ namespace Predex.WinUI.Shell
         }
 
         // ── Show / hide / quit ───────────────────────────────────────────────────
-        public void ShowAndActivate()
+        public void ShowAndActivate() => _uiQueue.TryEnqueue(ShowOnUiThread);
+
+        private void ShowOnUiThread()
         {
-            // Before anything else: kill whatever hide is still playing. Its 160 ms completion
-            // callback would otherwise run after the window came back, hide it again and drop
-            // the page tree RestoreCurrentPage is about to rebuild. Cancel first, keep the
-            // queue marshalling below.
+            if (_isExplicitExit) return;
+            _autoHideTimer?.Stop();
+            bool reversingHide = _hideGate.IsPending;
+            bool animate = !AppWindow.IsVisible || reversingHide;
             _hideGate.CancelPending();
 
-            _uiQueue.TryEnqueue(() =>
-            {
-                if (_isExplicitExit) return;
-                // S6: the page tree is dropped while hidden. Rebuild the page the user left
-                // inside the window before placing/measuring it, otherwise the window would
-                // come back with an empty body at the home density.
-                RestoreCurrentPage();
-                // Restore the height the current page wants, not just the home density: a
-                // page that was open when the window hid must come back at its own height.
-                PlaceBottomRight(WindowWidth, CurrentTargetHeightDip(_currentTag, CurrentPage()));
-                AppWindow.Show();
-                // Re-assert the persisted "Always on Top": OverlappedPresenter.IsAlwaysOnTop
-                // written while the window is still hidden does not survive the first Show()
-                // (verified on the live HWND), so the panel has to be re-pinned every time it
-                // comes back. ApplyAlwaysOnTop is idempotent and only logs on a real change.
-                if (_alwaysOnTop) ApplyAlwaysOnTop(true);
-                Activate();
-                ForceForeground();
-                PlayShowAnimation();
-                NotifyWindowShownOnce();
-                _ignoreDeactivateUntil = DateTime.UtcNow.AddMilliseconds(700);
-                ResetShellFocus();
-                ShellLog.Write("window", "shown");
-            });
+            // Restore the released page before measuring its height.
+            RestoreCurrentPage();
+            PlaceBottomRight(CurrentWidthDip(), CurrentTargetHeightDip(_currentTag, CurrentPage()));
+            AppWindow.Show();
+            // A topmost flag set while hidden does not survive Show().
+            if (_alwaysOnTop) ApplyAlwaysOnTop(true);
+            Activate();
+            ForceForeground();
+            if (animate) PlayShowAnimation(reversingHide);
+            NotifyWindowShownOnce();
+            _ignoreDeactivateUntil = DateTime.UtcNow.AddMilliseconds(700);
+            ResetShellFocus();
+            ShellLog.Write("window", "shown");
         }
 
         public void InitTrayOnly()
@@ -1343,35 +1384,23 @@ namespace Predex.WinUI.Shell
             ShellLog.Write("window", "started hidden (tray only)");
         }
 
+        // Tray left-click and the Predator key both toggle by visibility, even when
+        // pinned or unfocused. Decide and act in one turn so two queued presses see
+        // each other's result. Never run window activation inside the keyboard hook.
         public void ToggleVisibility()
         {
             _uiQueue.TryEnqueue(() =>
             {
                 if (_isExplicitExit) return;
-                if (AppWindow.IsVisible && IsAppForeground()) HideWindow("toggle");
-                else ShowAndActivate();
-            });
-        }
-
-        /// <summary>
-        /// Tray icon left-click: hide when the window is visible, show it otherwise. Unlike
-        /// the Predator key (which must summon the panel while another app has focus) this is
-        /// a plain toggle — clicking the tray icon again closes the panel (R2 interaction
-        /// pass: with the caption buttons gone, the tray icon is the obvious second click).
-        /// </summary>
-        public void TrayClicked()
-        {
-            _uiQueue.TryEnqueue(() =>
-            {
-                if (_isExplicitExit) return;
-                if (AppWindow.IsVisible) HideWindow("tray-toggle");
-                else ShowAndActivate();
+                if (_hideGate.ShouldShowOnToggle(AppWindow.IsVisible)) ShowOnUiThread();
+                else HideWindow("toggle");
             });
         }
 
         private void HideWindow(string reason)
         {
-            if (!AppWindow.IsVisible || _isExplicitExit) return;
+            if (_isExplicitExit || !AppWindow.IsVisible || _hideGate.IsPending) return;
+            _autoHideTimer?.Stop();
             long hide = _hideGate.Arm();
             ShellLog.Write("window", $"hide requested ({reason})");
             PlayHideAnimation(onComplete: () =>
@@ -1379,11 +1408,12 @@ namespace Predex.WinUI.Shell
                 // False = a show started inside the 160 ms hide animation and already owns the
                 // window: return false so the visuals are left to the show animation, and skip
                 // AppWindow.Hide() + ReleasePageTree() entirely.
-                if (!_hideGate.IsArmed(hide))
+                if (!_hideGate.TryComplete(hide))
                 {
                     ShellLog.Write("window", $"hide ({reason}) superseded by show — not hidden");
                     return false;
                 }
+                StopSizeAnimation();
                 AppWindow.Hide();
                 _windowShownNotified = false;
                 _services?.NotifyWindowHidden();

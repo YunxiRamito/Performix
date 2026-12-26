@@ -3,6 +3,7 @@ bin/
 obj/
 **/bin/
 **/obj/
+*_wpftmp.csproj
 
 # Local publish / dist folders (dist, dist-winui, dist-prev, dist-next*, ...)
 dist*/

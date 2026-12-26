@@ -1,4 +1,6 @@
 using System;
+using System.Text.Json;
+using PreySense.Core.Configuration;
 
 namespace PreySense.Mode;
 
@@ -256,7 +258,12 @@ public static class FanCurveStorage
     /// <summary>Persists the per-process fan-curve bindings, replacing the stored list.</summary>
     public static void SaveForegroundBindings(IEnumerable<KeyValuePair<string, byte>> bindings)
     {
-        var entries = bindings
+        var entries = NormalizeBindings(bindings);
+        ConfigurationService.Instance.Update(cfg => cfg.Fans.ForegroundBindings = entries);
+    }
+
+    private static List<ForegroundFanBinding> NormalizeBindings(IEnumerable<KeyValuePair<string, byte>> bindings)
+        => bindings
             .Where(pair => !string.IsNullOrWhiteSpace(pair.Key))
             .Select(pair => new PreySense.Core.Configuration.ForegroundFanBinding
             {
@@ -266,9 +273,7 @@ public static class FanCurveStorage
             .Where(entry => entry.Process.Length > 0)
             .GroupBy(entry => entry.Process, StringComparer.OrdinalIgnoreCase)
             .Select(group => group.Last())
-            .ToArray();
-        PreySense.Core.Configuration.ConfigurationService.Instance.Update(cfg => cfg.Fans.ForegroundBindings = entries.ToList());
-    }
+            .ToList();
 
     public static FanControlMode DecodeControlMode(int? saved, bool legacyEnabled, bool legacyMax, int? legacyGlobalMode)
     {
@@ -279,28 +284,92 @@ public static class FanCurveStorage
     }
 
     public static void Save(byte mode, FanCurveProfile profile)
+        => ConfigurationService.Instance.Update(cfg => SetMode(cfg.Fans, mode, ToConfig(mode, profile)));
+
+    private static void SetMode(FanConfig fans, byte mode, ModeFanCurveConfig value)
+    {
+        switch (mode)
+        {
+            case 0: fans.Quiet = value; break;
+            case 6: fans.Eco = value; break;
+            case 4: fans.Performance = value; break;
+            case 5: fans.Turbo = value; break;
+            case 1: fans.Balanced = value; break;
+            default: throw new ArgumentOutOfRangeException(nameof(mode));
+        }
+    }
+
+    // RestoreFanMode reads the saved configuration. Publish both parts together, then
+    // release the configuration lock before talking to hardware. A concurrent edit by
+    // MCP must survive a failed apply, as must updates to unrelated settings.
+    public static async Task SaveAndApplyAsync(ConfigurationService service, byte mode,
+        FanCurveProfile profile, IReadOnlyDictionary<string, byte>? bindings,
+        Action invalidateBindings, Func<Task> apply)
+    {
+        var next = ToConfig(mode, profile);
+        var nextBindings = bindings is null ? null : NormalizeBindings(bindings);
+        ModeFanCurveConfig? previous = null;
+        List<ForegroundFanBinding>? previousBindings = null;
+        await Task.Run(() => service.Update(cfg =>
+        {
+            previous = GetModeFanConfig(cfg, mode);
+            SetMode(cfg.Fans, mode, next);
+            if (nextBindings is null) return;
+            previousBindings = cfg.Fans.ForegroundBindings;
+            cfg.Fans.ForegroundBindings = nextBindings;
+        }));
+
+        try
+        {
+            if (nextBindings is not null) invalidateBindings();
+            await apply();
+        }
+        catch (Exception applyError)
+        {
+            try
+            {
+                await Task.Run(() => service.Update(cfg =>
+                {
+                    if (JsonSerializer.Serialize(GetModeFanConfig(cfg, mode)) == JsonSerializer.Serialize(next))
+                        SetMode(cfg.Fans, mode, previous!);
+                    if (nextBindings is not null &&
+                        JsonSerializer.Serialize(cfg.Fans.ForegroundBindings) == JsonSerializer.Serialize(nextBindings))
+                        cfg.Fans.ForegroundBindings = previousBindings!;
+                }));
+            }
+            catch (Exception restoreError)
+            {
+                throw new AggregateException("Fan settings could not be restored.", applyError, restoreError);
+            }
+            finally
+            {
+                if (nextBindings is not null) invalidateBindings();
+            }
+            throw;
+        }
+    }
+
+    private static ModeFanCurveConfig ToConfig(byte mode, FanCurveProfile profile)
     {
         var saved = profile.Copy();
         saved.Normalize(mode);
-        PreySense.Core.Configuration.ConfigurationService.Instance.Update(cfg =>
-        {
-            var fanMode = GetModeFanConfig(cfg, mode);
-            fanMode.ControlMode = (int)saved.ControlMode;
-            fanMode.RampUpSeconds = saved.RampUpSeconds;
-            fanMode.SchedulerPredictiveEnabled = saved.Scheduler.PredictiveEnabled;
-            fanMode.SchedulerPredictiveLoadPercent = saved.Scheduler.PredictiveLoadPercent;
-            fanMode.SchedulerPredictiveLeadCelsius = saved.Scheduler.PredictiveLeadCelsius;
-            fanMode.SchedulerClosedLoopEnabled = saved.Scheduler.ClosedLoopEnabled;
-            fanMode.SchedulerClosedLoopTrimPercent = saved.Scheduler.ClosedLoopTrimPercent;
-            fanMode.CurveCpuTemps = (int[])saved.Curve.CpuCurve.Temps.Clone();
-            fanMode.CurveCpuDuties = (int[])saved.Curve.CpuCurve.Duties.Clone();
-            fanMode.CurveGpuTemps = (int[])saved.Curve.GpuCurve.GpuTemps.Clone();
-            fanMode.CurveGpuDuties = (int[])saved.Curve.GpuCurve.GpuDuties.Clone();
-            fanMode.CurveRampUpPercentPerSecond = saved.Curve.RampUpPercentPerSecond;
-            fanMode.CurveRampDownPercentPerSecond = saved.Curve.RampDownPercentPerSecond;
-            fanMode.CurveHysteresisCelsius = saved.Curve.HysteresisCelsius;
-            fanMode.Stages = saved.Stages.Select(stage =>
-                new PreySense.Core.Configuration.FanStageConfig(stage)).ToArray();
-        });
+        var fanMode = new ModeFanCurveConfig();
+        fanMode.ControlMode = (int)saved.ControlMode;
+        fanMode.RampUpSeconds = saved.RampUpSeconds;
+        fanMode.SchedulerPredictiveEnabled = saved.Scheduler.PredictiveEnabled;
+        fanMode.SchedulerPredictiveLoadPercent = saved.Scheduler.PredictiveLoadPercent;
+        fanMode.SchedulerPredictiveLeadCelsius = saved.Scheduler.PredictiveLeadCelsius;
+        fanMode.SchedulerClosedLoopEnabled = saved.Scheduler.ClosedLoopEnabled;
+        fanMode.SchedulerClosedLoopTrimPercent = saved.Scheduler.ClosedLoopTrimPercent;
+        fanMode.CurveCpuTemps = (int[])saved.Curve.CpuCurve.Temps.Clone();
+        fanMode.CurveCpuDuties = (int[])saved.Curve.CpuCurve.Duties.Clone();
+        fanMode.CurveGpuTemps = (int[])saved.Curve.GpuCurve.GpuTemps.Clone();
+        fanMode.CurveGpuDuties = (int[])saved.Curve.GpuCurve.GpuDuties.Clone();
+        fanMode.CurveRampUpPercentPerSecond = saved.Curve.RampUpPercentPerSecond;
+        fanMode.CurveRampDownPercentPerSecond = saved.Curve.RampDownPercentPerSecond;
+        fanMode.CurveHysteresisCelsius = saved.Curve.HysteresisCelsius;
+        fanMode.Stages = saved.Stages.Select(stage =>
+            new PreySense.Core.Configuration.FanStageConfig(stage)).ToArray();
+        return fanMode;
     }
 }

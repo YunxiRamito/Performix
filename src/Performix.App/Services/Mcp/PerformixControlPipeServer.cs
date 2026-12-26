@@ -86,6 +86,17 @@ internal sealed class PerformixControlPipeServer : IDisposable
         if (!snap.IsValid)
             snap = TelemetryCoordinator.CurrentSnapshot;
 
+#if PREYSENSE_NO_DRIVER
+        // A cold PDH rate counter needs a second sample. Wait outside the hardware
+        // gate and retry only the Windows counter, never the fan or GPU sensors.
+        if (snap.IsValid && !snap.IsFanOnly && snap.CpuClockMhz.HasValue && !snap.CpuActiveFrequencyMhz.HasValue)
+        {
+            await Task.Delay(100, ct).ConfigureAwait(false);
+            if (CpuClockMonitor.ReadClockSnapshot().ActiveMhz is int activeMhz)
+                snap = snap with { CpuClockMhz = activeMhz, CpuActiveFrequencyMhz = activeMhz };
+        }
+#endif
+
         // Hardware samples (including cached fan-only samples) don't populate power status.
         var powerSource = McpPowerSource.Read();
         object payload = await RunOnUiAsync(shell.DispatcherQueue, () =>
@@ -267,11 +278,8 @@ internal sealed class PerformixControlPipeServer : IDisposable
             }
 
             Audit($"set_power_mode {beforeName}(0x{beforeCode:X2}) -> {canonicalName}(0x{targetMode:X2})");
-            await vm.ApplyModeSwitchAsync(targetMode);
-
-            byte afterCode = vm.ActivePowerMode;
+            var (applied, afterCode, status) = await vm.ApplyExplicitModeSwitchAsync(targetMode);
             string afterName = McpSafetyGuard.PowerModeToName(afterCode);
-            bool applied = afterCode == targetMode;
 
             return (object)new
             {
@@ -279,7 +287,7 @@ internal sealed class PerformixControlPipeServer : IDisposable
                 applied,
                 before = new { code = beforeCode, name = beforeName },
                 after = new { code = afterCode, name = afterName },
-                status = vm.DiagnosticMessage
+                status
             };
         }).ConfigureAwait(false);
 
@@ -648,6 +656,7 @@ internal sealed class PerformixControlPipeServer : IDisposable
     private async Task<McpBridgeResponse> HandleSetGpuClockOffsetAsync(string id, ShellWindow shell, JsonElement? args)
     {
         bool reset = GetOptionalBool(args, "reset") ?? false;
+        bool allModes = GetOptionalBool(args, "all_modes") ?? false;
         int? requestedCore = GetOptionalInt(args, "core_mhz");
         int? requestedMem = GetOptionalInt(args, "memory_mhz");
         bool? applyNowParam = GetOptionalBool(args, "apply_now");
@@ -661,6 +670,10 @@ internal sealed class PerformixControlPipeServer : IDisposable
             explicitMode = parsedMode;
         }
 
+        if (allModes && (!reset || explicitMode.HasValue))
+            return Fail(id, "all_modes requires reset=true and cannot be combined with mode.", "INVALID_PARAMS");
+        if (reset && (requestedCore.HasValue || requestedMem.HasValue))
+            return Fail(id, "Do not combine reset with clock offsets.", "INVALID_PARAMS");
         if (!reset && !requestedCore.HasValue && !requestedMem.HasValue)
         {
             return Fail(id, "Specify 'core_mhz' and/or 'memory_mhz', or set 'reset': true.", "INVALID_PARAMS");
@@ -669,47 +682,60 @@ internal sealed class PerformixControlPipeServer : IDisposable
         McpBridgeResponse response = await RunOnUiAsync(shell.DispatcherQueue, async () =>
         {
             MainViewModel vm = shell.ViewModel;
-            if (vm.GpuClockTuningState is null)
-            {
-                try { await vm.RefreshGpuClockTuningAsync(); }
-                catch { }
-            }
+            byte targetMode = explicitMode ?? vm.ActivePowerMode;
+            if (!allModes && !ProfileManager.IsSupportedMode(targetMode))
+                return Fail(id, "The active power mode is unavailable. Specify a mode.", "INVALID_PARAMS");
 
             if (reset)
             {
+                var plan = new MainViewModel.GpuClockResetPlan(vm.ActivePowerMode, explicitMode, allModes, applyNowParam);
+                string[] affectedModes = plan.Modes.Select(m => McpSafetyGuard.PowerModeToName(m).ToLowerInvariant()).ToArray();
                 if (dryRun)
                 {
                     return Success(id, new
                     {
                         dry_run = true,
                         reset = true,
+                        affected_modes = affectedModes,
+                        would_apply_now = plan.ApplyNow,
+                        would_clear_saved_offsets = true,
                         target_core_mhz = 0,
                         target_memory_mhz = 0
                     });
                 }
 
-                Audit("set_gpu_clock_offset reset=true");
-                var resetRes = await vm.ResetGpuClockOffsetsAsync();
+                Audit($"set_gpu_clock_offset reset=true modes={string.Join(",", affectedModes)} apply_now={plan.ApplyNow}");
+                var resetRes = await vm.ResetGpuClockOffsetsAsync(plan);
                 if (!resetRes.Success)
-                    return Fail(id, resetRes.Status, "GPU_CLOCK_RESET_FAILED");
+                    return new McpBridgeResponse(id, Ok: false,
+                        Result: JsonSerializer.SerializeToElement(new
+                        {
+                            affected_modes = affectedModes, applied = resetRes.Applied, saved = resetRes.Saved
+                        }, PerformixMcpProtocol.JsonOptions),
+                        Error: resetRes.Status,
+                        ErrorCode: resetRes.Applied || !plan.ApplyNow ? "GPU_CLOCK_SAVE_FAILED" : "GPU_CLOCK_RESET_FAILED");
 
                 return Success(id, new
                 {
                     dry_run = false,
                     reset = true,
+                    affected_modes = affectedModes,
+                    applied = resetRes.Applied,
+                    saved = resetRes.Saved,
                     status = resetRes.Status,
                     core_mhz = 0,
                     memory_mhz = 0
                 });
             }
 
+            if (vm.GpuClockTuningState is null)
+                await vm.RefreshGpuClockTuningAsync();
             GpuClockTuningState? state = vm.GpuClockTuningState;
             if (state is null)
             {
                 return Fail(id, vm.GpuClockTuningUnavailableReason, "GPU_CLOCK_UNAVAILABLE");
             }
 
-            byte targetMode = explicitMode ?? vm.ActivePowerMode;
             string modeName = McpSafetyGuard.PowerModeToName(targetMode);
             ModeTuningConfig savedMode = GetModeTuning(ConfigurationService.Instance.GetSnapshot().Tuning, targetMode);
 
@@ -777,9 +803,6 @@ internal sealed class PerformixControlPipeServer : IDisposable
 
                 if (!ok)
                     return Fail(id, vm.DiagnosticMessage, "GPU_CLOCK_APPLY_FAILED");
-
-                try { await vm.RefreshGpuClockTuningAsync(); }
-                catch { }
             }
             else
             {

@@ -19,6 +19,7 @@ public class FanModeRuntimeTests
         Set(vm, "_fanControlGate", new object());
         Set(vm, "_fanFollower", new FanCurveFollower());
         Set(vm, "_fanScheduler", new FanScheduler());
+        Set(vm, "_readForegroundProcess", (Func<string?>)(() => null));
         return vm;
     }
     private static FanStage[] FixedDutyStages(int cpuPercent, int gpuPercent)
@@ -170,6 +171,106 @@ public class FanModeRuntimeTests
 
     [TestMethod]
     [DoNotParallelize]
+    public void ForegroundBindingsWakeCurveFromAutoAndReturnToAutoWhenCleared()
+    {
+        var store = PreySense.Core.Configuration.ConfigurationService.Instance;
+        var original = store.GetCurrent();
+        var hardware = new RecordingFans();
+        var vm = Create(hardware);
+        long now = 1;
+        string foreground = "desktop.exe";
+        Set(vm, "_readForegroundProcess", (Func<string?>)(() => foreground));
+        TelemetryCoordinator.Reset();
+        try
+        {
+            store.Update(cfg =>
+            {
+                cfg.Fans.ForegroundBindings.Clear();
+                cfg.Fans.Balanced.ControlMode = (int)FanControlMode.Auto;
+                cfg.Fans.Performance.ControlMode = (int)FanControlMode.Curve;
+                cfg.Fans.Performance.SchedulerClosedLoopEnabled = true;
+            });
+            int reads = 0;
+            TelemetryCoordinator.ConfigureMetricSampler((_, _) =>
+            {
+                reads++;
+                return TelemetrySnapshot.Empty with
+                {
+                    IsValid = true, IsFanOnly = true, CpuTemp = 62, GpuTemp = 55, ThermalTimestampTicks = now
+                };
+            }, () => now);
+            Run(vm, "RestoreFanMode");
+            Assert.IsFalse(TelemetryCoordinator.HasActiveDemand);
+            vm.SaveForegroundFanBindings(new Dictionary<string, byte> { ["game.exe"] = 4 });
+            Assert.AreEqual(TelemetryDemand.ForegroundFanBindings, TelemetryCoordinator.ActiveDemand);
+            TelemetryCoordinator.RunMasterCycle();
+            Assert.AreEqual(0, reads);
+            CollectionAssert.AreEqual(new[] { "mode:0" }, hardware.Calls);
+
+            foreground = "GAME.EXE";
+            now += System.Diagnostics.Stopwatch.Frequency;
+            TelemetryCoordinator.RunMasterCycle();
+            Assert.AreEqual(1, reads);
+            Assert.AreEqual(TelemetryMetrics.Temperatures | TelemetryMetrics.CpuFanRpm | TelemetryMetrics.GpuFanRpm,
+                TelemetryCoordinator.RequestedMetrics);
+            Assert.IsNotNull(vm.AppliedCpuFanPercent);
+
+            vm.SaveForegroundFanBindings(new Dictionary<string, byte>());
+            now += System.Diagnostics.Stopwatch.Frequency;
+            TelemetryCoordinator.RunMasterCycle();
+            Assert.AreEqual("mode:0", hardware.Calls.Last());
+            Assert.IsNull(vm.AppliedCpuFanPercent);
+            Assert.IsFalse(TelemetryCoordinator.HasActiveDemand, "No binding or curve remains.");
+            Assert.AreEqual(1, reads);
+            Assert.AreEqual(1, hardware.PowerModeReads);
+        }
+        finally { Run(vm, "DisposeFanTelemetry"); TelemetryCoordinator.Reset(); store.Save(original); }
+    }
+
+    [TestMethod]
+    [DoNotParallelize]
+    public void ForegroundMaxKeepsWatchingWithoutSensorsAndRestoresBaseCurveOnExit()
+    {
+        var store = PreySense.Core.Configuration.ConfigurationService.Instance;
+        var original = store.GetCurrent();
+        var hardware = new RecordingFans();
+        var vm = Create(hardware);
+        string? foreground = "game.exe";
+        Set(vm, "_readForegroundProcess", (Func<string?>)(() => foreground));
+        TelemetryCoordinator.Reset();
+        try
+        {
+            store.Update(cfg =>
+            {
+                cfg.Fans.Balanced.ControlMode = (int)FanControlMode.Curve;
+                cfg.Fans.Balanced.SchedulerClosedLoopEnabled = false;
+                cfg.Fans.Turbo.ControlMode = (int)FanControlMode.Max;
+            });
+            vm.SaveForegroundFanBindings(new Dictionary<string, byte> { ["game.exe"] = 5 });
+            Run(vm, "RestoreFanMode");
+            TelemetryCoordinator.RunMasterCycle();
+            Assert.AreEqual(TelemetryMetrics.None, TelemetryCoordinator.RequestedMetrics);
+            Assert.AreEqual(TelemetryDemand.ForegroundFanBindings, TelemetryCoordinator.ActiveDemand);
+            CollectionAssert.AreEqual(new[] { "mode:1" }, hardware.Calls);
+
+            foreground = null;
+            TelemetryCoordinator.RunMasterCycle();
+            Assert.AreEqual(TelemetryMetrics.Temperatures, TelemetryCoordinator.RequestedMetrics);
+            Process(vm, hardware.GetCurrentTelemetry());
+            StringAssert.StartsWith(hardware.Calls.Last(), "curve:");
+            Assert.AreEqual(1, hardware.PowerModeReads);
+
+            Run(vm, "ReleaseCustomFans");
+            foreground = "game.exe";
+            TelemetryCoordinator.RunMasterCycle();
+            Assert.AreEqual("mode:0", hardware.Calls.Last());
+            Assert.IsFalse(TelemetryCoordinator.HasActiveDemand);
+        }
+        finally { Run(vm, "DisposeFanTelemetry"); TelemetryCoordinator.Reset(); store.Save(original); }
+    }
+
+    [TestMethod]
+    [DoNotParallelize]
     public void OnlyCustomControlSubscribesToSharedTemperatureSamples()
     {
         TelemetryCoordinator.Reset();
@@ -301,6 +402,37 @@ public class FanModeRuntimeTests
             Assert.AreEqual(TelemetryMetrics.None, TelemetryCoordinator.RequestedMetrics);
         }
         finally { Run(vm, "DisposeFanTelemetry"); TelemetryCoordinator.Reset(); }
+    }
+
+    [TestMethod]
+    [DoNotParallelize]
+    public void RejectedTuningAfterPhysicalModeChange_UpdatesRunningFansWithoutRetryingFailedWrites()
+    {
+        var store = PreySense.Core.Configuration.ConfigurationService.Instance;
+        var original = store.GetSnapshot();
+        var hardware = new RecordingFans();
+        var vm = Create(hardware);
+        try
+        {
+            store.Update(cfg =>
+            {
+                cfg.Fans.ForegroundBindings.Clear();
+                cfg.Fans.Performance.ControlMode = (int)FanControlMode.Auto;
+            });
+            Select(vm, FanControlMode.Max);
+            Process(vm, hardware.GetCurrentTelemetry());
+            Run(vm, "ReconcileFanModeAfterFailedSwitch", (byte)4);
+            Assert.AreEqual((byte)4, vm.ReadFanDiagnostics()!.Value.Profile);
+            CollectionAssert.AreEqual(new[] { "mode:1", "mode:0" }, hardware.Calls);
+
+            hardware.FailWrites = true;
+            Select(vm, FanControlMode.Max);
+            Process(vm, hardware.GetCurrentTelemetry());
+            Run(vm, "ReconcileFanModeAfterFailedSwitch", (byte)4);
+            Assert.IsTrue(vm.ReadFanDiagnostics()!.Value.Paused);
+            CollectionAssert.AreEqual(new[] { "mode:1", "mode:0", "mode:1" }, hardware.Calls);
+        }
+        finally { Run(vm, "DisposeFanTelemetry"); store.Save(original); }
     }
 
     [TestMethod]

@@ -31,8 +31,7 @@ namespace Predex.WinUI.Pages
         public SettingsPage()
         {
             InitializeComponent();
-            Loaded += OnLoaded;
-            Unloaded += OnUnloaded;
+            Loc.TrackPage(this, OnLanguageChanged);
         }
 
         /// <summary>
@@ -51,15 +50,6 @@ namespace Predex.WinUI.Pages
         public string ServicesLabel => ServicesTitle.For(OemBrandProbe.Detect());
 
         // ── Lifetime ─────────────────────────────────────────────────────────────
-        private void OnLoaded(object sender, RoutedEventArgs e)
-        {
-            LocalizationService.LanguageChanged -= OnLanguageChanged;
-            LocalizationService.LanguageChanged += OnLanguageChanged;
-        }
-
-        private void OnUnloaded(object sender, RoutedEventArgs e)
-            => LocalizationService.LanguageChanged -= OnLanguageChanged;
-
         private void OnLanguageChanged(object? sender, EventArgs e) => Bindings.Update();
 
         // ── Directory rows ───────────────────────────────────────────────────────

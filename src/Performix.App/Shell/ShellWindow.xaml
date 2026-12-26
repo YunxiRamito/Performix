@@ -119,13 +119,19 @@
         </StackPanel>
       </Grid>
 
-      <!-- Right side: the expand chevron, nothing else.
+      <!-- Right side: home density or editor width.
            Esc hides the window (both densities), the tray menu quits, and losing focus
            hides it as well — the three caption buttons are gone on purpose.
            R3: 40×40 DIP hit target (it used to be 28×28) filling the 40 DIP title bar, with
            the CaptionButtonStyle hover/pressed fill inherited. -->
       <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4"
                   VerticalAlignment="Center">
+        <Button x:Name="EditorWidthButton" Style="{StaticResource ExpandCaptionButtonStyle}"
+                Visibility="Collapsed" Click="EditorWidthButton_Click"
+                AutomationProperties.AutomationId="BtnEditorWidth">
+          <FontIcon x:Name="EditorWidthGlyph" FontFamily="Segoe Fluent Icons" Glyph="&#xE922;"
+                    FontSize="14" Foreground="{ThemeResource PageTextSecondaryBrush}"/>
+        </Button>
         <Button x:Name="ExpandButton" Style="{StaticResource ExpandCaptionButtonStyle}"
                 AutomationProperties.AutomationId="BtnExpand"
                 AutomationProperties.Name="Expand"

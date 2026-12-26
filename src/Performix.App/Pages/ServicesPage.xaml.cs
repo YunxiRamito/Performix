@@ -66,6 +66,7 @@ namespace Predex.WinUI.Pages
             _dispatcher = DispatcherQueue ?? DispatcherQueue.GetForCurrentThread();
             Loaded += OnLoaded;
             Unloaded += OnUnloaded;
+            Loc.TrackPage(this, OnLanguageChanged);
         }
 
         // ── Page contract ────────────────────────────────────────────────────────
@@ -105,7 +106,7 @@ namespace Predex.WinUI.Pages
 
         public string ServiceCountText => _services.Count.ToString();
 
-        public bool CanManage => _identity.CanManageServices;
+        public bool CanManage => _identity.CanManageServices && !_switching;
 
         /// <summary>
         /// The consequence of the action, in the vendor's own product name. The wording is
@@ -191,7 +192,7 @@ namespace Predex.WinUI.Pages
         }
 
         public Visibility BlockedVisibility
-            => CanManage ? Visibility.Collapsed : Visibility.Visible;
+            => _identity.CanManageServices ? Visibility.Collapsed : Visibility.Visible;
 
         public string EmptyText => BrandName is null
             ? Loc.T("The vendor could not be identified, so no service list is shown.")
@@ -209,8 +210,6 @@ namespace Predex.WinUI.Pages
         private void OnLoaded(object sender, RoutedEventArgs e)
         {
             _vmSubscription.Attach(_vm, OnVmPropertyChanged);
-            LocalizationService.LanguageChanged -= OnLanguageChanged;
-            LocalizationService.LanguageChanged += OnLanguageChanged;
             ActualThemeChanged -= OnActualThemeChanged;
             ActualThemeChanged += OnActualThemeChanged;
             ReloadServices();
@@ -219,7 +218,6 @@ namespace Predex.WinUI.Pages
         private void OnUnloaded(object sender, RoutedEventArgs e)
         {
             _vmSubscription.Detach();
-            LocalizationService.LanguageChanged -= OnLanguageChanged;
             ActualThemeChanged -= OnActualThemeChanged;
         }
 
@@ -245,12 +243,19 @@ namespace Predex.WinUI.Pages
         private void HandleVmPropertyChanged(string? propertyName)
         {
             if (_vm is null) return;
-            if (propertyName is nameof(MainViewModel.IsAcerServicesEnabled)
-                or nameof(MainViewModel.IsAcerServicesDebloated))
+            // IsAcerServicesEnabled is notified by the same setter and is already bound.
+            if (propertyName is nameof(MainViewModel.IsAcerServicesDebloated))
             {
-                Bindings.Update();
-                RenderServices();
+                NotifyServiceVisibility();
+                if (!_switching) RenderServices();
             }
+        }
+
+        private void NotifyServiceVisibility()
+        {
+            OnPropertyChanged(nameof(ConsequenceVisibility));
+            OnPropertyChanged(nameof(StoppedVisibility));
+            OnPropertyChanged(nameof(DangerVisibility));
         }
 
         // ── Service list (read only) ─────────────────────────────────────────────
@@ -260,7 +265,6 @@ namespace Predex.WinUI.Pages
             OnPropertyChanged(nameof(EmptyVisibility));
             OnPropertyChanged(nameof(ServiceCountText));
             RenderServices();
-            Bindings.Update();
         }
 
         /// <summary>
@@ -369,29 +373,41 @@ namespace Predex.WinUI.Pages
                 toggle.IsOn, vm.IsAcerServicesEnabled, CanManage);
             if (action == ServicesToggleAction.Ignore)
             {
-                // Binding echo (or an unmanageable vendor): put the control back on the truth.
-                Bindings.Update();
+                // An echo already matches the VM. Only undo a blocked change.
+                if (toggle.IsOn != vm.IsAcerServicesEnabled) toggle.IsOn = vm.IsAcerServicesEnabled;
                 return;
             }
 
             if (action == ServicesToggleAction.ConfirmThenApply &&
                 !ServicesToggleGuard.MayProceed(await ConfirmStopServicesAsync()))
             {
-                Bindings.Update();
+                toggle.IsOn = vm.IsAcerServicesEnabled;
+                return;
+            }
+
+            // A confirmation may outlive the page or a VM update. Recheck the requested
+            // direction before executing a command that toggles the current value.
+            if (!IsLoaded || !ReferenceEquals(Vm, vm)) return;
+            if (ServicesToggleGuard.Classify(toggle.IsOn, vm.IsAcerServicesEnabled, CanManage) != action)
+            {
+                toggle.IsOn = vm.IsAcerServicesEnabled;
                 return;
             }
 
             _switching = true;
-            Bindings.Update();
+            OnPropertyChanged(nameof(CanManage));
+            NotifyServiceVisibility();
             try { await vm.ToggleAcerServicesDebloaterCommand.ExecuteAsync(null); }
             finally
             {
                 _switching = false;
+                OnPropertyChanged(nameof(CanManage));
                 // A stop the user just confirmed stays flagged for this session, so the red line
                 // is still there when the list repaints with the new states. Read the ViewModel,
                 // not the switch: a failed operation must not raise the alarm.
                 _stoppedInThisSession = vm.IsAcerServicesDebloated;
-                Bindings.Update();
+                toggle.IsOn = vm.IsAcerServicesEnabled;
+                NotifyServiceVisibility();
                 ReloadServices();   // the state column has to follow the switch
             }
         }

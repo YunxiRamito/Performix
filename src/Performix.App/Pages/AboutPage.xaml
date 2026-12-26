@@ -13,7 +13,7 @@
     Logs folder   the directory shell.log / crash.log actually live in (kept from the old page:
                   this was a working entry point and removing it would be a regression)
 
-  No hardware access, no network call: a metadata read and two shell launches.
+  Diagnostics use cached state and OS metadata. No hardware probes, polling or network calls.
   Styles: MetaValueStyle is the same right-aligned tabular value column the Update card uses.
 -->
 <Page
@@ -125,6 +125,41 @@
                      Margin="0,6,0,0"
                      TextWrapping="Wrap"
                      AutomationProperties.AutomationId="TxtLogsHint"/>
+        </StackPanel>
+      </Border>
+
+      <Border Style="{StaticResource CardStyle}">
+        <StackPanel Spacing="8">
+          <Grid ColumnSpacing="8">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*"/>
+              <ColumnDefinition Width="Auto"/>
+              <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <TextBlock Text="{x:Bind local:Loc.T('Diagnostics')}"
+                       Style="{StaticResource SectionTitleStyle}"
+                       VerticalAlignment="Center" TextWrapping="Wrap"/>
+            <Button Grid.Column="1" Style="{StaticResource SecondaryButtonStyle}"
+                    Width="34" Padding="0" Click="RefreshDiagnostics_Click"
+                    ToolTipService.ToolTip="{x:Bind local:Loc.T('Refresh diagnostics')}"
+                    AutomationProperties.AutomationId="BtnRefreshDiagnostics"
+                    AutomationProperties.Name="{x:Bind local:Loc.T('Refresh diagnostics')}">
+              <SymbolIcon Symbol="Refresh"/>
+            </Button>
+            <Button Grid.Column="2" Style="{StaticResource SecondaryButtonStyle}"
+                    Width="34" Padding="0" Click="CopyDiagnostics_Click"
+                    ToolTipService.ToolTip="{x:Bind local:Loc.T('Copy diagnostics')}"
+                    AutomationProperties.AutomationId="BtnCopyDiagnostics"
+                    AutomationProperties.Name="{x:Bind local:Loc.T('Copy diagnostics')}">
+              <SymbolIcon Symbol="Copy"/>
+            </Button>
+          </Grid>
+          <TextBlock x:Name="DiagnosticDetails" Style="{StaticResource SettingHintStyle}"
+                     Foreground="{ThemeResource PageTextPrimaryBrush}" IsTextSelectionEnabled="True"
+                     TextWrapping="Wrap" AutomationProperties.AutomationId="TxtDiagnosticDetails"/>
+          <TextBlock x:Name="DiagnosticStatus" Style="{StaticResource SettingHintStyle}"
+                     AutomationProperties.LiveSetting="Polite"
+                     AutomationProperties.AutomationId="TxtDiagnosticStatus"/>
         </StackPanel>
       </Border>
     </StackPanel>

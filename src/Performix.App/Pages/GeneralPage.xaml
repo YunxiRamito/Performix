@@ -21,8 +21,8 @@
                           on the panel stops hiding itself when it loses focus — the auto-hide
                           is what made "topmost" meaningless before (ShellWindow
                           .ApplyAlwaysOnTop + WindowBehaviorPolicy).
-        Special Key Wake  the Predator key (scan code E0 75, KeyboardHookService) summons the
-                          panel from any app; off drops that summon. The chassis mode key
+        Special Key Wake  the Predator key (scan code E0 75, KeyboardHookService) toggles the
+                          panel from any app. Off disables this shortcut. The chassis mode key
                           (ACPI-WMI APGeEvent) changes the power mode and never opened the
                           window, so this switch does not pretend to cover it.
       Both persist to preysense.json (General.AlwaysOnTop / General.SpecialKeyWake) and are
@@ -169,7 +169,7 @@
                          Style="{StaticResource SettingLabelStyle}"/>
               <FontIcon Grid.Column="1"
                         Style="{StaticResource SettingHelpGlyphStyle}"
-                        ToolTipService.ToolTip="{x:Bind local:Loc.T('The Predator key opens the panel from any app. Off leaves the key without that action.')}"/>
+                        ToolTipService.ToolTip="{x:Bind local:Loc.T('Press the Predator key in any app to open the panel. Press it again to hide it.')}"/>
             </Grid>
 
             <ToggleSwitch x:Name="ChkSpecialKeyWake" Grid.Column="1"
@@ -179,7 +179,7 @@
                           Toggled="SpecialKeyWake_Toggled"
                           AutomationProperties.AutomationId="ChkSpecialKeyWake"
                           AutomationProperties.Name="{x:Bind local:Loc.T('Special Key Wake')}"
-                          AutomationProperties.HelpText="{x:Bind local:Loc.T('The Predator key opens the panel from any app. Off leaves the key without that action.')}"/>
+                          AutomationProperties.HelpText="{x:Bind local:Loc.T('Press the Predator key in any app to open the panel. Press it again to hide it.')}"/>
           </Grid>
 
           <!-- ── Local MCP Control ─────────────────────────────────────────── -->

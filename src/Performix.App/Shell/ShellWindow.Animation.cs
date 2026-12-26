@@ -50,7 +50,7 @@ namespace Predex.WinUI.Shell
             return (3 * inverse * inverse * t * first) + (3 * inverse * t * t * second) + (t * t * t);
         }
 
-        internal void PlayShowAnimation()
+        internal void PlayShowAnimation(bool reversingHide)
         {
             EnsureCompositor();
 
@@ -58,7 +58,7 @@ namespace Predex.WinUI.Shell
             {
                 _rootVisual!.Offset = Vector3.Zero;
                 var reducedFade = _compositor!.CreateScalarKeyFrameAnimation();
-                reducedFade.InsertKeyFrame(0f, 0f);
+                if (!reversingHide) reducedFade.InsertKeyFrame(0f, 0f);
                 reducedFade.InsertKeyFrame(1f, 1f,
                     _compositor.CreateCubicBezierEasingFunction(
                         new Vector2(0.23f, 1f), new Vector2(0.32f, 1f)));
@@ -70,14 +70,15 @@ namespace Predex.WinUI.Shell
             float lift = 24f;
 
             var slide = _compositor!.CreateVector3KeyFrameAnimation();
-            slide.InsertKeyFrame(0f, new Vector3(0, lift, 0));
+            // Without a 0% keyframe Composition starts at the in-flight property value.
+            if (!reversingHide) slide.InsertKeyFrame(0f, new Vector3(0, lift, 0));
             slide.InsertKeyFrame(1f, Vector3.Zero,
                 _compositor.CreateCubicBezierEasingFunction(
                     new Vector2(0.16f, 1.0f), new Vector2(0.30f, 1.0f)));
             slide.Duration = TimeSpan.FromMilliseconds(260);
 
             var fade = _compositor.CreateScalarKeyFrameAnimation();
-            fade.InsertKeyFrame(0f, 0f);
+            if (!reversingHide) fade.InsertKeyFrame(0f, 0f);
             fade.InsertKeyFrame(1f, 1f,
                 _compositor.CreateCubicBezierEasingFunction(
                     new Vector2(0.25f, 0.1f), new Vector2(0.25f, 1.0f)));
@@ -96,7 +97,6 @@ namespace Predex.WinUI.Shell
             {
                 _rootVisual!.Offset = Vector3.Zero;
                 var reducedFade = _compositor.CreateScalarKeyFrameAnimation();
-                reducedFade.InsertKeyFrame(0f, 1f);
                 reducedFade.InsertKeyFrame(1f, 0f,
                     _compositor.CreateCubicBezierEasingFunction(
                         new Vector2(0.23f, 1f), new Vector2(0.32f, 1f)));
@@ -108,14 +108,12 @@ namespace Predex.WinUI.Shell
                 float lift = 18f;
 
                 var slide = _compositor.CreateVector3KeyFrameAnimation();
-                slide.InsertKeyFrame(0f, Vector3.Zero);
                 slide.InsertKeyFrame(1f, new Vector3(0, lift, 0),
                     _compositor.CreateCubicBezierEasingFunction(
                         new Vector2(0.4f, 0f), new Vector2(1f, 1f)));
                 slide.Duration = TimeSpan.FromMilliseconds(160);
 
                 var fade = _compositor.CreateScalarKeyFrameAnimation();
-                fade.InsertKeyFrame(0f, 1f);
                 fade.InsertKeyFrame(1f, 0f,
                     _compositor.CreateCubicBezierEasingFunction(
                         new Vector2(0.4f, 0f), new Vector2(1f, 1f)));
@@ -124,8 +122,6 @@ namespace Predex.WinUI.Shell
                 _rootVisual!.StartAnimation("Offset", slide);
                 _rootVisual.StartAnimation("Opacity", fade);
             }
-            batch.End();
-
             batch.Completed += (_, _) =>
             {
                 // The shell decides first: when a show started inside these 160 ms it owns the
@@ -137,6 +133,7 @@ namespace Predex.WinUI.Shell
                 _rootVisual!.Offset = Vector3.Zero;
                 _rootVisual.Opacity = 1;
             };
+            batch.End();
         }
 
         /// <summary>Cross-fade + subtle lift when the page host swaps content.</summary>

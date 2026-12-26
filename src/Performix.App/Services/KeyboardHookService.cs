@@ -59,7 +59,7 @@ namespace PreySense.Frontend.Services
         private readonly Action<int>? _onPredatorNumberPressed;
         private readonly Action? _onPredatorRPressed;
         private readonly Action<int>? _onKeyboardBrightnessDelta;
-        private LowLevelKeyboardProc? _hookProc;  // keep alive
+        private GCHandle _callbackRoot;
         private IntPtr _hookHandle = IntPtr.Zero;
         private bool _disposed;
 
@@ -88,10 +88,16 @@ namespace PreySense.Frontend.Services
             // above), so this hook will never invoke it.
             _ = onModeKeyPressed;
 
-            _hookProc = HookCallback;
-            using var module = System.Diagnostics.Process.GetCurrentProcess().MainModule;
-            _hookHandle = SetWindowsHookEx(WH_KEYBOARD_LL, _hookProc,
-                GetModuleHandle(module?.ModuleName), 0);
+            LowLevelKeyboardProc callback = HookCallback;
+            _callbackRoot = GCHandle.Alloc(callback);
+            try
+            {
+                _hookHandle = SetWindowsHookEx(WH_KEYBOARD_LL, callback, GetModuleHandle(null), 0);
+            }
+            finally
+            {
+                if (_hookHandle == IntPtr.Zero) _callbackRoot.Free();
+            }
         }
 
         /// <summary>True when SetWindowsHookEx returned a hook handle (used by the S1 trace log).</summary>
@@ -130,78 +136,94 @@ namespace PreySense.Frontend.Services
 
         private IntPtr HookCallback(int nCode, IntPtr wParam, IntPtr lParam)
         {
-            if (nCode >= 0)
+            if (!_disposed && nCode >= 0 && lParam != IntPtr.Zero)
             {
-                var kb = Marshal.PtrToStructure<KBDLLHOOKSTRUCT>(lParam);
-                int message = (int)wParam;
-                bool down = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
-                bool up = message == WM_KEYUP || message == WM_SYSKEYUP;
-                bool isPredator = IsPredatorKey(kb);
+                try { if (HandleKey(wParam, lParam)) return (IntPtr)1; }
+                catch (Exception)
+                {
+                    // Shutdown may already have taken down the shell dispatcher. Never
+                    // unwind through user32, and fail open so other applications get the key.
+                    _predatorDown = _brightnessKeyDown = false;
+                }
+            }
+            return CallNextHookEx(_hookHandle, nCode, wParam, lParam);
+        }
 
-                // If a key-up was missed (UAC desktop, lock screen, hook drop), never leave
-                // _predatorDown stuck true and swallowing global 1–5 / R keys.
-                if (_predatorDown && Environment.TickCount64 - _predatorDownTick > PredatorHoldTimeoutMs)
-                    _predatorDown = false;
-                if (_brightnessKeyDown && Environment.TickCount64 - _brightnessKeyDownTick > BrightnessHoldTimeoutMs)
+        private bool HandleKey(IntPtr wParam, IntPtr lParam)
+        {
+            var kb = Marshal.PtrToStructure<KBDLLHOOKSTRUCT>(lParam);
+            int message = (int)wParam;
+            bool down = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
+            bool up = message == WM_KEYUP || message == WM_SYSKEYUP;
+            bool isPredator = IsPredatorKey(kb);
+
+            // If a key-up was missed (UAC desktop, lock screen, hook drop), never leave
+            // _predatorDown stuck true and swallowing global 1–5 / R keys.
+            if (_predatorDown && Environment.TickCount64 - _predatorDownTick > PredatorHoldTimeoutMs)
+                _predatorDown = false;
+            if (_brightnessKeyDown && Environment.TickCount64 - _brightnessKeyDownTick > BrightnessHoldTimeoutMs)
+                _brightnessKeyDown = false;
+
+            if (_onKeyboardBrightnessDelta is not null &&
+                TryGetKeyboardBrightnessDelta(kb.vkCode, kb.scanCode, out int brightnessDelta))
+            {
+                if (down && !_brightnessKeyDown)
+                {
+                    _brightnessKeyDown = true;
+                    _brightnessKeyDownTick = Environment.TickCount64;
+                    try { _onKeyboardBrightnessDelta(brightnessDelta); }
+                    catch { }
+                }
+                else if (up)
+                {
                     _brightnessKeyDown = false;
-
-                if (_onKeyboardBrightnessDelta is not null &&
-                    TryGetKeyboardBrightnessDelta(kb.vkCode, kb.scanCode, out int brightnessDelta))
-                {
-                    if (down && !_brightnessKeyDown)
-                    {
-                        _brightnessKeyDown = true;
-                        _brightnessKeyDownTick = Environment.TickCount64;
-                        try { _onKeyboardBrightnessDelta(brightnessDelta); }
-                        catch { }
-                    }
-                    else if (up)
-                    {
-                        _brightnessKeyDown = false;
-                    }
-                    // Fall through to CallNextHookEx so firmware/other listeners aren't blocked.
                 }
-
-                if (down && isPredator)
-                {
-                    _predatorDownTick = Environment.TickCount64;
-                    if (!_predatorDown)
-                    {
-                        _predatorDown = true;
-                        _onPredatorSensePressed?.Invoke();
-                    }
-                    return (IntPtr)1; // consume
-                }
-
-                if (down && _predatorDown)
-                {
-                    // Predator + 1–5 → mode shortcut
-                    if (kb.vkCode >= (uint)'1' && kb.vkCode <= (uint)'5')
-                    {
-                        _onPredatorNumberPressed?.Invoke((int)(kb.vkCode - (uint)'0'));
-                        return (IntPtr)1;
-                    }
-                    // Predator + R → overlay toggle
-                    if (kb.vkCode == (uint)'R')
-                    {
-                        _onPredatorRPressed?.Invoke();
-                        return (IntPtr)1;
-                    }
-                }
-
-                // Clear the held state on either key-up message (E0 75 reports both).
-                if (up && isPredator) _predatorDown = false;
+                // Fall through to CallNextHookEx so firmware/other listeners aren't blocked.
             }
 
-            return CallNextHookEx(_hookHandle, nCode, wParam, lParam);
+            if (down && isPredator)
+            {
+                _predatorDownTick = Environment.TickCount64;
+                if (!_predatorDown)
+                {
+                    _predatorDown = true;
+                    _onPredatorSensePressed?.Invoke();
+                }
+                return true; // consume
+            }
+
+            if (down && _predatorDown)
+            {
+                // Predator + 1–5 → mode shortcut
+                if (kb.vkCode >= (uint)'1' && kb.vkCode <= (uint)'5')
+                {
+                    _onPredatorNumberPressed?.Invoke((int)(kb.vkCode - (uint)'0'));
+                    return true;
+                }
+                // Predator + R → overlay toggle
+                if (kb.vkCode == (uint)'R')
+                {
+                    _onPredatorRPressed?.Invoke();
+                    return true;
+                }
+            }
+
+            // Clear the held state on either key-up message (E0 75 reports both).
+            if (up && isPredator) _predatorDown = false;
+            return false;
         }
 
         public void Dispose()
         {
             if (_disposed) return;
             _disposed = true;
-            if (_hookHandle != IntPtr.Zero) { UnhookWindowsHookEx(_hookHandle); _hookHandle = IntPtr.Zero; }
-            _hookProc = null;
+            // Windows can still call the hook when removal fails. Keep its delegate
+            // rooted and inert in that case rather than leaving a dangling callback.
+            if (_hookHandle != IntPtr.Zero && UnhookWindowsHookEx(_hookHandle))
+            {
+                _hookHandle = IntPtr.Zero;
+                _callbackRoot.Free();
+            }
         }
     }
 }

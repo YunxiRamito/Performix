@@ -1,9 +1,7 @@
 // About — settings sub-page code-behind (split out of "Updates and About").
 //
-// No ViewModel state: the page reads Services\AboutInfo (version, build time, logs folder) and
-// the live process / OS architecture, so the values cannot drift from what is running. Vm is
-// still part of the shell page contract (SHELL-CONTRACT §3) — every page the shell hands a
-// ViewModel to exposes it.
+// The diagnostic snapshot reads only existing runtime state and local OS metadata.
+// It never starts hardware discovery, requests telemetry or copies logs.
 //
 // The repository URL is a display fact, not a configuration value: it is the same project the
 // installer's User-Agent names (src\Performix.Installer\Program.cs), and the update feed is a
@@ -11,11 +9,17 @@
 
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Hosting;
 using Predex.WinUI.Services;
+using PreySense.Core.Services;
 using PreySense.Frontend.Services;
 using PreySense.Frontend.ViewModels;
+using PreySense.Mode;
 using System;
+using System.Diagnostics;
+using System.Numerics;
 using System.Runtime.InteropServices;
+using Windows.ApplicationModel.DataTransfer;
 
 namespace Predex.WinUI.Pages
 {
@@ -28,12 +32,12 @@ namespace Predex.WinUI.Pages
         {
             InitializeComponent();
             Loaded += OnLoaded;
-            Unloaded += OnUnloaded;
+            Loc.TrackPage(this, OnLanguageChanged);
         }
 
         private MainViewModel? _vm;
 
-        /// <summary>Shell page contract (SHELL-CONTRACT §3). The page needs no property from it.</summary>
+        /// <summary>Shell page contract (SHELL-CONTRACT §3).</summary>
         public MainViewModel? Vm
         {
             get => _vm;
@@ -76,14 +80,107 @@ namespace Predex.WinUI.Pages
         // ── Lifetime ─────────────────────────────────────────────────────────────
         private void OnLoaded(object sender, RoutedEventArgs e)
         {
-            LocalizationService.LanguageChanged -= OnLanguageChanged;
-            LocalizationService.LanguageChanged += OnLanguageChanged;
+            RefreshDiagnostics();
         }
 
-        private void OnUnloaded(object sender, RoutedEventArgs e)
-            => LocalizationService.LanguageChanged -= OnLanguageChanged;
+        private void OnLanguageChanged(object? sender, EventArgs e)
+        {
+            Bindings.Update();
+            RefreshDiagnostics();
+        }
 
-        private void OnLanguageChanged(object? sender, EventArgs e) => Bindings.Update();
+        private string _snapshotTime = string.Empty;
+
+        private static string ModelName()
+        {
+            // Windows caches the SMBIOS product label here. Never include system name,
+            // account, serial number, file paths or raw driver/diagnostic messages.
+            try
+            {
+                using var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"HARDWARE\DESCRIPTION\System\BIOS");
+                if (key?.GetValue("SystemProductName", null, Microsoft.Win32.RegistryValueOptions.DoNotExpandEnvironmentNames)
+                    is string raw && raw.Trim() is { Length: > 0 and <= 80 } model &&
+                    model.All(c => char.IsLetterOrDigit(c) || " ._-()+".Contains(c)))
+                    return model;
+            }
+            catch (Exception) { /* A restricted account may not have registry access. */ }
+            return Loc.T("Unknown");
+        }
+
+        private string FanProfileText()
+        {
+            if (Vm?.ReadFanDiagnostics() is not { } fan || !ProfileManager.IsSupportedMode(fan.Profile))
+                return Loc.T("Unknown");
+            string source = Loc.T(fan.Bound ? "App binding" : "Power mode");
+            string control = Loc.T(fan.Paused ? "Paused" : fan.Control.ToString());
+            return $"{Loc.T(ProfileManager.ModeToProfileName(fan.Profile))} / {control} ({source})";
+        }
+
+        private void RefreshDiagnostics()
+        {
+            var shell = App.CurrentShell;
+            var sample = TelemetryCoordinator.CurrentSnapshot;
+            var now = DateTimeOffset.Now;
+            long tick = Stopwatch.GetTimestamp();
+            long last = sample.EffectiveThermalTicks;
+            string sampleTime = sample.IsValid && last > 0 && last <= tick &&
+                                (sample.CpuTemp > 0 || sample.GpuTemp > 0)
+                ? (now - Stopwatch.GetElapsedTime(last, tick)).ToString("G")
+                : Loc.T("Unknown");
+            string hook = shell?.IsKeyboardHookInstalled switch
+            {
+                true => Loc.T("Installed"),
+                false => Loc.T("Not installed"),
+                null => Loc.T("Unknown")
+            };
+            string wake = shell is null ? Loc.T("Unknown") : Loc.T(shell.IsSpecialKeyWakeEnabled ? "On" : "Off");
+            string gpu = Loc.T(Vm?.IsGpuClockTuningAvailable == true ? "Supported" : "Unconfirmed");
+            string mcp = Loc.T(App.IsMcpServerRunning ? "Running" : "Stopped");
+            _snapshotTime = LocalizationService.Format("Snapshot at {0}", now.ToString("G"));
+            DiagnosticDetails.Text = string.Join(Environment.NewLine,
+                $"{Loc.T("Model")} · {ModelName()}",
+                $"Windows · {Environment.OSVersion.Version} ({ArchitectureText})",
+                $"{Loc.T("Last sensor sample")} · {sampleTime}",
+                $"{Loc.T("Fan profile")} · {FanProfileText()}",
+                $"{Loc.T("GPU clock offsets")} · {gpu}",
+                $"{Loc.T("Keyboard hook")} · {hook}",
+                $"{Loc.T("Special Key Wake")} · {wake}",
+                $"{Loc.T("MCP server")} · {mcp}");
+            DiagnosticStatus.Text = _snapshotTime;
+        }
+
+        private static void FadeChange(UIElement element)
+        {
+            if (!new Windows.UI.ViewManagement.UISettings().AnimationsEnabled) return;
+            var visual = ElementCompositionPreview.GetElementVisual(element);
+            var fade = visual.Compositor.CreateScalarKeyFrameAnimation();
+            fade.InsertKeyFrame(0, 0.45f);
+            fade.InsertKeyFrame(1, 1, visual.Compositor.CreateCubicBezierEasingFunction(
+                new Vector2(0.23f, 1), new Vector2(0.32f, 1)));
+            fade.Duration = TimeSpan.FromMilliseconds(150);
+            visual.StartAnimation("Opacity", fade);
+        }
+
+        private void RefreshDiagnostics_Click(object sender, RoutedEventArgs e)
+        {
+            RefreshDiagnostics();
+            FadeChange(DiagnosticDetails);
+            FadeChange(DiagnosticStatus);
+        }
+
+        private void CopyDiagnostics_Click(object sender, RoutedEventArgs e)
+        {
+            // Copy the exact snapshot the user reviewed, even if the live state changed.
+            try
+            {
+                var package = new DataPackage();
+                package.SetText(string.Join(Environment.NewLine, $"Performix {VersionText}", _snapshotTime, DiagnosticDetails.Text));
+                Clipboard.SetContent(package);
+                DiagnosticStatus.Text = Loc.T("Diagnostics copied");
+            }
+            catch (Exception) { DiagnosticStatus.Text = Loc.T("Could not copy diagnostics"); }
+            FadeChange(DiagnosticStatus);
+        }
 
         // ── Actions ──────────────────────────────────────────────────────────────
         private void OpenLogsFolder_Click(object sender, RoutedEventArgs e)

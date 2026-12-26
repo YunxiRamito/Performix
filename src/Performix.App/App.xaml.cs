@@ -61,6 +61,7 @@ namespace Predex.WinUI
             // before any XAML resource, config or hardware object can throw.
             string[] startupArgs = Environment.GetCommandLineArgs();
             Diagnostics.CrashDoctor.Install(startupArgs);
+            Diagnostics.CrashDoctor.MarkStage("app.initialize");
             _keepAliveOnUnhandledException = startupArgs.Any(a =>
                 a.Equals("--ignore-unhandled", StringComparison.OrdinalIgnoreCase));
 
@@ -79,18 +80,19 @@ namespace Predex.WinUI
             // by CrashDoctor.Install above (they carry terminating flag / SetObserved handling).
             try { InitializeComponent(); }
             catch (Exception ex) { LogCrash("App.InitializeComponent", ex); throw; }
+            Diagnostics.CrashDoctor.MarkStage("app.initialized");
         }
 
         protected override void OnLaunched(LaunchActivatedEventArgs args)
         {
+            Diagnostics.CrashDoctor.MarkStage("launch");
             // ── Probe mode (read-only hardware self-check) ──────────────────────
             if (PreySense.Frontend.Services.ProbeMode.IsProbeRequested(Environment.GetCommandLineArgs()))
             {
                 int code;
                 try { code = PreySense.Frontend.Services.ProbeMode.Run(Environment.GetCommandLineArgs()); }
                 catch { code = 4; }
-                Exit();
-                Environment.Exit(code);
+                ExitWithoutTouchingXamlRoot(code);
                 return;
             }
 
@@ -106,8 +108,7 @@ namespace Predex.WinUI
                 int exitCode;
                 try { exitCode = UpdateCli.RunCheck(updateArgs); }
                 catch { exitCode = 1; }
-                Exit();
-                Environment.Exit(exitCode);
+                ExitWithoutTouchingXamlRoot(exitCode);
                 return;
             }
 
@@ -119,11 +120,13 @@ namespace Predex.WinUI
             // 正确做法：先把「显示窗口」信号发给已有实例，再让退出排到消息循环里执行。
             if (!TryClaimPrimaryInstance())
             {
+                Diagnostics.CrashDoctor.MarkStage("secondary.signal");
                 SignalExistingInstance();
                 ExitWithoutTouchingXamlRoot();
                 return;
             }
 
+            Diagnostics.CrashDoctor.MarkStage("primary.initialize");
             // ── Compat shim: capture the UI thread's DispatcherQueue ────────────
             // Must happen here: OnLaunched is the earliest point that is guaranteed to run on
             // the WinUI UI thread and that precedes the shell / ViewModels. WPF's
@@ -143,24 +146,41 @@ namespace Predex.WinUI
             // ── Cross-process show event ─────────────────────────────────────────
             try
             {
-                _showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName);
+                var showEvent = _showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName);
+                var uiQueue = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
                 _showThread = new Thread(() =>
                 {
-                    while (!_exiting)
+                    // The listener owns the handle until WaitOne returns. Closing it on the
+                    // UI thread while a wait is pending can leave a waiter on a stale handle.
+                    using (showEvent)
                     {
-                        try
+                        while (!_exiting)
                         {
-                            _showEvent.WaitOne();
-                            if (_exiting) break;
-                            _shell?.DispatcherQueue.TryEnqueue(() => _shell?.ShowAndActivate());
+                            try
+                            {
+                                showEvent.WaitOne();
+                                if (_exiting) break;
+                                uiQueue?.TryEnqueue(() =>
+                                {
+                                    if (!_exiting) _shell?.ShowAndActivate();
+                                });
+                            }
+                            catch (Exception ex)
+                            {
+                                LogCrash("App.ShowListener", ex);
+                                break;
+                            }
                         }
-                        catch (ObjectDisposedException) { break; }
-                        catch { break; }
                     }
                 }) { IsBackground = true, Name = "Predex_ShowListener" };
                 _showThread.Start();
             }
-            catch { }
+            catch (Exception ex)
+            {
+                _showEvent?.Dispose();
+                _showEvent = null;
+                LogCrash("App.StartShowListener", ex);
+            }
 
             LocalizationService.Initialize();
             _ = Task.Run(PreySense.Overlay.WinRing0Cleanup.RemoveInstalledDriver);
@@ -202,9 +222,11 @@ namespace Predex.WinUI
             // the shell so AcerHotkeyWatcher below is the single owner (power-source handling stays).
             PreySense.Frontend.ViewModels.MainViewModel.SuppressLegacyTurboKeyHandler = true;
 
+            Diagnostics.CrashDoctor.MarkStage("shell.create");
             try { _shell = new Shell.ShellWindow(startHidden); }
             catch (Exception ex) { LogCrash("new ShellWindow()", ex); throw; }
 
+            Diagnostics.CrashDoctor.MarkStage(startHidden ? "shell.tray" : "shell.activate");
             if (!startHidden)
                 _shell.ShowAndActivate();
             else
@@ -217,9 +239,11 @@ namespace Predex.WinUI
 
             // ── Acer ACPI-WMI hotkeys (Turbo / extreme mode key & keyboard backlight) ──
             // Started after the shell exists: the action must go through the shell's ViewModel.
+            Diagnostics.CrashDoctor.MarkStage("hotkeys.start");
             StartAcerHotkeyWatcher();
 
             // ── Local MCP control bridge (on by default; Settings → General has the switch) ──
+            Diagnostics.CrashDoctor.MarkStage("mcp.start");
             StartMcpBridgeIfEnabled();
 
             // Verification only: replay the Turbo key N times through the real handler.
@@ -261,6 +285,7 @@ namespace Predex.WinUI
                 shell.ShowAndActivate();
             });
             UpdateAutoRunner.Start(commandLine);
+            Diagnostics.CrashDoctor.MarkStage("running");
         }
 
         /// <summary>
@@ -594,12 +619,13 @@ namespace Predex.WinUI
         }
 
         /// <summary>
-        /// 次实例的早退路径：不使用同步 Application.Exit()。
+        /// 次实例、探测与检查更新的早退路径：不使用同步 Application.Exit()。
         /// 把退出投递到本线程的 DispatcherQueue，等 OnLaunched 返回、
         /// XAML 根完成初始化后再执行；DispatcherQueue 拿不到时直接结束进程。
         /// </summary>
-        private void ExitWithoutTouchingXamlRoot()
+        private void ExitWithoutTouchingXamlRoot(int exitCode = 0)
         {
+            Diagnostics.CrashDoctor.MarkStage("exit.deferred");
             try
             {
                 var queue = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
@@ -608,7 +634,7 @@ namespace Predex.WinUI
                     {
                         try { Exit(); }
                         catch (Exception ex) { LogCrash("App.Exit(deferred)", ex); }
-                        Environment.Exit(0);
+                        Environment.Exit(exitCode);
                     }))
                 {
                     return;
@@ -619,12 +645,14 @@ namespace Predex.WinUI
                 LogCrash("App.ExitWithoutTouchingXamlRoot", ex);
             }
 
-            Environment.Exit(0);
+            Environment.Exit(exitCode);
         }
 
         internal static void RequestExit()
         {
+            if (_exiting) return;
             _exiting = true;
+            Diagnostics.CrashDoctor.MarkStage("shutdown");
             // Stop the automatic update loop before the shell goes away: a check or download
             // that is still unwinding must not outlive the process' UI (and the status window
             // must not be left behind as a stray HWND).
@@ -633,12 +661,14 @@ namespace Predex.WinUI
             try { Views.ModeOsdWindow.Shutdown(); } catch { }
             try { _mcpPipeServer?.Dispose(); } catch { }
             _mcpPipeServer = null;
-            _acerHotkeys?.Dispose();
+            try { _acerHotkeys?.Dispose(); } catch (Exception ex) { LogCrash("App.StopHotkeys", ex); }
             _acerHotkeys = null;
             try { _showEvent?.Set(); } catch { }
-            _showEvent?.Dispose();
+            _showEvent = null;
+            CurrentShell = null;
             if (_ownsMutex) { try { _singleInstanceMutex?.ReleaseMutex(); } catch { } }
             _singleInstanceMutex?.Dispose();
+            Diagnostics.CrashDoctor.MarkStage("exit");
             Current.Exit();
         }
     }

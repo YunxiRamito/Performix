@@ -42,6 +42,9 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- Run the additional WinUI binding and MVVM audit with -p:PerformixWinUIAudit=true. -->
+    <PackageReference Include="Microsoft.Windows.SDK.BuildTools.WinUIAnalyzer" Version="0.9.0"
+                      PrivateAssets="all" Condition="'$(PerformixWinUIAudit)' == 'true'" />
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.6.250205002" />
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
   </ItemGroup>

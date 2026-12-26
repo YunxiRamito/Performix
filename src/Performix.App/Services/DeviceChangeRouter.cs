@@ -23,6 +23,17 @@ namespace PreySense.Frontend.Services
         internal const int DbtDeviceRemoveComplete = 0x8004;
         internal const int DbtDevtypDeviceInterface = 0x00000005;
 
+        internal static bool IsHidBroadcast(uint message, IntPtr wParam, IntPtr lParam)
+        {
+            // Only these two events carry an arrival/removal broadcast header.
+            // Other WM_DEVICECHANGE variants can have unrelated or reserved lParam data.
+            if (message != WmDeviceChange ||
+                (wParam != DbtDeviceArrival && wParam != DbtDeviceRemoveComplete))
+                return false;
+
+            return IsHidInterfaceChange(message, (int)wParam, ReadDeviceType(lParam));
+        }
+
         /// <summary>
         /// True for a device-interface arrival/removal. Config changes and volume events carry
         /// the same message number but are not what the lighting code waits for, and only
@@ -38,6 +49,7 @@ namespace PreySense.Frontend.Services
         /// DEV_BROADCAST_* struct (size, devicetype); a null lParam is "no header", not a match.
         /// </summary>
         internal static int ReadDeviceType(IntPtr lParam)
-            => lParam == IntPtr.Zero ? 0 : Marshal.ReadInt32(lParam, 4);
+            => lParam == IntPtr.Zero || Marshal.ReadInt32(lParam) < 12
+                ? 0 : Marshal.ReadInt32(lParam, 4);
     }
 }

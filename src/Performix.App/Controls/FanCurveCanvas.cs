@@ -46,14 +46,6 @@ namespace Predex.WinUI.Controls
     {
         // ── Public surface (set from XAML / code-behind) ─────────────────────────
 
-        public static readonly DependencyProperty TemperaturesProperty = DependencyProperty.Register(
-            nameof(Temperatures), typeof(int[]), typeof(FanCurveCanvas),
-            new PropertyMetadata(null, OnVisualPropertyChanged));
-
-        public static readonly DependencyProperty DutiesProperty = DependencyProperty.Register(
-            nameof(Duties), typeof(int[]), typeof(FanCurveCanvas),
-            new PropertyMetadata(null, OnVisualPropertyChanged));
-
         public static readonly DependencyProperty DeviceLabelProperty = DependencyProperty.Register(
             nameof(DeviceLabel), typeof(string), typeof(FanCurveCanvas),
             new PropertyMetadata(string.Empty, OnVisualPropertyChanged));
@@ -82,18 +74,19 @@ namespace Predex.WinUI.Controls
             nameof(CurrentTemperature), typeof(double), typeof(FanCurveCanvas),
             new PropertyMetadata(0.0, OnLiveTemperatureChanged));
 
-        /// <summary>8 temperatures in °C (20..110, strictly increasing, ≥6 °C apart). Not copied.</summary>
-        public int[]? Temperatures
-        {
-            get => (int[]?)GetValue(TemperaturesProperty);
-            set => SetValue(TemperaturesProperty, value);
-        }
+        /// <summary>8 temperatures in °C (20..110). Supplied together with Duties by the editor.</summary>
+        public int[]? Temperatures { get; private set; }
 
         /// <summary>8 duty percentages (0..100). Not copied — the caller's array is mutated.</summary>
-        public int[]? Duties
+        public int[]? Duties { get; private set; }
+
+        // Keep the array references in managed code. An int[] crossing the WinRT property
+        // boundary can be unboxed as a copy, silently disconnecting the graph from its draft.
+        public void SetCurve(int[] temperatures, int[] duties)
         {
-            get => (int[]?)GetValue(DutiesProperty);
-            set => SetValue(DutiesProperty, value);
+            Temperatures = temperatures;
+            Duties = duties;
+            Redraw();
         }
 
         /// <summary>"CPU Fan" / "GPU Fan" — used for the automation name and the per-dot tooltips.</summary>
@@ -165,6 +158,31 @@ namespace Predex.WinUI.Controls
 
         public event EventHandler? SelectionChanged;
 
+        public void SetComparison(int[] temperatures, int[] duties, bool visible)
+        {
+            _originalTemps = temperatures;
+            _originalDuties = duties;
+            _showOriginal = visible;
+            UpdateComparison();
+        }
+
+        // Explicit entry uses whole degrees and percentages, independent of the drag grid.
+        public void SetSelectedPoint(int? temperature, int? duty)
+        {
+            int i = SelectedIndex;
+            if (!IsEnabled || _dragIndex >= 0 || i < 0 || i >= PointCount ||
+                Temperatures is not { } temps || Duties is not { } duties) return;
+            var (min, max) = FanCurveMath.TemperatureBounds(temps, i);
+            int nextTemp = temperature.HasValue ? Math.Clamp(temperature.Value, min, max) : temps[i];
+            int nextDuty = duty.HasValue ? Math.Clamp(duty.Value, 0, 100) : duties[i];
+            if (temps[i] == nextTemp && duties[i] == nextDuty) return;
+            temps[i] = nextTemp;
+            duties[i] = nextDuty;
+            UpdateGeometry();
+            CurveEdited?.Invoke(this, EventArgs.Empty);
+            EditCompleted?.Invoke(this, EventArgs.Empty);
+        }
+
         // ── Visual tree ──────────────────────────────────────────────────────────
 
         private static readonly int[] YGridPercent = [0, 25, 50, 75, 100];
@@ -182,6 +200,10 @@ namespace Predex.WinUI.Controls
         private readonly List<Ellipse> _dots = new();
         private Polygon? _areaPolygon;
         private Polyline? _polyline;
+        private Polyline? _comparison;
+        private int[]? _originalTemps;
+        private int[]? _originalDuties;
+        private bool _showOriginal;
         private Ellipse? _hoverHalo;
         private Line? _liveLine;
         private Ellipse? _liveHalo;
@@ -192,6 +214,8 @@ namespace Predex.WinUI.Controls
         private int _builtCount = -1;
 
         private Pointer? _dragPointer;
+        private Point _dragStart;
+        private bool _dragMoved;
         private int _dragIndex = -1;
         private int _hoverIndex = -1;
 
@@ -246,7 +270,7 @@ namespace Predex.WinUI.Controls
 
         private void OnPointerPressed(object sender, PointerRoutedEventArgs e)
         {
-            if (!IsEnabled) return;
+            if (!IsEnabled || _dragPointer is not null) return;
             var point = e.GetCurrentPoint(this);
             if (point.Properties.IsRightButtonPressed) return;
 
@@ -262,12 +286,13 @@ namespace Predex.WinUI.Controls
                 return;
             }
 
-            _dragPointer = e.Pointer;
-            _dragIndex = index;
             _hoverIndex = index;
             SelectedIndex = index;
-            CapturePointer(e.Pointer);        // keeps the stream even when the pointer leaves the plot
-            ApplyPoint(point.Position);
+            if (!CapturePointer(e.Pointer)) return;
+            _dragPointer = e.Pointer;
+            _dragStart = point.Position;
+            _dragMoved = false;
+            _dragIndex = index;
             e.Handled = true;
         }
 
@@ -275,7 +300,14 @@ namespace Predex.WinUI.Controls
         {
             if (_dragIndex >= 0 && _dragPointer is not null && e.Pointer.PointerId == _dragPointer.PointerId)
             {
-                ApplyPoint(e.GetCurrentPoint(this).Position);
+                Point position = e.GetCurrentPoint(this).Position;
+                // Selecting a handle must not snap an existing, precisely entered value.
+                if (IsEnabled && (_dragMoved || Math.Abs(position.X - _dragStart.X) >= 2 ||
+                    Math.Abs(position.Y - _dragStart.Y) >= 2))
+                {
+                    _dragMoved = true;
+                    ApplyPoint(position);
+                }
                 e.Handled = true;
                 return;
             }
@@ -339,7 +371,7 @@ namespace Predex.WinUI.Controls
             _dragIndex = -1;
             _dragPointer = null;
             UpdateGeometry();
-            EditCompleted?.Invoke(this, EventArgs.Empty);
+            if (_dragMoved) EditCompleted?.Invoke(this, EventArgs.Empty);
         }
 
         // ── Keyboard (WPF parity: ←/→ select, ↑/↓ nudge, Esc deselect) ───────────
@@ -369,10 +401,7 @@ namespace Predex.WinUI.Controls
                 {
                     if (SelectedIndex < 0 || Duties is not { } duties) return;
                     int step = e.Key == VirtualKey.Up ? FanCurveMath.DutyStepPercent : -FanCurveMath.DutyStepPercent;
-                    duties[SelectedIndex] = Math.Clamp(duties[SelectedIndex] + step, 0, 100);
-                    UpdateGeometry();
-                    CurveEdited?.Invoke(this, EventArgs.Empty);
-                    EditCompleted?.Invoke(this, EventArgs.Empty);
+                    SetSelectedPoint(null, duties[SelectedIndex] + step);
                     break;
                 }
 
@@ -400,6 +429,7 @@ namespace Predex.WinUI.Controls
                 _dots.Clear();
                 _areaPolygon = null;
                 _polyline = null;
+                _comparison = null;
                 _hoverHalo = null;
                 _liveLine = null;
                 _liveHalo = null;
@@ -476,6 +506,19 @@ namespace Predex.WinUI.Controls
                 IsHitTestVisible = false
             };
             _plot.Children.Add(_areaPolygon);
+
+            _comparison = new Polyline
+            {
+                Stroke = label,
+                StrokeThickness = 1.5,
+                StrokeDashArray = new DoubleCollection { 4, 3 },
+                Points = new PointCollection(),
+                IsHitTestVisible = false,
+                Opacity = 0,
+                OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(160) }
+            };
+            _plot.Children.Add(_comparison);
+            UpdateComparison();
 
             _liveLine = new Line
             {
@@ -620,6 +663,18 @@ namespace Predex.WinUI.Controls
 
             UpdateHoverHalo();
             UpdateLiveIndicator();
+        }
+
+        private void UpdateComparison()
+        {
+            if (_comparison is null || _originalTemps is null || _originalDuties is null) return;
+            _comparison.Opacity = _showOriginal ? 0.9 : 0;
+            if (!_showOriginal) return;
+            _comparison.Points.Clear();
+            for (int i = 0; i < Math.Min(_originalTemps.Length, _originalDuties.Length); i++)
+                _comparison.Points.Add(new Point(
+                    FanCurveMath.TemperatureToX(_originalTemps[i], ActualWidth, ActualHeight),
+                    FanCurveMath.DutyToY(_originalDuties[i], ActualWidth, ActualHeight)));
         }
 
         private void UpdateHoverHalo()
@@ -787,7 +842,12 @@ namespace Predex.WinUI.Controls.Pure
             int max = index == temperatures.Length - 1 ? MaxTemperature : temperatures[index + 1] - MinimumGapCelsius;
             min = ClampTemperature(min);
             max = ClampTemperature(max);
-            if (min > max) return (temperatures[index], temperatures[index]);
+            // A first point at 40 or above inserts a new anchor during Normalize(), dropping
+            // the final hot point. Factory tables can also have existing gaps below 6 °C;
+            // never force an existing point sideways when only its duty changes.
+            if (index == 0) max = Math.Min(max, 39);
+            min = Math.Min(min, temperatures[index]);
+            max = Math.Max(max, temperatures[index]);
             return (min, max);
         }
 

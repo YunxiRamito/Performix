@@ -169,7 +169,7 @@
                        Style="{StaticResource SectionTitleStyle}"
                        TextTrimming="CharacterEllipsis" MaxLines="1"
                        AutomationProperties.AutomationId="TxtServiceListTitle"/>
-            <TextBlock Grid.Column="1" Text="{x:Bind ServiceCountText}"
+            <TextBlock Grid.Column="1" Text="{x:Bind ServiceCountText, Mode=OneWay}"
                        Style="{StaticResource ServiceStateStyle}"
                        AutomationProperties.AutomationId="TxtServiceCount"/>
           </Grid>

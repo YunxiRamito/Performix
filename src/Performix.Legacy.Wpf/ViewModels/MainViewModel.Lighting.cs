@@ -15,8 +15,8 @@ namespace PreySense.Frontend.ViewModels
     public partial class MainViewModel
     {
         // RGB Lighting
-        [ObservableProperty] private int _selectedRgbZone = 1;
-        [ObservableProperty] private string _selectedHexColor = "#3B82F6";
+        [ObservableProperty] public partial int SelectedRgbZone { get; set; } = 1;
+        [ObservableProperty] public partial string SelectedHexColor { get; set; } = "#3B82F6";
         private readonly string[] _zoneHexColors = { "#3B82F6", "#3B82F6", "#3B82F6", "#3B82F6" };
         private bool _isSyncingZoneColor;
         public string Zone1HexColor => _zoneHexColors[0];
@@ -27,13 +27,13 @@ namespace PreySense.Frontend.ViewModels
         public string Zone2Foreground => ContrastForegroundHex(_zoneHexColors[1]);
         public string Zone3Foreground => ContrastForegroundHex(_zoneHexColors[2]);
         public string Zone4Foreground => ContrastForegroundHex(_zoneHexColors[3]);
-        [ObservableProperty] private int _rgbBrightness = 100;
-        [ObservableProperty] private int _rgbSpeed = 50;
-        [ObservableProperty] private string _activeEffectName = "Predator Preset";
-        [ObservableProperty] private bool _isRgbSyncZonesEnabled = false;
+        [ObservableProperty] public partial int RgbBrightness { get; set; } = 100;
+        [ObservableProperty] public partial int RgbSpeed { get; set; } = 50;
+        [ObservableProperty] public partial string ActiveEffectName { get; set; } = "Predator Preset";
+        [ObservableProperty] public partial bool IsRgbSyncZonesEnabled { get; set; }
 
         // Lighting Target Tabs (0 = Keyboard, 1 = Cover)
-        [ObservableProperty] private int _selectedLightingTab = 0;
+        [ObservableProperty] public partial int SelectedLightingTab { get; set; }
         public bool IsKeyboardTabSelected
         {
             get => SelectedLightingTab == 0;
@@ -52,18 +52,18 @@ namespace PreySense.Frontend.ViewModels
         }
 
         // Cover / Top Backlight Controls
-        [ObservableProperty] private bool _isCoverLightingEnabled = true;
-        [ObservableProperty] private int _coverLightingMode = 1; // 1 = Static, 2 = Breathing, 3 = Neon
-        [ObservableProperty] private string _coverHexColor = "#3B82F6";
-        [ObservableProperty] private int _coverBrightness = 100;
-        [ObservableProperty] private int _coverSpeed = 50;
-        [ObservableProperty] private bool _isCoverSyncWithKeyboard = false;
-        [ObservableProperty] private string _coverModeName = "Static";
+        [ObservableProperty] public partial bool IsCoverLightingEnabled { get; set; } = true;
+        [ObservableProperty] public partial int CoverLightingMode { get; set; } = 1; // 1 = Static, 2 = Breathing, 3 = Neon
+        [ObservableProperty] public partial string CoverHexColor { get; set; } = "#3B82F6";
+        [ObservableProperty] public partial int CoverBrightness { get; set; } = 100;
+        [ObservableProperty] public partial int CoverSpeed { get; set; } = 50;
+        [ObservableProperty] public partial bool IsCoverSyncWithKeyboard { get; set; }
+        [ObservableProperty] public partial string CoverModeName { get; set; } = "Static";
 
         // Keyboard Backlight Timeout
-        [ObservableProperty] private bool _isKbdBacklightTimeoutEnabled = false;
+        [ObservableProperty] public partial bool IsKbdBacklightTimeoutEnabled { get; set; }
         [NotifyPropertyChangedFor(nameof(KbdTimeoutDisplay))]
-        [ObservableProperty] private int _kbdTimeoutSeconds = 30; // 0 = ON, 10..120
+        [ObservableProperty] public partial int KbdTimeoutSeconds { get; set; } = 30; // 0 = ON, 10..120
         public string KbdTimeoutDisplay => KbdTimeoutSeconds == 0 ? "OFF" : $"{KbdTimeoutSeconds}s";
 
         private bool _isSyncingRgbBrightness;

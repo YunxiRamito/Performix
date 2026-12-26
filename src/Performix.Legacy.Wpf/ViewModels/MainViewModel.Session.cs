@@ -76,7 +76,7 @@ namespace PreySense.Frontend.ViewModels
         }
 
         private bool SessionSettingsDiffer(PreySense.Core.Configuration.PreySenseConfig cfg) =>
-            cfg.Session.ActivePowerMode != (byte)ActivePowerMode ||
+            (ProfileManager.IsSupportedMode(ActivePowerMode) && cfg.Session.ActivePowerMode != ActivePowerMode) ||
             cfg.Display.AutoRefreshRate != IsAutoRefreshRateEnabled ||
             cfg.Battery.ChargeLimitEnabled != IsBatteryLimitEnabled ||
             cfg.General.AcerServicesDebloated != IsAcerServicesDebloated ||
@@ -97,7 +97,10 @@ namespace PreySense.Frontend.ViewModels
                 {
                     configService.Update(cfg =>
                     {
-                        cfg.Session.ActivePowerMode = (byte)ActivePowerMode;
+                        // An unreadable mode (0xFF) is a UI state, not a serializable profile.
+                        // Keep the last valid mode so unrelated changes still pass validation.
+                        if (ProfileManager.IsSupportedMode(ActivePowerMode))
+                            cfg.Session.ActivePowerMode = ActivePowerMode;
                         cfg.Display.AutoRefreshRate = IsAutoRefreshRateEnabled;
                         cfg.Battery.ChargeLimitEnabled = IsBatteryLimitEnabled;
                         cfg.General.AcerServicesDebloated = IsAcerServicesDebloated;
@@ -158,6 +161,7 @@ namespace PreySense.Frontend.ViewModels
             {
                 if (!await TryEnterModeSwitchGateAsync()) return;
                 gateHeld = true;
+                _sourceDuringRestore = null;
                 _isRestoringSession = true;
                 AppLogger.Log($"Restoring PreySense session settings ({reason}).");
                 byte mode = ActivePowerMode;
@@ -186,8 +190,7 @@ namespace PreySense.Frontend.ViewModels
 
                     if (!string.Equals(reason, "startup", StringComparison.OrdinalIgnoreCase))
                         ApplySavedLighting();
-                    restoreWarning = ApplyPersistedHardwareSettings(mode);
-                    if (_hw.TryGetPowerMode(out byte confirmedMode)) mode = confirmedMode;
+                    (mode, restoreWarning) = ApplyPersistedHardwareSettings(mode);
                     if (string.Equals(reason, "startup", StringComparison.OrdinalIgnoreCase))
                         ApplyStartupBatteryRefreshRate();
                 });
@@ -199,12 +202,15 @@ namespace PreySense.Frontend.ViewModels
                 {
                     if (_disposed)
                         return;
-                    UpdatePowerSourceState(source);
+                    // Power events received while the previous profile was being restored
+                    // already queued the correct follow-up switch behind this gate.
+                    var latestSource = _sourceDuringRestore ?? source;
+                    UpdatePowerSourceState(latestSource);
                     ActivePowerMode = mode;
                     UpdateModeName(mode);
                     NotifyModeSelectionsChanged();
-                    if (source == PowerSourceKind.Unknown) { DiagnosticMessage = restoreWarning; return; }
-                    bool onAc = source == PowerSourceKind.Ac;
+                    if (latestSource == PowerSourceKind.Unknown) { DiagnosticMessage = restoreWarning; return; }
+                    bool onAc = latestSource == PowerSourceKind.Ac;
                     _lastAcState = onAc;
                     ApplyAutoRefreshForPower(onAc);
                     DiagnosticMessage = reason.Equals("startup", StringComparison.OrdinalIgnoreCase)
@@ -227,21 +233,29 @@ namespace PreySense.Frontend.ViewModels
                 if (gateHeld)
                 {
                     _isRestoringSession = false;
+                    _sourceDuringRestore = null;
                     ExitModeSwitchGate();
+                    if (!_disposed && reason.Equals("resume", StringComparison.OrdinalIgnoreCase))
+                        await RefreshGpuClockTuningAsync();
                 }
             }
         }
 
-        private string ApplyPersistedHardwareSettings(byte? modeOverride = null)
+        private (byte Mode, string Warning) ApplyPersistedHardwareSettings(byte mode)
         {
-            byte mode = modeOverride ?? ActivePowerMode;
             var failures = new System.Collections.Generic.List<string>();
             var restored = RestoreSavedPowerMode(mode, allowGpuClockReplay: false);
             if (!restored.Success) failures.Add("Power profile: " + restored.Status);
-            if (_hw.TryGetPowerMode(out byte confirmedMode)) mode = confirmedMode;
-            TauSeconds = TauForMode(mode);
-            if (!ApplyCpuSchedulingOrBoostForMode(mode, out string? cpuFailure) && !string.IsNullOrEmpty(cpuFailure))
-                failures.Add(cpuFailure);
+            if (_hw.TryGetPowerMode(out byte confirmedMode) && ProfileManager.IsSupportedMode(confirmedMode))
+                mode = confirmedMode;
+            else if (!restored.Success)
+                mode = byte.MaxValue;
+            if (ProfileManager.IsSupportedMode(mode))
+            {
+                TauSeconds = TauForMode(mode);
+                if (!ApplyCpuSchedulingOrBoostForMode(mode, out string? cpuFailure) && !string.IsNullOrEmpty(cpuFailure))
+                    failures.Add(cpuFailure);
+            }
             RestoreFanMode();
 
             _hw.SetBatteryChargeLimit(IsBatteryLimitEnabled ? 1 : 0);
@@ -250,7 +264,7 @@ namespace PreySense.Frontend.ViewModels
             _hw.SetKbdBacklightTimeoutSeconds(KbdTimeoutSeconds);
             string warning = string.Join("; ", failures);
             if (failures.Count > 0) AppLogger.Log("Settings restore partial: " + warning);
-            return warning;
+            return (mode, warning);
         }
 
         private void ApplyStartupBatteryRefreshRate()

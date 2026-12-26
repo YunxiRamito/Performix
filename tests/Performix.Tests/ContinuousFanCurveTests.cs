@@ -168,6 +168,56 @@ public sealed class ContinuousFanCurveTests
     }
 
     [TestMethod]
+    public void PerformanceTransitionUsesSmallStepsBetweenRealSensorSamples()
+    {
+        var curve = new ContinuousFanCurve { RampUpPercentPerSecond = 8, RampDownPercentPerSecond = 3 };
+        curve.CpuCurve = Curve([30, 52, 60, 68, 74, 80, 85, 92], [20, 26, 35, 47, 59, 72, 82, 98]);
+        curve.StartFrom(22, 16, 0);
+        var initial = curve.EvaluateForControl(80, 65, 0, null, null, FanSchedulerSettings.Default);
+        Assert.AreEqual((22, 16), initial);
+        var commands = new List<int> { initial.CpuDuty };
+        for (int i = 1; i <= 44; i++)
+        {
+            var step = i % 4 == 0
+                ? curve.EvaluateForControl(80, 65, i * 250, null, null, FanSchedulerSettings.Default)
+                : curve.ContinueRamp(i * 250);
+            int next = step?.CpuDuty ?? commands[^1];
+            Assert.IsTrue(next >= commands[^1] && next <= commands[^1] + 2);
+            commands.Add(next);
+        }
+        Assert.IsTrue(commands[4] - commands[0] < commands[12] - commands[8]);
+        Assert.AreEqual(8, commands[12] - commands[8]);
+        Assert.IsTrue(commands[32] - commands[28] < 8);
+        Assert.AreEqual(72, commands[^1]);
+        Assert.IsFalse(curve.IsRamping);
+        curve.EvaluateForControl(50, 50, 12000, null, null, FanSchedulerSettings.Default);
+        Assert.IsTrue(curve.IsRamping);
+        Assert.IsNull(curve.ContinueRamp(15000));
+        Assert.IsFalse(curve.IsRamping);
+    }
+
+    [TestMethod]
+    public void RampCannotOutliveAResetOrLowerTheSafetyFloor()
+    {
+        var curve = new ContinuousFanCurve();
+        curve.StartFrom(80, 80, 0);
+        curve.EvaluateForControl(85, 85, 0, null, null, FanSchedulerSettings.Default);
+        for (int i = 1; i <= 20; i++)
+        {
+            if (i % 4 == 0)
+                curve.EvaluateForControl(85, 85, i * 250, null, null, FanSchedulerSettings.Default);
+            var step = curve.ContinueRamp(i * 250);
+            if (step.HasValue) Assert.IsTrue(step.Value.CpuDuty >= 65 && step.Value.GpuDuty >= 65);
+        }
+        curve.EvaluateForControl(60, 50, 5300, null, null, FanSchedulerSettings.Default);
+        Assert.IsTrue(curve.IsRamping);
+        curve.Reset();
+        Assert.IsNull(curve.ContinueRamp(5500));
+        curve.EvaluateForControl(92, 50, 5600, null, null, FanSchedulerSettings.Default);
+        Assert.IsNull(curve.ContinueRamp(5850));
+    }
+
+    [TestMethod]
     public void HighTemperatureOverridesTheRampAndRecoveryStartsFromFullSpeed()
     {
         var curve = new ContinuousFanCurve();
@@ -177,8 +227,8 @@ public sealed class ContinuousFanCurveTests
         Assert.AreEqual((65, 20), Sample(85, 55, 1000));
         Assert.AreEqual((65, 65), Sample(85, 85, 1000));
         Assert.AreEqual((100, 100), Sample(92, 60, 1000));
-        Assert.AreEqual((96, 96), Sample(74, 64, 2000));
+        Assert.AreEqual((99, 99), Sample(74, 64, 2000));
         Assert.AreEqual((100, 100), Sample(72, 88, 2000));
-        Assert.AreEqual((99, 99), Sample(70, 62, 2250));
+        Assert.AreEqual((100, 100), Sample(70, 62, 2250));
     }
 }
