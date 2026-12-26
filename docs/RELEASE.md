@@ -521,6 +521,12 @@ CI 那个 step 直接抛错。因为这个源的用户是真的坏了，红一�
 
 ### 替换脚本侧（`scripts\invoke-update.ps1`）
 
+从 0.1.3 起，替换脚本会将旧 MCP 文件和共享的 Performix.Core.dll 移到安装目录的
+`backup` 下，同一批备份使用相同的标识。已有客户端继续使用已加载的代码，新建连接使用新版本。
+如果文件锁禁止移动，脚本会尝试恢复这一组文件，在主程序复制前退出并记录失败原因。
+可在 Windows 上用 `powershell.exe -NoProfile -File scripts\test-update-locks.ps1` 验证两种文件锁。
+测试使用项目内的临时目录。旧版升级到 0.1.3 时仍从旧安装目录启动脚本，升级前宜先退出 MCP 客户端。
+
 启动参数：`-Zip` / `-Target` / `-Pid` / `-Sha256` 由 `UpdateInstaller.Start` 传入，
 `-RestartArguments "--updated-from <旧版本>"` 也由它传入（另两个参数 `-WaitSeconds` / `-NoRestart`
 只给验证脚本用）。新进程启动时据此识别「刚更新过」，写一条 `update.log` 并弹一次轻提示

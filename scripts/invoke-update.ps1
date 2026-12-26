@@ -122,21 +122,6 @@ while ($null -ne (Get-Process -Id $ProcessId -ErrorAction SilentlyContinue)) {
 }
 Write-Log ('old process exited (waited ' + $waited + ' ms), the exe is no longer locked')
 
-# Stop any PerformixMcp.exe running from this install directory so it cannot lock shared DLLs.
-Get-Process -Name 'PerformixMcp' -ErrorAction SilentlyContinue | ForEach-Object {
-    $mcpProc = $_
-    try {
-        $mcpPath = $mcpProc.MainModule.FileName
-        if ($mcpPath -and $mcpPath.StartsWith($targetPath, [System.StringComparison]::OrdinalIgnoreCase)) {
-            Write-Log ('stopping PerformixMcp pid=' + $mcpProc.Id + ' (' + $mcpPath + ')')
-            Stop-Process -Id $mcpProc.Id -Force -ErrorAction SilentlyContinue
-            $mcpProc.WaitForExit(3000) | Out-Null
-        }
-    } catch {
-        # Best effort only; an unrelated or inaccessible process is skipped.
-    }
-}
-
 # ---------------------------------------------------------------- 3. backup
 $backupDirectory = Join-Path $targetPath 'backup'
 if (-not (Test-Path -LiteralPath $backupDirectory)) {
@@ -174,11 +159,55 @@ if (-not (Test-Path -LiteralPath $stagedExe)) {
 }
 
 # ---------------------------------------------------------------- 5. copy over the target
+# A client can hold the MCP images open across the update, even from a different
+# integrity level. Keep its mapped files alive under backup. Remove the entry point
+# first and publish it last so a new client cannot start with half a bridge.
+$bridgeNames = @('PerformixMcp.exe', 'PerformixMcp.dll', 'PerformixMcp.deps.json',
+    'PerformixMcp.runtimeconfig.json', 'Performix.Core.dll')
+$bridgeFiles = @($bridgeNames | Where-Object { [IO.File]::Exists((Join-Path $stagingPath $_)) })
+$saved = @{}
+$installed = @()
+$generation = [Guid]::NewGuid().ToString('N')
+try {
+    foreach ($name in $bridgeFiles) {
+        $live = Join-Path $targetPath $name
+        if ([IO.File]::Exists($live)) {
+            $previous = Join-Path $backupDirectory ($name + '.' + $generation)
+            [IO.File]::Move($live, $previous)
+            $saved[$name] = $previous
+        }
+    }
+    for ($i = $bridgeFiles.Count - 1; $i -ge 0; $i--) {
+        $name = $bridgeFiles[$i]
+        $live = Join-Path $targetPath $name
+        $pendingFile = Join-Path $backupDirectory ($name + '.' + $generation + '.pending')
+        [IO.File]::Copy((Join-Path $stagingPath $name), $pendingFile)
+        [IO.File]::Move($pendingFile, $live)
+        $installed += $name
+    }
+} catch {
+    $reason = $_.Exception.Message
+    # A reader may deny even a rename. Restore the old set before touching the app.
+    foreach ($name in $installed) {
+        try { [IO.File]::Move((Join-Path $targetPath $name), (Join-Path $backupDirectory ($name + '.' + $generation + '.new'))) }
+        catch { Write-Log ('bridge rollback failed for ' + $name + ': ' + $_.Exception.Message) }
+    }
+    for ($i = $bridgeFiles.Count - 1; $i -ge 0; $i--) {
+        $name = $bridgeFiles[$i]
+        if ($saved.ContainsKey($name)) {
+            try { [IO.File]::Move($saved[$name], (Join-Path $targetPath $name)) }
+            catch { Write-Log ('bridge restore failed for ' + $name + ': ' + $_.Exception.Message) }
+        }
+    }
+    Stop-WithError ('cannot replace MCP files: ' + $reason + ' (backup ' + $generation + ')') 2
+}
+Write-Log ('MCP files installed: ' + $bridgeFiles.Count + ', backup ' + $generation)
 $failureCount = 0
-$copiedCount = 0
+$copiedCount = $bridgeFiles.Count
 $runningScript = $PSCommandPath
 Get-ChildItem -LiteralPath $stagingPath -Force | ForEach-Object {
     $entry = $_
+    if ($bridgeFiles -contains $entry.Name) { return }
     if ($entry.Name -ieq 'backup') {
         Write-Log 'skip staging\backup'
         return
