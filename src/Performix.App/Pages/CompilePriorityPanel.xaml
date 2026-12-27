@@ -1,0 +1,47 @@
+<UserControl
+    x:Class="Predex.WinUI.Pages.CompilePriorityPanel"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:Predex.WinUI"
+    HorizontalContentAlignment="Stretch"
+    AutomationProperties.AutomationId="CompilePriorityPanel">
+  <Expander HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+            AutomationProperties.AutomationId="ExpCompilePriority"
+            AutomationProperties.Name="{x:Bind local:Loc.T('Background compilation')}">
+    <Expander.Header>
+      <Grid ColumnSpacing="10">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="Auto"/>
+          <ColumnDefinition Width="*"/>
+        </Grid.ColumnDefinitions>
+        <FontIcon Glyph="&#xE943;" FontSize="16" VerticalAlignment="Center"
+                  Foreground="{ThemeResource PageTextPrimaryBrush}"/>
+        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+          <TextBlock Text="{x:Bind local:Loc.T('Background compilation')}"
+                     Style="{StaticResource SectionTitleStyle}" TextWrapping="Wrap"/>
+          <TextBlock x:Name="Summary" TextWrapping="Wrap" FontSize="12"
+                     Typography.NumeralAlignment="Tabular"
+                     Foreground="{ThemeResource PageTextSecondaryBrush}"
+                     AutomationProperties.AutomationId="CompilePrioritySummary"/>
+        </StackPanel>
+      </Grid>
+    </Expander.Header>
+    <StackPanel Spacing="10" Padding="0,4,0,0">
+      <TextBlock Text="{x:Bind local:Loc.T('Give other apps more CPU time by lowering the priority of existing and new background compiler workers for 10 minutes. Builds may take longer.')}"
+                 TextWrapping="Wrap" FontSize="12" Foreground="{ThemeResource PageTextSecondaryBrush}"/>
+      <ComboBox x:Name="Toolchain" SelectedIndex="0" HorizontalAlignment="Stretch"
+                AutomationProperties.AutomationId="CmbCompileToolchain"
+                AutomationProperties.Name="{x:Bind local:Loc.T('Compiler workers')}">
+        <ComboBoxItem Content="Rust · rustc"/>
+        <ComboBoxItem Content="C/C++ · cl, clang, clang++, clang-cl, cc1, cc1plus"/>
+      </ComboBox>
+      <TextBlock x:Name="Detail" TextWrapping="Wrap" FontSize="12"
+                 Foreground="{ThemeResource PageTextSecondaryBrush}"
+                 AutomationProperties.LiveSetting="Polite"
+                 AutomationProperties.AutomationId="CompilePriorityDetail"/>
+      <Button x:Name="SessionButton" Click="SessionButton_Click"
+              Style="{StaticResource SecondaryButtonStyle}" HorizontalAlignment="Stretch"
+              AutomationProperties.AutomationId="BtnCompilePriority"/>
+    </StackPanel>
+  </Expander>
+</UserControl>

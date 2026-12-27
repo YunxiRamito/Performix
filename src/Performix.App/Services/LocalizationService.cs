@@ -168,6 +168,553 @@ namespace PreySense.Frontend.Services
         private static readonly Dictionary<string, Dictionary<string, string>> TextOverrides =
             new(StringComparer.Ordinal)
             {
+                // CPU diagnostics and background compilation.
+                ["Enabled"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "已启用",
+                    ["hi-IN"] = "सक्षम",
+                    ["es-ES"] = "Habilitado",
+                    ["fr-FR"] = "Activé",
+                },
+                ["CPU details and history"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "CPU 详情与历史记录",
+                    ["hi-IN"] = "CPU विवरण और इतिहास",
+                    ["es-ES"] = "Detalles e historial de la CPU",
+                    ["fr-FR"] = "Détails et historique du CPU",
+                },
+                ["Compiler workers"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "编译工作进程",
+                    ["hi-IN"] = "कंपाइलर प्रक्रियाएँ",
+                    ["es-ES"] = "Procesos de compilación",
+                    ["fr-FR"] = "Processus de compilation",
+                },
+                ["Could not restore {0} workers. Performix will retry."] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "有 {0} 个进程暂时无法恢复，Performix 将自动重试。",
+                    ["hi-IN"] = "{0} प्रक्रियाओं की प्राथमिकता बहाल नहीं हो सकी। Performix फिर से कोशिश करेगा।",
+                    ["es-ES"] = "No se pudo restaurar la prioridad de {0} procesos. Performix volverá a intentarlo.",
+                    ["fr-FR"] = "Impossible de rétablir la priorité de {0} processus. Performix réessaiera.",
+                },
+                ["CPU busy"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "CPU 忙碌时间占比",
+                    ["hi-IN"] = "CPU का व्यस्त समय",
+                    ["es-ES"] = "Ocupación de la CPU",
+                    ["fr-FR"] = "Occupation CPU",
+                },
+                ["Limit readings are incomplete or unavailable."] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "限制标志读取不全或不可用。",
+                    ["hi-IN"] = "सीमा की रीडिंग अधूरी हैं या उपलब्ध नहीं हैं।",
+                    ["es-ES"] = "Las lecturas de los límites están incompletas o no están disponibles.",
+                    ["fr-FR"] = "Les données sur les limites sont incomplètes ou indisponibles.",
+                },
+                ["ThrottleStop process · {0}"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "ThrottleStop 进程 · {0}",
+                    ["hi-IN"] = "ThrottleStop प्रक्रिया · {0}",
+                    ["es-ES"] = "Proceso de ThrottleStop · {0}",
+                    ["fr-FR"] = "Processus ThrottleStop · {0}",
+                },
+                ["C0 residency · {0}"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "C0 驻留时间占比 · {0}",
+                    ["hi-IN"] = "C0 में बिताया गया समय · {0}",
+                    ["es-ES"] = "Tiempo en C0 · {0}",
+                    ["fr-FR"] = "Temps passé en C0 · {0}",
+                },
+                ["Stop sampling"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "停止采样",
+                    ["hi-IN"] = "नमूने लेना रोकें",
+                    ["es-ES"] = "Detener muestreo",
+                    ["fr-FR"] = "Arrêter",
+                },
+                ["XTU process · {0}"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "XTU 进程 · {0}",
+                    ["hi-IN"] = "XTU प्रक्रिया · {0}",
+                    ["es-ES"] = "Proceso de XTU · {0}",
+                    ["fr-FR"] = "Processus XTU · {0}",
+                },
+                ["Logical processor data unavailable."] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "逻辑处理器数据不可用。",
+                    ["hi-IN"] = "लॉजिकल प्रोसेसर का डेटा उपलब्ध नहीं है।",
+                    ["es-ES"] = "No hay datos de los procesadores lógicos.",
+                    ["fr-FR"] = "Données des processeurs logiques indisponibles.",
+                },
+                ["Processor · Busy · Windows estimate"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "处理器 · 忙碌占比 · Windows 估算频率",
+                    ["hi-IN"] = "प्रोसेसर · व्यस्त समय · Windows का फ़्रीक्वेंसी अनुमान",
+                    ["es-ES"] = "Procesador · Ocupación · Frecuencia estimada por Windows",
+                    ["fr-FR"] = "Processeur · Occupation · Fréquence estimée par Windows",
+                },
+                ["Read-only"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "只读",
+                    ["hi-IN"] = "केवल पढ़ने के लिए",
+                    ["es-ES"] = "Solo lectura",
+                    ["fr-FR"] = "Lecture seule",
+                },
+                ["Reported power is unusually low for this load. It cannot rule out a power limit."] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "当前负载下的功耗读数异常偏低，不能据此排除功耗限制。",
+                    ["hi-IN"] = "इस लोड के लिए दर्ज बिजली खपत असामान्य रूप से कम है। इससे पावर सीमा की संभावना खारिज नहीं होती।",
+                    ["es-ES"] = "La lectura de potencia es inusualmente baja para esta carga. No se puede descartar un límite de potencia.",
+                    ["fr-FR"] = "La puissance indiquée est anormalement faible pour cette charge. Une limite de puissance reste possible.",
+                },
+                ["Adjusted {0} · restored {1}. Exited or externally changed workers are skipped."] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "已调整 {0} 个，已恢复 {1} 个。已退出或被其他程序改动的进程会跳过。",
+                    ["hi-IN"] = "{0} में बदलाव किया · {1} बहाल की गईं। बंद हो चुकी या किसी और के द्वारा बदली गई प्रक्रियाएँ छोड़ दी जाती हैं।",
+                    ["es-ES"] = "Procesos ajustados · {0} · Restaurados · {1}. Se omiten los que han finalizado o cuya prioridad se ha modificado externamente.",
+                    ["fr-FR"] = "Priorités modifiées · {0} · Rétablies · {1}. Les processus terminés ou modifiés par un autre programme sont ignorés.",
+                },
+                ["Running XTU service · {0}"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "运行中的 XTU 服务 · {0}",
+                    ["hi-IN"] = "चल रही XTU सेवा · {0}",
+                    ["es-ES"] = "Servicio de XTU en ejecución · {0}",
+                    ["fr-FR"] = "Service XTU en cours d’exécution · {0}",
+                },
+                ["Sampling every 2 seconds. Auto-hide is paused."] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "每 2 秒采样一次，已暂停失焦自动隐藏。",
+                    ["hi-IN"] = "हर 2 सेकंड में नमूना लिया जा रहा है। अपने आप छिपना रुका हुआ है।",
+                    ["es-ES"] = "Muestreo cada 2 segundos. Ocultación automática en pausa.",
+                    ["fr-FR"] = "Mesure toutes les 2 secondes. Masquage automatique suspendu.",
+                },
+                ["Session ended"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "本次调整已结束",
+                    ["hi-IN"] = "सत्र समाप्त हुआ",
+                    ["es-ES"] = "Sesión finalizada",
+                    ["fr-FR"] = "Session terminée",
+                },
+                ["{0} · CPU busy {1} · Windows estimate {2}"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "{0} · CPU 忙碌时间占比 {1} · Windows 估算频率 {2}",
+                    ["hi-IN"] = "{0} · CPU का व्यस्त समय {1} · Windows का फ़्रीक्वेंसी अनुमान {2}",
+                    ["es-ES"] = "{0} · Ocupación de la CPU {1} · Frecuencia estimada por Windows {2}",
+                    ["fr-FR"] = "{0} · Occupation CPU {1} · Fréquence estimée par Windows {2}",
+                },
+                ["{0} left · {1} workers at lower priority"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "剩余 {0} · 已降低 {1} 个进程的优先级",
+                    ["hi-IN"] = "{0} शेष · {1} प्रक्रियाओं की प्राथमिकता कम है",
+                    ["es-ES"] = "Tiempo restante · {0} · Procesos con prioridad reducida · {1}",
+                    ["fr-FR"] = "Temps restant {0} · {1} processus à priorité réduite",
+                },
+                ["Not detected"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "未检测到",
+                    ["hi-IN"] = "पता नहीं चला",
+                    ["es-ES"] = "No detectado",
+                    ["fr-FR"] = "Non détecté",
+                },
+                ["CPU"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "CPU",
+                    ["hi-IN"] = "CPU",
+                    ["es-ES"] = "CPU",
+                    ["fr-FR"] = "CPU",
+                },
+                ["MSR readings are unsupported on this CPU."] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "此 CPU 不支持当前的 MSR 读取方式。",
+                    ["hi-IN"] = "यह CPU इस तरीके से MSR पढ़ने का समर्थन नहीं करता।",
+                    ["es-ES"] = "Este método de lectura de MSR no es compatible con esta CPU.",
+                    ["fr-FR"] = "La lecture des registres MSR n’est pas prise en charge sur ce CPU.",
+                },
+                ["EDP indicates an electrical limit. It cannot identify the exact trigger."] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "EDP 表示触发了电气限制，单凭它无法确定具体原因。",
+                    ["hi-IN"] = "EDP विद्युत सीमा का संकेत देता है। इससे सटीक कारण पता नहीं चलता।",
+                    ["es-ES"] = "EDP indica que se ha alcanzado un límite eléctrico. No permite determinar la causa exacta.",
+                    ["fr-FR"] = "EDP signale une limite électrique sans en préciser la cause.",
+                },
+                ["Start sampling"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "开始采样",
+                    ["hi-IN"] = "नमूने लेना शुरू करें",
+                    ["es-ES"] = "Iniciar muestreo",
+                    ["fr-FR"] = "Mesurer",
+                },
+                ["Choose a file with the .csv extension."] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "请选择扩展名为 .csv 的文件。",
+                    ["hi-IN"] = ".csv एक्सटेंशन वाली फ़ाइल चुनें।",
+                    ["es-ES"] = "Elige un archivo con la extensión .csv.",
+                    ["fr-FR"] = "Choisissez un fichier portant l’extension .csv.",
+                },
+                ["Retry restore"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "重新尝试恢复",
+                    ["hi-IN"] = "बहाल करने की फिर से कोशिश करें",
+                    ["es-ES"] = "Reintentar restauración",
+                    ["fr-FR"] = "Réessayer la restauration",
+                },
+                ["Sampling failed. Try again."] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "采样失败，请重试。",
+                    ["hi-IN"] = "नमूना नहीं लिया जा सका। फिर से कोशिश करें।",
+                    ["es-ES"] = "Error de muestreo. Vuelve a intentarlo.",
+                    ["fr-FR"] = "Échec de la mesure. Réessayez.",
+                },
+                ["Memory modules · {0}"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "内存条数量 · {0}",
+                    ["hi-IN"] = "मेमोरी मॉड्यूल · {0}",
+                    ["es-ES"] = "Módulos de memoria · {0}",
+                    ["fr-FR"] = "Barrettes mémoire · {0}",
+                },
+                ["Stop and restore priority"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "停止并恢复优先级",
+                    ["hi-IN"] = "रोकें और प्राथमिकता बहाल करें",
+                    ["es-ES"] = "Detener y restaurar la prioridad",
+                    ["fr-FR"] = "Arrêter et rétablir la priorité",
+                },
+                ["EDP at ≥90% CPU busy · {0}/{1} samples"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "CPU 忙碌占比 ≥90% 时触发 EDP · {0}/{1} 次",
+                    ["hi-IN"] = "CPU ≥90% व्यस्त होने पर EDP · {0}/{1} नमूने",
+                    ["es-ES"] = "EDP con CPU ocupada ≥90% · {0}/{1} muestras",
+                    ["fr-FR"] = "EDP à ≥90 % d’occupation CPU · {0}/{1} mesures",
+                },
+                ["MSR readings unavailable."] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "MSR 读数不可用。",
+                    ["hi-IN"] = "MSR रीडिंग उपलब्ध नहीं हैं।",
+                    ["es-ES"] = "Las lecturas de MSR no están disponibles.",
+                    ["fr-FR"] = "Relevés MSR indisponibles.",
+                },
+                ["Some MSR readings are unavailable."] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "部分 MSR 读数不可用。",
+                    ["hi-IN"] = "कुछ MSR रीडिंग उपलब्ध नहीं हैं।",
+                    ["es-ES"] = "Algunas lecturas de MSR no están disponibles.",
+                    ["fr-FR"] = "Certains relevés MSR sont indisponibles.",
+                },
+                ["Detected"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "已检测到",
+                    ["hi-IN"] = "पता चला",
+                    ["es-ES"] = "Detectado",
+                    ["fr-FR"] = "Détecté",
+                },
+                ["Only your Normal priority workers are changed. Stop, expiry or normal app exit restores them."] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "仅调整当前账户下优先级为正常的工作进程。停止、到期或正常退出应用时自动恢复。",
+                    ["hi-IN"] = "केवल आपके खाते की सामान्य प्राथमिकता वाली प्रक्रियाएँ बदली जाती हैं। सत्र रोकने, समय पूरा होने या ऐप सामान्य रूप से बंद होने पर प्राथमिकता बहाल हो जाती है।",
+                    ["es-ES"] = "Solo se ajustan tus procesos con prioridad normal. La prioridad se restaura al detener el ajuste, al finalizar el plazo o al cerrar la aplicación con normalidad.",
+                    ["fr-FR"] = "Seuls vos processus de priorité normale sont concernés. La priorité est rétablie à l’arrêt de la session, à son expiration ou à la fermeture normale de l’application.",
+                },
+                ["Installed memory · {0} GiB"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "已安装内存 · {0} GiB",
+                    ["hi-IN"] = "इंस्टॉल की गई मेमोरी · {0} GiB",
+                    ["es-ES"] = "Memoria instalada · {0} GiB",
+                    ["fr-FR"] = "Mémoire installée · {0} Gio",
+                },
+                ["MSR driver unavailable."] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "MSR 驱动不可用。",
+                    ["hi-IN"] = "MSR ड्राइवर उपलब्ध नहीं है।",
+                    ["es-ES"] = "El controlador de MSR no está disponible.",
+                    ["fr-FR"] = "Pilote MSR indisponible.",
+                },
+                ["ThrottleStop configuration · {0}"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "ThrottleStop 配置文件 · {0}",
+                    ["hi-IN"] = "ThrottleStop कॉन्फ़िगरेशन · {0}",
+                    ["es-ES"] = "Configuración de ThrottleStop · {0}",
+                    ["fr-FR"] = "Configuration de ThrottleStop · {0}",
+                },
+                ["Thermal"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "温度限制",
+                    ["hi-IN"] = "तापमान सीमा",
+                    ["es-ES"] = "Límite térmico",
+                    ["fr-FR"] = "Limite thermique",
+                },
+                ["ThrottleStop startup task · {0}"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "ThrottleStop 启动任务 · {0}",
+                    ["hi-IN"] = "ThrottleStop स्टार्टअप कार्य · {0}",
+                    ["es-ES"] = "Tarea de inicio de ThrottleStop · {0}",
+                    ["fr-FR"] = "Tâche de démarrage de ThrottleStop · {0}",
+                },
+                ["Give other apps more CPU time by lowering the priority of existing and new background compiler workers for 10 minutes. Builds may take longer."] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "将所选编译器当前和新启动的后台工作进程设为低于正常优先级，持续 10 分钟，为其他应用留出 CPU 时间。编译可能需要更久。",
+                    ["hi-IN"] = "दूसरे ऐप को CPU का अधिक समय देने के लिए बैकग्राउंड में चल रही और नई कंपाइलर प्रक्रियाओं की प्राथमिकता 10 मिनट के लिए कम करें। बिल्ड में अधिक समय लग सकता है।",
+                    ["es-ES"] = "Durante 10 minutos, se reduce la prioridad de los procesos de compilación en segundo plano, tanto actuales como nuevos, para que las demás aplicaciones dispongan de más tiempo de CPU. La compilación puede tardar más.",
+                    ["fr-FR"] = "Pendant 10 minutes, la priorité des processus de compilation en arrière-plan, actuels et nouveaux, est réduite pour laisser plus de temps CPU aux autres applications. La compilation peut prendre plus de temps.",
+                },
+                ["This build cannot write CPU voltage or hardware power limits."] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "此版本无法写入 CPU 电压或硬件功耗限制。",
+                    ["hi-IN"] = "यह बिल्ड CPU वोल्टेज या हार्डवेयर की पावर सीमाएँ नहीं बदल सकता।",
+                    ["es-ES"] = "Esta versión no puede modificar el voltaje de la CPU ni los límites de potencia del hardware.",
+                    ["fr-FR"] = "Cette version ne peut modifier ni la tension du CPU ni les limites de puissance matérielles.",
+                },
+                ["Some workers could not be checked or adjusted. Performix will retry."] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "部分编译进程暂时无法检测或调整，Performix 将自动重试。",
+                    ["hi-IN"] = "कुछ प्रक्रियाओं की जाँच या उनमें बदलाव नहीं हो सका। Performix फिर से कोशिश करेगा।",
+                    ["es-ES"] = "No se pudieron comprobar o ajustar algunos procesos. Performix volverá a intentarlo.",
+                    ["fr-FR"] = "Impossible de vérifier ou de modifier certains processus. Performix réessaiera.",
+                },
+                ["Active indicators · {0}"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "当前触发的标志 · {0}",
+                    ["hi-IN"] = "सक्रिय संकेतक · {0}",
+                    ["es-ES"] = "Indicadores activos · {0}",
+                    ["fr-FR"] = "Indicateurs actifs · {0}",
+                },
+                ["Windows utility · {0}"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "Windows 处理器效用 · {0}",
+                    ["hi-IN"] = "Windows प्रोसेसर उपयोगिता · {0}",
+                    ["es-ES"] = "Utilidad del procesador según Windows · {0}",
+                    ["fr-FR"] = "Utilisation pondérée par Windows · {0}",
+                },
+                ["Export CPU samples"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "导出 CPU 采样记录",
+                    ["hi-IN"] = "CPU के नमूने निर्यात करें",
+                    ["es-ES"] = "Exportar muestras de la CPU",
+                    ["fr-FR"] = "Exporter les mesures du CPU",
+                },
+                ["MSR readings available"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "MSR 读数可用",
+                    ["hi-IN"] = "MSR रीडिंग उपलब्ध हैं",
+                    ["es-ES"] = "Lecturas de MSR disponibles",
+                    ["fr-FR"] = "Relevés MSR disponibles",
+                },
+                ["Active"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "已触发",
+                    ["hi-IN"] = "सक्रिय",
+                    ["es-ES"] = "Activo",
+                    ["fr-FR"] = "Actif",
+                },
+                ["Max turbo ratio"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "最高睿频倍频",
+                    ["hi-IN"] = "अधिकतम टर्बो गुणक",
+                    ["es-ES"] = "Multiplicador turbo máximo",
+                    ["fr-FR"] = "Multiplicateur turbo maximal",
+                },
+                ["Restoring compiler priority"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "正在恢复编译器优先级",
+                    ["hi-IN"] = "कंपाइलर की प्राथमिकता बहाल की जा रही है",
+                    ["es-ES"] = "Restaurando la prioridad del compilador",
+                    ["fr-FR"] = "Rétablissement de la priorité du compilateur",
+                },
+                ["{0} · {1} of 120 samples retained"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "{0} · 已保留 {1} / 120 条记录",
+                    ["hi-IN"] = "{0} · 120 में से {1} नमूने रखे गए",
+                    ["es-ES"] = "{0} · {1} de 120 muestras conservadas",
+                    ["fr-FR"] = "{0} · {1} mesures conservées sur 120",
+                },
+                ["Lower priority for 10 minutes"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "降低优先级 10 分钟",
+                    ["hi-IN"] = "10 मिनट के लिए प्राथमिकता घटाएँ",
+                    ["es-ES"] = "Reducir la prioridad durante 10 minutos",
+                    ["fr-FR"] = "Réduire la priorité pendant 10 min",
+                },
+                ["CPU diagnostics"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "CPU 诊断",
+                    ["hi-IN"] = "CPU जाँच",
+                    ["es-ES"] = "Diagnóstico de la CPU",
+                    ["fr-FR"] = "Diagnostic du CPU",
+                },
+                ["Package power · {0}"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "CPU 封装功耗 · {0}",
+                    ["hi-IN"] = "CPU पैकेज की बिजली खपत · {0}",
+                    ["es-ES"] = "Potencia del encapsulado · {0}",
+                    ["fr-FR"] = "Puissance du processeur (package) · {0}",
+                },
+                ["Core indicators cover only the logical processor sampled at that instant."] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "核心限制标志仅反映采样瞬间所读取的逻辑处理器状态。",
+                    ["hi-IN"] = "कोर संकेतक केवल उस लॉजिकल प्रोसेसर की स्थिति दिखाते हैं जिसका उस क्षण नमूना लिया गया था।",
+                    ["es-ES"] = "Los indicadores del núcleo solo reflejan el estado del procesador lógico muestreado en ese instante.",
+                    ["fr-FR"] = "Les indicateurs du cœur concernent uniquement le processeur logique interrogé au moment de la mesure.",
+                },
+                ["Saved voltage settings · {0}"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "已保存的电压设置 · {0}",
+                    ["hi-IN"] = "सहेजी गई वोल्टेज सेटिंग · {0}",
+                    ["es-ES"] = "Ajustes de voltaje guardados · {0}",
+                    ["fr-FR"] = "Réglages de tension enregistrés · {0}",
+                },
+                ["Hardware limits"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "硬件限制",
+                    ["hi-IN"] = "हार्डवेयर की सीमाएँ",
+                    ["es-ES"] = "Límites de hardware",
+                    ["fr-FR"] = "Limites matérielles",
+                },
+                ["No limit indicators active in this sample."] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "本次采样未发现限制标志触发。",
+                    ["hi-IN"] = "इस नमूने में कोई सीमा संकेतक सक्रिय नहीं है।",
+                    ["es-ES"] = "Ningún indicador de límite está activo en esta muestra.",
+                    ["fr-FR"] = "Aucun indicateur de limite actif pour cette mesure.",
+                },
+                ["Ring EDP"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "环形总线 EDP",
+                    ["hi-IN"] = "रिंग EDP",
+                    ["es-ES"] = "EDP del bus de anillo",
+                    ["fr-FR"] = "EDP de l’anneau",
+                },
+                ["Check CPU load and limits. Closing this page clears the samples."] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "查看 CPU 负载和限制。离开本页后将清空采样记录。",
+                    ["hi-IN"] = "CPU लोड और सीमाएँ जाँचें। पेज बंद करने पर सभी नमूने मिट जाएँगे।",
+                    ["es-ES"] = "Consulta la carga y los límites de la CPU. Al cerrar esta página se borran las muestras.",
+                    ["fr-FR"] = "Consultez la charge et les limites du CPU. Fermer cette page efface les mesures.",
+                },
+                ["Inactive"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "未触发",
+                    ["hi-IN"] = "निष्क्रिय",
+                    ["es-ES"] = "Inactivo",
+                    ["fr-FR"] = "Inactif",
+                },
+                ["Export CSV"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "导出 CSV",
+                    ["hi-IN"] = "CSV निर्यात करें",
+                    ["es-ES"] = "Exportar CSV",
+                    ["fr-FR"] = "Exporter en CSV",
+                },
+                ["These settings control Windows CPU scheduling. They do not apply ThrottleStop voltage or power settings."] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "这些选项控制 Windows CPU 调度，不会应用 ThrottleStop 中的电压或功耗设置。",
+                    ["hi-IN"] = "ये सेटिंग Windows में CPU शेड्यूलिंग नियंत्रित करती हैं। ये ThrottleStop की वोल्टेज या पावर सेटिंग लागू नहीं करतीं।",
+                    ["es-ES"] = "Estos ajustes controlan cómo asigna Windows el tiempo de CPU. No aplican los ajustes de voltaje ni de potencia de ThrottleStop.",
+                    ["fr-FR"] = "Ces réglages contrôlent l’ordonnancement du CPU sous Windows. Ils n’appliquent pas les réglages de tension ou de puissance de ThrottleStop.",
+                },
+                ["Background compilation"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "后台编译",
+                    ["hi-IN"] = "बैकग्राउंड में कंपाइलेशन",
+                    ["es-ES"] = "Compilación en segundo plano",
+                    ["fr-FR"] = "Compilation en arrière-plan",
+                },
+                ["Windows estimate"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "Windows 估算频率",
+                    ["hi-IN"] = "Windows का फ़्रीक्वेंसी अनुमान",
+                    ["es-ES"] = "Frecuencia estimada por Windows",
+                    ["fr-FR"] = "Estimation Windows",
+                },
+                ["MSR access denied."] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "无权读取 MSR。",
+                    ["hi-IN"] = "MSR पढ़ने की अनुमति नहीं है।",
+                    ["es-ES"] = "Acceso denegado a los MSR.",
+                    ["fr-FR"] = "Accès aux registres MSR refusé.",
+                },
+                ["Could not export samples. Try another location."] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "导出失败，请尝试其他保存位置。",
+                    ["hi-IN"] = "नमूने निर्यात नहीं हो सके। कोई दूसरी जगह चुनें।",
+                    ["es-ES"] = "No se pudieron exportar las muestras. Prueba con otra ubicación.",
+                    ["fr-FR"] = "Échec de l’exportation. Essayez un autre emplacement.",
+                },
+                ["Saved power settings · {0}"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "已保存的功耗设置 · {0}",
+                    ["hi-IN"] = "सहेजी गई पावर सेटिंग · {0}",
+                    ["es-ES"] = "Ajustes de potencia guardados · {0}",
+                    ["fr-FR"] = "Réglages de puissance enregistrés · {0}",
+                },
+                ["Waiting for background workers at Normal priority."] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "正在等待优先级为正常的后台编译进程。",
+                    ["hi-IN"] = "सामान्य प्राथमिकता वाली बैकग्राउंड प्रक्रियाओं की प्रतीक्षा है।",
+                    ["es-ES"] = "Esperando procesos en segundo plano con prioridad normal.",
+                    ["fr-FR"] = "En attente de processus en arrière-plan de priorité normale.",
+                },
+                ["Recent samples"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "最近采样",
+                    ["hi-IN"] = "हाल के नमूने",
+                    ["es-ES"] = "Muestras recientes",
+                    ["fr-FR"] = "Mesures récentes",
+                },
+                ["Saved settings do not show what is active. This panel cannot write FIVR voltage or PL1/PL2 limits."] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "已保存的设置不代表当前生效值。此面板不写入 FIVR 电压或 PL1/PL2 功耗限制。",
+                    ["hi-IN"] = "सहेजी गई सेटिंग से यह पता नहीं चलता कि अभी क्या लागू है। यह पैनल FIVR वोल्टेज या PL1/PL2 पावर सीमाएँ नहीं बदल सकता।",
+                    ["es-ES"] = "Los ajustes guardados no indican cuáles están activos. Este panel no puede modificar el voltaje FIVR ni los límites PL1 y PL2.",
+                    ["fr-FR"] = "Les réglages enregistrés ne reflètent pas forcément les réglages actifs. Ce panneau ne peut modifier ni la tension FIVR ni les limites PL1/PL2.",
+                },
+                ["Logical processors"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "逻辑处理器",
+                    ["hi-IN"] = "लॉजिकल प्रोसेसर",
+                    ["es-ES"] = "Procesadores lógicos",
+                    ["fr-FR"] = "Processeurs logiques",
+                },
+                ["MSR source could not be verified."] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "无法验证 MSR 数据来源。",
+                    ["hi-IN"] = "MSR स्रोत की पुष्टि नहीं हो सकी।",
+                    ["es-ES"] = "No se pudo verificar el origen de los datos de MSR.",
+                    ["fr-FR"] = "Impossible de vérifier la source des données MSR.",
+                },
+                ["Local time · CPU busy · Windows estimate"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "本地时间 · 忙碌占比 · Windows 估算频率",
+                    ["hi-IN"] = "स्थानीय समय · CPU का व्यस्त समय · Windows का फ़्रीक्वेंसी अनुमान",
+                    ["es-ES"] = "Hora local · Ocupación de la CPU · Frecuencia estimada por Windows",
+                    ["fr-FR"] = "Heure locale · Occupation CPU · Fréquence estimée par Windows",
+                },
+                ["Sampling stopped. Showing the last reading."] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "已停止采样，当前显示最后一次读数。",
+                    ["hi-IN"] = "नमूने लेना बंद कर दिया गया है। अंतिम रीडिंग दिखाई जा रही है।",
+                    ["es-ES"] = "Muestreo detenido. Se muestra la última lectura.",
+                    ["fr-FR"] = "Mesures arrêtées. La dernière valeur reste affichée.",
+                },
+                ["Turbo ratios by active core count · {0}"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "活跃核心数对应的睿频倍频 · {0}",
+                    ["hi-IN"] = "सक्रिय कोर की संख्या के अनुसार टर्बो गुणक · {0}",
+                    ["es-ES"] = "Multiplicadores turbo según el número de núcleos activos · {0}",
+                    ["fr-FR"] = "Multiplicateurs turbo selon le nombre de cœurs actifs · {0}",
+                },
+                ["Effective clock · {0}"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "有效频率 · {0}",
+                    ["hi-IN"] = "प्रभावी फ़्रीक्वेंसी · {0}",
+                    ["es-ES"] = "Frecuencia efectiva · {0}",
+                    ["fr-FR"] = "Fréquence effective · {0}",
+                },
+                ["CPU samples exported."] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "已导出 CPU 采样记录。",
+                    ["hi-IN"] = "CPU के नमूने निर्यात किए गए।",
+                    ["es-ES"] = "Se han exportado las muestras de la CPU.",
+                    ["fr-FR"] = "Mesures du CPU exportées.",
+                },
                 ["Eco"] = new(StringComparer.Ordinal)
                 {
                     ["zh-CN"] = "节能", ["hi-IN"] = "इको", ["es-ES"] = "Eco", ["fr-FR"] = "Éco",

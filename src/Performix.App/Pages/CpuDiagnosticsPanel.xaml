@@ -1,0 +1,122 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="Predex.WinUI.Pages.CpuDiagnosticsPanel"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:Predex.WinUI"
+    xmlns:pages="using:Predex.WinUI.Pages"
+    AutomationProperties.AutomationId="CpuDiagnosticsPanel">
+
+  <UserControl.Resources>
+    <Style x:Key="DiagnosticNote" TargetType="TextBlock" BasedOn="{StaticResource StatusTextStyle}">
+      <Setter Property="TextWrapping" Value="Wrap"/>
+    </Style>
+    <Style x:Key="DiagnosticHeading" TargetType="TextBlock" BasedOn="{StaticResource SectionTitleStyle}">
+      <Setter Property="TextWrapping" Value="Wrap"/>
+    </Style>
+    <Style x:Key="DiagnosticRule" TargetType="Border">
+      <Setter Property="Height" Value="1"/>
+      <Setter Property="Background" Value="{ThemeResource BorderSubtleBrush}"/>
+      <Setter Property="Margin" Value="0,4"/>
+    </Style>
+    <DataTemplate x:Key="CpuDiagnosticRowTemplate" x:DataType="pages:CpuDiagnosticRow">
+      <Grid ColumnSpacing="4" Padding="0,2" AutomationProperties.Name="{x:Bind Description}">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="*"/>
+          <ColumnDefinition Width="*"/>
+          <ColumnDefinition Width="1.3*"/>
+        </Grid.ColumnDefinitions>
+        <TextBlock Text="{x:Bind Label}" Style="{StaticResource DiagnosticNote}"/>
+        <TextBlock Grid.Column="1" Text="{x:Bind Busy}" TextAlignment="Right" Style="{StaticResource DiagnosticNote}"/>
+        <TextBlock Grid.Column="2" Text="{x:Bind Clock}" TextAlignment="Right" Style="{StaticResource DiagnosticNote}"/>
+      </Grid>
+    </DataTemplate>
+  </UserControl.Resources>
+
+  <StackPanel x:Name="PanelBody" Spacing="4">
+    <Border Style="{StaticResource CardStyle}">
+      <StackPanel Spacing="8">
+        <Grid ColumnSpacing="6">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*"/>
+            <ColumnDefinition Width="Auto"/>
+          </Grid.ColumnDefinitions>
+          <TextBlock Text="{x:Bind local:Loc.T('CPU diagnostics')}" Style="{StaticResource DiagnosticHeading}"/>
+          <TextBlock Grid.Column="1" Text="{x:Bind local:Loc.T('Read-only')}" Style="{StaticResource DiagnosticNote}"/>
+        </Grid>
+        <TextBlock x:Name="StateText" Style="{StaticResource DiagnosticNote}"
+                   AutomationProperties.AutomationId="CpuDiagnosticsState" AutomationProperties.LiveSetting="Polite"/>
+        <StackPanel x:Name="Summary" Spacing="4" Visibility="Collapsed">
+          <Grid ColumnSpacing="8">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*"/>
+              <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+            <StackPanel Spacing="2">
+              <TextBlock x:Name="BusyLabel" Text="{x:Bind local:Loc.T('CPU busy')}" Style="{StaticResource DiagnosticNote}"/>
+              <TextBlock x:Name="BusyValue" Style="{StaticResource CardValueTextStyle}" TextWrapping="Wrap"
+                         AutomationProperties.LabeledBy="{Binding ElementName=BusyLabel}"/>
+            </StackPanel>
+            <StackPanel Grid.Column="1" Spacing="2">
+              <TextBlock x:Name="ClockLabel" Text="{x:Bind local:Loc.T('Windows estimate')}" Style="{StaticResource DiagnosticNote}"/>
+              <TextBlock x:Name="ClockValue" Style="{StaticResource CardValueTextStyle}" TextWrapping="Wrap"
+                         AutomationProperties.LabeledBy="{Binding ElementName=ClockLabel}"/>
+            </StackPanel>
+          </Grid>
+          <TextBlock x:Name="LimitSummary" Style="{StaticResource DiagnosticNote}"
+                     AutomationProperties.AutomationId="CpuDiagnosticsLimits"/>
+          <TextBlock x:Name="PowerWarning" Style="{StaticResource DiagnosticNote}" Visibility="Collapsed"
+                     AutomationProperties.LiveSetting="Polite"
+                     Text="{x:Bind local:Loc.T('Reported power is unusually low for this load. It cannot rule out a power limit.')}"/>
+          <TextBlock x:Name="SampleStamp" Style="{StaticResource DiagnosticNote}"/>
+        </StackPanel>
+        <Grid ColumnSpacing="6">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*"/>
+            <ColumnDefinition Width="*"/>
+          </Grid.ColumnDefinitions>
+          <Button x:Name="CaptureButton" Style="{StaticResource PrimaryButtonStyle}" Click="Capture_Click"
+                  AutomationProperties.AutomationId="BtnCpuDiagnosticsCapture"/>
+          <Button Grid.Column="1" x:Name="ExportButton" Style="{StaticResource SecondaryButtonStyle}"
+                  Content="{x:Bind local:Loc.T('Export CSV')}" Click="Export_Click" IsEnabled="False"
+                  AutomationProperties.AutomationId="BtnCpuDiagnosticsExport"/>
+        </Grid>
+        <TextBlock x:Name="ExportStatus" Style="{StaticResource DiagnosticNote}" Visibility="Collapsed"
+                   AutomationProperties.LiveSetting="Polite"/>
+      </StackPanel>
+    </Border>
+
+    <Expander x:Name="Details" Visibility="Collapsed" HorizontalAlignment="Stretch"
+              HorizontalContentAlignment="Stretch" Expanding="Details_Expanding"
+              Header="{x:Bind local:Loc.T('CPU details and history')}"
+              AutomationProperties.AutomationId="ExpCpuDiagnostics">
+      <StackPanel Spacing="6">
+        <TextBlock x:Name="ModelText" Style="{StaticResource DiagnosticHeading}"/>
+        <TextBlock x:Name="OsText" Style="{StaticResource DiagnosticNote}"/>
+        <Border Style="{StaticResource DiagnosticRule}"/>
+        <TextBlock Text="{x:Bind local:Loc.T('Hardware limits')}" Style="{StaticResource DiagnosticHeading}"/>
+        <TextBlock x:Name="SourceText" Style="{StaticResource DiagnosticNote}"/>
+        <TextBlock Text="{x:Bind local:Loc.T('Core indicators cover only the logical processor sampled at that instant.')}"
+                   Style="{StaticResource DiagnosticNote}"/>
+        <TextBlock x:Name="LimitsText" Style="{StaticResource DiagnosticNote}"/>
+        <TextBlock Text="{x:Bind local:Loc.T('EDP indicates an electrical limit. It cannot identify the exact trigger.')}"
+                   Style="{StaticResource DiagnosticNote}"/>
+        <TextBlock x:Name="PowerText" Style="{StaticResource DiagnosticNote}"/>
+        <TextBlock x:Name="RatioText" Style="{StaticResource DiagnosticNote}"/>
+        <Border Style="{StaticResource DiagnosticRule}"/>
+        <TextBlock Text="{x:Bind local:Loc.T('Recent samples')}" Style="{StaticResource DiagnosticHeading}"/>
+        <TextBlock Text="{x:Bind local:Loc.T('Local time · CPU busy · Windows estimate')}" Style="{StaticResource DiagnosticNote}"/>
+        <ItemsRepeater x:Name="HistoryRows" ItemTemplate="{StaticResource CpuDiagnosticRowTemplate}"/>
+        <Border Style="{StaticResource DiagnosticRule}"/>
+        <TextBlock Text="{x:Bind local:Loc.T('Logical processors')}" Style="{StaticResource DiagnosticHeading}"/>
+        <TextBlock x:Name="ProcessorCaption" Style="{StaticResource DiagnosticNote}"/>
+        <ItemsRepeater x:Name="ProcessorRows" ItemTemplate="{StaticResource CpuDiagnosticRowTemplate}"/>
+        <Border Style="{StaticResource DiagnosticRule}"/>
+        <TextBlock Text="ThrottleStop · Intel XTU" Style="{StaticResource DiagnosticHeading}"/>
+        <TextBlock x:Name="TunerText" Style="{StaticResource DiagnosticNote}"/>
+        <TextBlock Text="{x:Bind local:Loc.T('Saved settings do not show what is active. This panel cannot write FIVR voltage or PL1/PL2 limits.')}"
+                   Style="{StaticResource DiagnosticNote}"/>
+      </StackPanel>
+    </Expander>
+  </StackPanel>
+</UserControl>

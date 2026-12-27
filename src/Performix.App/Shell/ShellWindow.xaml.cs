@@ -1491,9 +1491,14 @@ namespace Predex.WinUI.Shell
             _autoHideTimer.Start();
         }
 
+        internal bool CpuCaptureActive { get; set; }
+
         private void OnAutoHideTimerTick(DispatcherQueueTimer timer, object args)
         {
             timer.Stop();
+            // A recording must survive switching back to the workload. Explicit
+            // hides (including the Predator key) still end the recording.
+            if (CpuCaptureActive) return;
             // One decision, shared with the Deactivated branch above: "on top" and
             // --no-autohide both suppress the hide, a foreground window or an open
             // drop-down/dialog suppresses it too (WindowBehaviorPolicy has the whole rule).

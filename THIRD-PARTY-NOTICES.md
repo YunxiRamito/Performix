@@ -12,6 +12,14 @@ Performix 本体以 **GNU GPL v3.0** 发布（见 [LICENSE](LICENSE)）。本文
 
 ---
 
+## PawnIO.Modules · IntelMSR（LGPL-2.1-or-later）
+
+Copyright (C) 2025 namazso. Performix embeds the unmodified signed IntelMSR module from
+[PawnIO.Modules 0.2.12](https://github.com/namazso/PawnIO.Modules/releases/tag/0.2.12).
+The [license, corresponding source, hashes and build notes](src/Performix.Core/Diagnostics/PawnIO/)
+ship in `ThirdParty/PawnIO`. Performix only invokes its register read operation.
+The PawnIO driver and PawnIOLib.dll are separate optional prerequisites.
+
 ## 1. PreySense（MIT，上游代码来源；声明保留）
 
 本项目的 Core / Overlay / App / Legacy.Wpf / Probe / Tests 源码来自 PreySense

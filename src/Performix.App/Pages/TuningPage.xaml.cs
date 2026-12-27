@@ -108,7 +108,7 @@ namespace Predex.WinUI.Pages
 
         /// <summary>Reason text for every capability that needs the kernel driver.</summary>
         public string DriverLockedTooltip =>
-            Loc.T("Locked by this machine's BIOS - the kernel driver is required.");
+            Loc.T("This build cannot write CPU voltage or hardware power limits.");
 
         public string HardwareTuningTooltip =>
             Loc.T("Requires the bundled kernel driver; this build ships without it, so the editor stays read-only.");
@@ -117,7 +117,7 @@ namespace Predex.WinUI.Pages
             Loc.T("Switching the Acer operating mode also applies that mode's CPU scheduling and fan profile.");
 
         public string CpuSchedulingTooltip =>
-            Loc.T("CPU undervolt and power limits need the kernel driver and are locked by this BIOS - here you can only tune frequency caps, Boost and EPP.");
+            Loc.T("These settings control Windows CPU scheduling. They do not apply ThrottleStop voltage or power settings.");
 
         public string GpuOverclockTooltip =>
             Loc.T("Editing does not change the GPU. Apply writes the offsets now. Restore resets the GPU and clears only this mode's saved offsets.");
@@ -131,7 +131,7 @@ namespace Predex.WinUI.Pages
             Loc.T("The fan profile follows the operating mode. Open the Fans page to edit the curve.");
 
         public string DriverNoticeText =>
-            Loc.T("These sections need the bundled kernel driver. This BIOS locks them, so they are shown disabled.");
+            Loc.T("CPU/GPU power and PROCHOT tuning need the bundled kernel driver, which this build does not include.");
 
         /// <summary>
         /// T1: the ViewModel's CpuBoostModeNames are English source strings, so the dropdown
@@ -293,7 +293,7 @@ namespace Predex.WinUI.Pages
             {
                 try
                 {
-                    return HasRunningProcess("ThrottleStop") || HasRunningProcess("XtuService");
+                    return PreySense.Core.Diagnostics.CpuTunerProbe.IsInteractiveTunerRunning();
                 }
                 catch
                 {
@@ -301,33 +301,19 @@ namespace Predex.WinUI.Pages
                 }
             });
 
-            if (!detected) return;
             _dispatcher?.TryEnqueue(() =>
             {
                 if (!IsLoaded || _externalTunerDismissed || ExternalTunerInfoBar is null) return;
-                ExternalTunerInfoBar.IsOpen = true;
-                ExternalTunerInfoBar.Visibility = Visibility.Visible;
+                ExternalTunerInfoBar.IsOpen = detected;
+                ExternalTunerInfoBar.Visibility = detected ? Visibility.Visible : Visibility.Collapsed;
                 App.CurrentShell?.RefitCurrentPageHeight();
             });
         }
 
-        private static bool HasRunningProcess(string name)
-        {
-            Process[] processes = Process.GetProcessesByName(name);
-            try
-            {
-                return processes.Length > 0;
-            }
-            finally
-            {
-                foreach (Process process in processes)
-                    process.Dispose();
-            }
-        }
-
         private void ExternalTunerInfoBar_Closed(InfoBar sender, InfoBarClosedEventArgs args)
         {
-            _externalTunerDismissed = true;
+            if (args.Reason == InfoBarCloseReason.CloseButton)
+                _externalTunerDismissed = true;
             sender.Visibility = Visibility.Collapsed;
             _dispatcher?.TryEnqueue(() => App.CurrentShell?.RefitCurrentPageHeight());
         }

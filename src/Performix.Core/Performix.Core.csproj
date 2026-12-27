@@ -19,6 +19,9 @@
 
   <ItemGroup>
     <EmbeddedResource Include="Resources\Rgb\OemUsbKeyboardLayouts.json" LogicalName="PreySense.Core.Resources.Rgb.OemUsbKeyboardLayouts.json" />
+    <EmbeddedResource Include="Diagnostics\PawnIO\IntelMSR.bin" LogicalName="PreySense.Core.Diagnostics.PawnIO.IntelMSR.bin" />
+    <None Update="Diagnostics\PawnIO\COPYING;Diagnostics\PawnIO\PROVENANCE.md;Diagnostics\PawnIO\IntelMSR-source.zip"
+          TargetPath="ThirdParty\PawnIO\%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" />
     <!--
       No-driver fork: the PreySenseDriver.sys embedded resource was removed so the built
       assemblies cannot ship or extract a kernel driver. It is only re-added when the build

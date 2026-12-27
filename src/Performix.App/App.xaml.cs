@@ -653,6 +653,8 @@ namespace Predex.WinUI
             if (_exiting) return;
             _exiting = true;
             Diagnostics.CrashDoctor.MarkStage("shutdown");
+            try { PreySense.Core.Diagnostics.CompilePrioritySession.Shutdown(); }
+            catch (Exception ex) { LogCrash("App.RestoreCompilerPriorities", ex); }
             // Stop the automatic update loop before the shell goes away: a check or download
             // that is still unwinding must not outlive the process' UI (and the status window
             // must not be left behind as a stray HWND).

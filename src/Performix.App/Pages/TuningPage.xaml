@@ -10,6 +10,7 @@
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     xmlns:local="using:Predex.WinUI"
+    xmlns:pages="using:Predex.WinUI.Pages"
     xmlns:controls="using:Predex.WinUI.Controls"
     mc:Ignorable="d"
     Background="Transparent"
@@ -250,6 +251,9 @@
           </Button>
         </Grid>
       </StackPanel>
+
+      <pages:CpuDiagnosticsPanel/>
+      <pages:CompilePriorityPanel/>
 
       <!-- ══════════════════════════════════════════════════════════════
            3. CPU SCHEDULING (Windows power scheme / SUB_PROCESSOR, no driver needed)
