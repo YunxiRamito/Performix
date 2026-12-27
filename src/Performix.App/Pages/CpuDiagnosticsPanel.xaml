@@ -107,7 +107,7 @@
         <TextBlock Text="{x:Bind local:Loc.T('Voltage offsets · Core / Cache')}" Style="{StaticResource DiagnosticHeading}"/>
         <TextBlock x:Name="VoltageText" Style="{StaticResource DiagnosticNote}"
                    AutomationProperties.AutomationId="CpuVoltageEvidence"/>
-        <TextBlock Text="{x:Bind local:Loc.T('Only fresh HWiNFO readings count as live. Missing data is not zero.')}"
+        <TextBlock Text="{x:Bind local:Loc.T('HWiNFO reads offsets at startup. Later changes may be missing. A dash means unknown.')}"
                    Style="{StaticResource DiagnosticNote}"/>
         <Border Style="{StaticResource DiagnosticRule}"/>
         <TextBlock Text="{x:Bind local:Loc.T('Recent samples')}" Style="{StaticResource DiagnosticHeading}"/>

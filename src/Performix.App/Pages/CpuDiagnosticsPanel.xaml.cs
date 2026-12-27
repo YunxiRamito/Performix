@@ -246,9 +246,15 @@ public sealed partial class CpuDiagnosticsPanel : UserControl
             LimitsText.Text += Environment.NewLine + Format("Sampled logical processor · {0}", processor);
         if (msr.VrConfigLocked is bool locked)
             LimitsText.Text += Environment.NewLine + Format("VR configuration lock · {0}", Loc.T(locked ? "Enabled" : "Disabled"));
-        var (hits, countWithEdp) = CpuDiagnosticSession.HighLoadEdp(history);
-        if (countWithEdp > 0)
-            LimitsText.Text += Environment.NewLine + Format("EDP at ≥90% CPU busy · {0}/{1} samples", hits, countWithEdp);
+        var edp = CpuDiagnosticSession.SummarizeEdp(history);
+        void AppendRatio(string key, (int Hits, int Measured) value)
+        {
+            if (value.Measured > 0)
+                LimitsText.Text += Environment.NewLine + Format(key, value.Hits, value.Measured);
+        }
+        AppendRatio("IA EDP at ≥90% CPU busy · {0}/{1} samples", edp.High);
+        AppendRatio("IA EDP below 90% CPU busy · {0}/{1} samples", edp.Lower);
+        AppendRatio("At ≥90% busy with IA EDP, sampled core current limit · {0}/{1}", edp.CurrentDuringHighEdp);
         PowerText.Text = Format("Package power · {0}", Watts(msr.PackageWatts)) + Environment.NewLine
             + $"PL1 · {Watts(msr.Pl1Watts)}    PL2 · {Watts(msr.Pl2Watts)}";
         RatioText.Text = Format("Turbo ratios by active core count · {0}", msr.TurboRatios.Length == 0
@@ -266,7 +272,7 @@ public sealed partial class CpuDiagnosticsPanel : UserControl
         static string Pair(double? core, double? cache) => $"{Mv(core)} / {Mv(cache)}";
         var voltage = new List<string>
         {
-            Format("HWiNFO live · {0}", Pair(sample.Voltage.CoreMv, sample.Voltage.CacheMv)),
+            Format("HWiNFO at startup · {0}", Pair(sample.Voltage.CoreMv, sample.Voltage.CacheMv)),
             Format("ThrottleStop profile 1 · saved · {0}", Pair(t.SavedCoreMv, t.SavedCacheMv))
         };
         if (sample.Xtu.LogTime is DateTime logged)

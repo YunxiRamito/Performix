@@ -6,6 +6,24 @@ namespace PreySense.Tests;
 public class CpuDiagnosticSessionTests
 {
     [TestMethod]
+    public void EdpGroupsExcludeMissingCountersAndKeepIndependentDenominators()
+    {
+        static CpuDiagnosticSample Sample(double? busy, bool? edp, bool? current) =>
+            new(default, new() { BusyPercent = busy }, new() { Edp = edp, CurrentLimit = current }, new(), false);
+
+        var summary = CpuDiagnosticSession.SummarizeEdp([
+            Sample(null, true, true), Sample(double.NaN, true, true), Sample(101, true, true),
+            Sample(-1, true, true), Sample(95, null, true), Sample(33, null, false),
+            Sample(0, false, true), Sample(89.99, true, true),
+            Sample(90, true, false), Sample(91, true, null), Sample(99, false, true), Sample(100, true, true)
+        ]);
+        Assert.AreEqual((1, 2), summary.Lower);
+        Assert.AreEqual((3, 4), summary.High);
+        Assert.AreEqual((1, 2), summary.CurrentDuringHighEdp);
+        Assert.AreEqual((0, 0), CpuDiagnosticSession.SummarizeEdp([Sample(90, true, null)]).CurrentDuringHighEdp);
+    }
+
+    [TestMethod]
     public async Task PersistentImplausiblePowerIsFlaggedAndUnknownEdpIsExcluded()
     {
         var os = new CpuOsReading { BusyPercent = 90, FrequencyMhz = 3900 };

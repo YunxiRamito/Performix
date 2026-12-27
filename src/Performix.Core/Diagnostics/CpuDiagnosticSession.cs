@@ -77,18 +77,35 @@ public sealed class CpuDiagnosticSession : IDisposable
         }
     }
 
-    public static (int Hits, int Measured) HighLoadEdp(IReadOnlyList<CpuDiagnosticSample> samples)
+    public static (int Hits, int Measured) HighLoadEdp(IReadOnlyList<CpuDiagnosticSample> samples) =>
+        SummarizeEdp(samples).High;
+
+    // Each denominator counts only readable samples. A sampled core and package
+    // are read in sequence, so co-occurrence cannot establish the cause of EDP.
+    public static ((int Hits, int Measured) High, (int Hits, int Measured) Lower,
+        (int Hits, int Measured) CurrentDuringHighEdp) SummarizeEdp(IReadOnlyList<CpuDiagnosticSample> samples)
     {
-        int hits = 0, measured = 0;
+        int high = 0, highHits = 0, lower = 0, lowerHits = 0, current = 0, currentHits = 0;
         foreach (var sample in samples)
         {
-            if (sample.Os.BusyPercent is >= 90 && sample.Msr.Edp is bool edp)
+            if (sample.Os.BusyPercent is not (>= 0 and <= 100) || sample.Msr.Edp is not bool edp)
+                continue;
+            if (sample.Os.BusyPercent < 90)
             {
-                measured++;
-                if (edp) hits++;
+                lower++;
+                if (edp) lowerHits++;
+                continue;
+            }
+            high++;
+            if (!edp) continue;
+            highHits++;
+            if (sample.Msr.CurrentLimit is bool limited)
+            {
+                current++;
+                if (limited) currentHits++;
             }
         }
-        return (hits, measured);
+        return ((highHits, high), (lowerHits, lower), (currentHits, current));
     }
 
     public async Task<CpuDiagnosticSample> SampleAsync(CancellationToken cancellationToken = default)

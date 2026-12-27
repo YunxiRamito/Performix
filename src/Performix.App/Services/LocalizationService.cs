@@ -190,12 +190,12 @@ namespace PreySense.Frontend.Services
                     ["es-ES"] = "Ajustes de voltaje · Núcleo / Caché",
                     ["fr-FR"] = "Décalages de tension · Cœur / Cache",
                 },
-                ["Only fresh HWiNFO readings count as live. Missing data is not zero."] = new(StringComparer.Ordinal)
+                ["HWiNFO reads offsets at startup. Later changes may be missing. A dash means unknown."] = new(StringComparer.Ordinal)
                 {
-                    ["zh-CN"] = "仅将近期的 HWiNFO 读数标为实时值。破折号表示未知，不代表零。",
-                    ["hi-IN"] = "केवल हाल की HWiNFO रीडिंग लाइव हैं। खाली मान का अर्थ शून्य नहीं है।",
-                    ["es-ES"] = "Solo las lecturas recientes de HWiNFO son actuales. Un dato ausente no equivale a cero.",
-                    ["fr-FR"] = "Seules les mesures récentes de HWiNFO sont actuelles. Une donnée absente ne vaut pas zéro.",
+                    ["zh-CN"] = "HWiNFO 在启动时读取偏移，之后的改动可能不会显示。破折号表示未知。",
+                    ["hi-IN"] = "HWiNFO शुरू होते समय ऑफ़सेट पढ़ता है। बाद के बदलाव शायद न दिखें। डैश का अर्थ अज्ञात है।",
+                    ["es-ES"] = "HWiNFO lee los ajustes al iniciarse. Los cambios posteriores pueden no aparecer. Un guion indica un valor desconocido.",
+                    ["fr-FR"] = "HWiNFO lit les décalages au démarrage. Les changements ultérieurs peuvent manquer. Un tiret indique une valeur inconnue.",
                 },
                 ["IA VR thermal alert"] = new(StringComparer.Ordinal)
                 {
@@ -239,12 +239,12 @@ namespace PreySense.Frontend.Services
                     ["es-ES"] = "Bloqueo de configuración VR · {0}",
                     ["fr-FR"] = "Verrou de configuration VR · {0}",
                 },
-                ["HWiNFO live · {0}"] = new(StringComparer.Ordinal)
+                ["HWiNFO at startup · {0}"] = new(StringComparer.Ordinal)
                 {
-                    ["zh-CN"] = "HWiNFO 实时 · {0}",
-                    ["hi-IN"] = "HWiNFO लाइव · {0}",
-                    ["es-ES"] = "HWiNFO en vivo · {0}",
-                    ["fr-FR"] = "HWiNFO en direct · {0}",
+                    ["zh-CN"] = "HWiNFO 启动时读数 · {0}",
+                    ["hi-IN"] = "HWiNFO शुरू होने पर · {0}",
+                    ["es-ES"] = "Al iniciar HWiNFO · {0}",
+                    ["fr-FR"] = "Au démarrage de HWiNFO · {0}",
                 },
                 ["ThrottleStop profile 1 · saved · {0}"] = new(StringComparer.Ordinal)
                 {
@@ -470,12 +470,26 @@ namespace PreySense.Frontend.Services
                     ["es-ES"] = "Detener y restaurar la prioridad",
                     ["fr-FR"] = "Arrêter et rétablir la priorité",
                 },
-                ["EDP at ≥90% CPU busy · {0}/{1} samples"] = new(StringComparer.Ordinal)
+                ["IA EDP at ≥90% CPU busy · {0}/{1} samples"] = new(StringComparer.Ordinal)
                 {
-                    ["zh-CN"] = "CPU 忙碌占比 ≥90% 时触发 EDP · {0}/{1} 次",
-                    ["hi-IN"] = "CPU ≥90% व्यस्त होने पर EDP · {0}/{1} नमूने",
-                    ["es-ES"] = "EDP con CPU ocupada ≥90% · {0}/{1} muestras",
-                    ["fr-FR"] = "EDP à ≥90 % d’occupation CPU · {0}/{1} mesures",
+                    ["zh-CN"] = "CPU 忙碌占比 ≥90% 时触发 IA EDP · {0}/{1} 次",
+                    ["hi-IN"] = "CPU ≥90% व्यस्त होने पर IA EDP · {0}/{1} नमूने",
+                    ["es-ES"] = "IA EDP con CPU ocupada ≥90% · {0}/{1} muestras",
+                    ["fr-FR"] = "IA EDP à ≥90 % d’occupation CPU · {0}/{1} mesures",
+                },
+                ["IA EDP below 90% CPU busy · {0}/{1} samples"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "CPU 忙碌占比低于 90% 时触发 IA EDP · {0}/{1} 次",
+                    ["hi-IN"] = "CPU 90% से कम व्यस्त होने पर IA EDP · {0}/{1} नमूने",
+                    ["es-ES"] = "IA EDP con CPU ocupada por debajo del 90% · {0}/{1} muestras",
+                    ["fr-FR"] = "IA EDP sous 90 % d’occupation CPU · {0}/{1} mesures",
+                },
+                ["At ≥90% busy with IA EDP, sampled core current limit · {0}/{1}"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "在忙碌占比 ≥90% 且触发 IA EDP 的样本中，采样核心同时报告电流限制 · {0}/{1} 次",
+                    ["hi-IN"] = "CPU ≥90% व्यस्त और IA EDP सक्रिय होने पर जाँचे गए कोर की करंट सीमा · {0}/{1}",
+                    ["es-ES"] = "Con uso ≥90% e IA EDP, límite de corriente en el núcleo muestreado · {0}/{1}",
+                    ["fr-FR"] = "À ≥90 % avec IA EDP, limite de courant du cœur mesuré · {0}/{1}",
                 },
                 ["MSR readings unavailable."] = new(StringComparer.Ordinal)
                 {
