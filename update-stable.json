@@ -1,15 +1,15 @@
 {
   "schema": 1,
   "channel": "stable",
-  "version": "0.2.1",
-  "publishedAt": "2026-12-27T17:08:43Z",
-  "notes": "### 区分当前电压偏移、保存值与历史记录\n\n- 在「调校 → CPU 诊断 → CPU 详情与历史记录」中分别显示 HWiNFO 最近发布的核心和缓存偏移、ThrottleStop 第一档保存值，以及 Intel XTU 启动日志中的历史读数。缺失或有歧义的读数显示为「—」，不再需要靠配置项是否存在猜测降压幅度。\n- 如果本次启动的 XTU 日志报告 VBS 兼容性限制，会显示原因。Performix 不会启动外部调校程序、切换安全设置或下发电压命令。\n\n### 更细的限制原因\n\n- 在支持的 i9-11900H 上新增 IA 和 Ring 供电过热、VR TDC、运行平均温度限制、核心电流与跨域限制，以及 VR 配置锁状态。\n- 更正限制标志的范围。IA 和 Ring 反映封装状态，核心电流与跨域标志只反映本次采样的核心。EDP / Other 包含多种约束，无法单独确认 ICCMax 或 PL4。PL2 和 PL3 共用状态位。\n- CSV 保留原有列顺序，在末尾增加分项标志、电压来源和日志时间。",
+  "version": "0.2.2",
+  "publishedAt": "2026-12-27T17:33:18Z",
+  "notes": "### 分负载查看 IA EDP，修正电压读数说明\n\n- 在「调校 → CPU 诊断 → CPU 详情与历史记录」中，按 CPU 忙碌占比是否达到 90% 分别统计 IA EDP。高负载触发 IA EDP 时，还会显示采样核心报告电流限制的次数。缺失读数不计入分母。单个核心的状态无法解释整个封装的所有限制。\n- 五种语言均将 HWiNFO 偏移标为启动时读数。启动后修改降压设置，偏移可能仍显示旧值。保留现有 CSV 列名和顺序。\n- 统计复用已有采样，不增加硬件访问，不修改电压、功耗限制或系统安全设置。",
   "assets": [
     {
       "name": "Performix-win-x64.zip",
-      "url": "https://github.com/YunxiRamito/Performix/releases/download/v0.2.1/Performix-win-x64.zip",
-      "sizeBytes": 33978009,
-      "sha256": "1b40d73f0074f45d53daea956fb31d437ff0afe415dc81dd2e6b7f0b99166a51"
+      "url": "https://github.com/YunxiRamito/Performix/releases/download/v0.2.2/Performix-win-x64.zip",
+      "sizeBytes": 33978476,
+      "sha256": "cfbdbce144380ea605fc414deff2a06cab39686aad31f912dcfd33d958127872"
     }
   ]
 }
