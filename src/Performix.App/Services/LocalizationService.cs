@@ -169,6 +169,104 @@ namespace PreySense.Frontend.Services
             new(StringComparer.Ordinal)
             {
                 // CPU diagnostics and background compilation.
+                ["IA and Ring cover the package. Current and cross-domain limits cover one sampled core."] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "IA 和 Ring 反映整个封装的状态。电流和跨域限制只反映本次采样的核心。",
+                    ["hi-IN"] = "IA और Ring पूरे पैकेज के लिए हैं। करंट और क्रॉस-डोमेन सीमाएँ केवल नमूने वाले कोर की हैं।",
+                    ["es-ES"] = "IA y Ring abarcan el paquete. Los límites de corriente y entre dominios corresponden al núcleo muestreado.",
+                    ["fr-FR"] = "IA et Ring concernent le processeur entier. Les limites de courant et interdomaines concernent le cœur mesuré.",
+                },
+                ["EDP / Other groups several constraints. It cannot identify ICCMax or PL4 on its own."] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "EDP / Other 汇总了多种限制，无法单凭此项确定是 ICCMax 或 PL4。",
+                    ["hi-IN"] = "EDP / Other में कई सीमाएँ शामिल हैं। केवल इससे ICCMax या PL4 की पुष्टि नहीं होती।",
+                    ["es-ES"] = "EDP / Other agrupa varias restricciones. Por sí solo no identifica ICCMax ni PL4.",
+                    ["fr-FR"] = "EDP / Other regroupe plusieurs contraintes et ne suffit pas à identifier ICCMax ou PL4.",
+                },
+                ["Voltage offsets · Core / Cache"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "电压偏移 · 核心 / 缓存",
+                    ["hi-IN"] = "वोल्टेज ऑफ़सेट · कोर / कैश",
+                    ["es-ES"] = "Ajustes de voltaje · Núcleo / Caché",
+                    ["fr-FR"] = "Décalages de tension · Cœur / Cache",
+                },
+                ["Only fresh HWiNFO readings count as live. Missing data is not zero."] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "仅将近期的 HWiNFO 读数标为实时值。破折号表示未知，不代表零。",
+                    ["hi-IN"] = "केवल हाल की HWiNFO रीडिंग लाइव हैं। खाली मान का अर्थ शून्य नहीं है।",
+                    ["es-ES"] = "Solo las lecturas recientes de HWiNFO son actuales. Un dato ausente no equivale a cero.",
+                    ["fr-FR"] = "Seules les mesures récentes de HWiNFO sont actuelles. Une donnée absente ne vaut pas zéro.",
+                },
+                ["IA VR thermal alert"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "IA 供电过热告警",
+                    ["hi-IN"] = "IA VR ताप चेतावनी",
+                    ["es-ES"] = "Alerta térmica VR de IA",
+                    ["fr-FR"] = "Alerte thermique VR IA",
+                },
+                ["Ring VR thermal alert"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "Ring 供电过热告警",
+                    ["hi-IN"] = "Ring VR ताप चेतावनी",
+                    ["es-ES"] = "Alerta térmica VR de Ring",
+                    ["fr-FR"] = "Alerte thermique VR Ring",
+                },
+                ["Core current limit"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "核心电流限制",
+                    ["hi-IN"] = "कोर करंट सीमा",
+                    ["es-ES"] = "Límite de corriente del núcleo",
+                    ["fr-FR"] = "Limite de courant du cœur",
+                },
+                ["Cross-domain limit"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "跨域限制",
+                    ["hi-IN"] = "क्रॉस-डोमेन सीमा",
+                    ["es-ES"] = "Límite entre dominios",
+                    ["fr-FR"] = "Limite interdomaines",
+                },
+                ["Sampled logical processor · {0}"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "采样逻辑处理器 · {0}",
+                    ["hi-IN"] = "नमूने का लॉजिकल प्रोसेसर · {0}",
+                    ["es-ES"] = "Procesador lógico muestreado · {0}",
+                    ["fr-FR"] = "Processeur logique mesuré · {0}",
+                },
+                ["VR configuration lock · {0}"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "VR 配置锁 · {0}",
+                    ["hi-IN"] = "VR कॉन्फ़िगरेशन लॉक · {0}",
+                    ["es-ES"] = "Bloqueo de configuración VR · {0}",
+                    ["fr-FR"] = "Verrou de configuration VR · {0}",
+                },
+                ["HWiNFO live · {0}"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "HWiNFO 实时 · {0}",
+                    ["hi-IN"] = "HWiNFO लाइव · {0}",
+                    ["es-ES"] = "HWiNFO en vivo · {0}",
+                    ["fr-FR"] = "HWiNFO en direct · {0}",
+                },
+                ["ThrottleStop profile 1 · saved · {0}"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "ThrottleStop 档案 1 已保存 · {0}",
+                    ["hi-IN"] = "ThrottleStop प्रोफ़ाइल 1 · सहेजा गया · {0}",
+                    ["es-ES"] = "ThrottleStop perfil 1 · guardado · {0}",
+                    ["fr-FR"] = "ThrottleStop profil 1 · enregistré · {0}",
+                },
+                ["XTU boot log · {0} · {1}"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "XTU 历史启动记录 · {0} · {1}",
+                    ["hi-IN"] = "XTU बूट लॉग · {0} · {1}",
+                    ["es-ES"] = "Registro de arranque XTU · {0} · {1}",
+                    ["fr-FR"] = "Journal de démarrage XTU · {0} · {1}",
+                },
+                ["XTU reported a VBS compatibility restriction on this boot."] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "本次启动时，XTU 报告受到基于虚拟化的安全性（VBS）兼容性限制。",
+                    ["hi-IN"] = "इस बूट पर XTU ने VBS संगतता प्रतिबंध की सूचना दी।",
+                    ["es-ES"] = "XTU indicó una restricción de compatibilidad con VBS en este arranque.",
+                    ["fr-FR"] = "XTU a signalé une restriction de compatibilité VBS à ce démarrage.",
+                },
                 ["Enabled"] = new(StringComparer.Ordinal)
                 {
                     ["zh-CN"] = "已启用",
@@ -329,13 +427,6 @@ namespace PreySense.Frontend.Services
                     ["hi-IN"] = "यह CPU इस तरीके से MSR पढ़ने का समर्थन नहीं करता।",
                     ["es-ES"] = "Este método de lectura de MSR no es compatible con esta CPU.",
                     ["fr-FR"] = "La lecture des registres MSR n’est pas prise en charge sur ce CPU.",
-                },
-                ["EDP indicates an electrical limit. It cannot identify the exact trigger."] = new(StringComparer.Ordinal)
-                {
-                    ["zh-CN"] = "EDP 表示触发了电气限制，单凭它无法确定具体原因。",
-                    ["hi-IN"] = "EDP विद्युत सीमा का संकेत देता है। इससे सटीक कारण पता नहीं चलता।",
-                    ["es-ES"] = "EDP indica que se ha alcanzado un límite eléctrico. No permite determinar la causa exacta.",
-                    ["fr-FR"] = "EDP signale une limite électrique sans en préciser la cause.",
                 },
                 ["Start sampling"] = new(StringComparer.Ordinal)
                 {
@@ -546,13 +637,6 @@ namespace PreySense.Frontend.Services
                     ["hi-IN"] = "CPU पैकेज की बिजली खपत · {0}",
                     ["es-ES"] = "Potencia del encapsulado · {0}",
                     ["fr-FR"] = "Puissance du processeur (package) · {0}",
-                },
-                ["Core indicators cover only the logical processor sampled at that instant."] = new(StringComparer.Ordinal)
-                {
-                    ["zh-CN"] = "核心限制标志仅反映采样瞬间所读取的逻辑处理器状态。",
-                    ["hi-IN"] = "कोर संकेतक केवल उस लॉजिकल प्रोसेसर की स्थिति दिखाते हैं जिसका उस क्षण नमूना लिया गया था।",
-                    ["es-ES"] = "Los indicadores del núcleo solo reflejan el estado del procesador lógico muestreado en ese instante.",
-                    ["fr-FR"] = "Les indicateurs du cœur concernent uniquement le processeur logique interrogé au moment de la mesure.",
                 },
                 ["Saved voltage settings · {0}"] = new(StringComparer.Ordinal)
                 {

@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics.X86;
 using System.Security.Cryptography;
 using Microsoft.Win32;
 
@@ -90,6 +91,11 @@ public sealed class CpuMsrReader : IDisposable
         identifier?.StartsWith("Intel64 Family 6 Model 141 Stepping ", StringComparison.Ordinal) == true &&
         name?.Split(' ', StringSplitOptions.RemoveEmptyEntries).Contains("i9-11900H") == true;
 
+    // SDM Vol. 4, Table 2-2. Require thermal monitor, DTS and HWP
+    // before sampling IA32_THERM_STATUS[31,14,12].
+    internal static bool SupportsCoreLimits(int leaf1Edx, int leaf6Eax) =>
+        (leaf1Edx & (1 << 22)) != 0 && (leaf6Eax & 0x81) == 0x81;
+
     internal static byte[] ReadModule()
     {
         using var resource = typeof(CpuMsrReader).Assembly.GetManifestResourceStream(
@@ -114,6 +120,8 @@ public sealed class CpuMsrReader : IDisposable
     private sealed unsafe class Session() : SafeHandle(0, true)
     {
         private readonly CpuMsrDecoder _decoder = new();
+        private readonly bool _hasCoreLimits = X86Base.IsSupported && X86Base.CpuId(0, 0).Eax >= 6 &&
+            SupportsCoreLimits(X86Base.CpuId(1, 0).Edx, X86Base.CpuId(6, 0).Eax);
         private nint _device;
         private delegate* unmanaged<nint, int> _close;
         private delegate* unmanaged<nint, byte*, ulong*, nuint, ulong*, nuint, nuint*, int> _execute;
@@ -159,9 +167,24 @@ public sealed class CpuMsrReader : IDisposable
             var units = ReadRegister(0x606);
             var ia = ReadRegister(0x64F);
             var ring = ReadRegister(0x6B1);
+            ulong? coreTherm = null;
+            int? before = null, after = null;
+            if (_hasCoreLimits)
+            {
+                // The validated 8C/16T SKU fits one processor group. Avoid cached thread
+                // IDs and affinity changes. A migration makes the attribution uncertain.
+                before = GetCurrentProcessorNumber();
+                coreTherm = ReadRegister(0x19C);
+                after = GetCurrentProcessorNumber();
+            }
             var energy = ReadRegister(0x611);
-            return _decoder.Decode(turbo, vr, limits, units, ia, ring, energy, Stopwatch.GetTimestamp());
+            return _decoder.Decode(turbo, vr, limits, units, ia, ring, energy, Stopwatch.GetTimestamp(),
+                coreTherm, before, after, _hasCoreLimits);
         }
+
+        [DllImport("kernel32.dll", ExactSpelling = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        private static extern int GetCurrentProcessorNumber();
 
         private ulong? ReadRegister(ulong id)
         {

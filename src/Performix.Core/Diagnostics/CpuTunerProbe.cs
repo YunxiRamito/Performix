@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Management;
 using System.ServiceProcess;
 
@@ -15,6 +16,10 @@ public sealed record CpuTunerStatus
     public bool HasConfig { get; init; }
     public bool HasVoltageSettings { get; init; }
     public bool HasPowerSettings { get; init; }
+    /// <summary>Saved CPU core offset in profile 1 (index 0), in mV. No live readback.</summary>
+    public double? SavedCoreMv { get; init; }
+    /// <summary>Saved CPU cache offset in profile 1 (index 0), in mV. No live readback.</summary>
+    public double? SavedCacheMv { get; init; }
 }
 
 public static class CpuTunerProbe
@@ -159,23 +164,73 @@ public static class CpuTunerProbe
             status = status with { HasConfig = true };
             if (ini.Length > MaxIniBytes) return status;
             using var stream = new FileStream(ini.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            byte[] bytes = new byte[MaxIniBytes];
-            int size = stream.ReadAtLeast(bytes, MaxIniBytes, throwOnEndOfStream: false);
+            byte[] bytes = new byte[MaxIniBytes + 1];
+            int size = stream.ReadAtLeast(bytes, bytes.Length, throwOnEndOfStream: false);
+            if (size > MaxIniBytes) return status;
             using var reader = new StreamReader(new MemoryStream(bytes, 0, size));
-            bool voltage = false, power = false;
-            while (reader.ReadLine() is { } line)
+            return ReadSettings(status, reader);
+        }
+        catch (Exception) { return status; }
+    }
+
+    internal static CpuTunerStatus ReadSettings(CpuTunerStatus status, TextReader reader)
+    {
+        bool voltage = false, power = false, inThrottleStop = false;
+        int sections = 0;
+        string? core = null, cache = null, coreUnlock = null, cacheUnlock = null;
+        while (reader.ReadLine() is { } line)
+        {
+            var text = line.AsSpan().Trim();
+            if (text.StartsWith("["))
             {
-                int split = line.IndexOf('=');
-                if (split < 1 || line.AsSpan(split + 1).Trim().IsEmpty) continue;
-                var key = line.AsSpan(0, split).Trim();
+                inThrottleStop = text.Equals("[ThrottleStop]", StringComparison.OrdinalIgnoreCase);
+                if (inThrottleStop) sections++;
+                continue;
+            }
+            int split = text.IndexOf('=');
+            if (split < 1) continue;
+            var key = text[..split].Trim();
+            var value = text[(split + 1)..].Trim();
+            if (!value.IsEmpty)
+            {
                 voltage |= IsIndexedKey(key, "FIVRVoltage");
                 power |= IsIndexedKey(key, "PowerLimitEAX") || IsIndexedKey(key, "PowerLimitEDX") ||
                          key.Equals("PL1", StringComparison.OrdinalIgnoreCase) ||
                          key.Equals("PL2", StringComparison.OrdinalIgnoreCase);
             }
-            return status with { HasVoltageSettings = voltage, HasPowerSettings = power };
+
+            // First digit selects the plane (0 core, 1 GPU, 2 cache), second the
+            // zero-based profile. A duplicate, even an empty one, is ambiguous.
+            if (!inThrottleStop) continue;
+            if (key.Equals("FIVRVoltage00", StringComparison.OrdinalIgnoreCase))
+                core = core == null ? value.ToString() : string.Empty;
+            else if (key.Equals("FIVRVoltage20", StringComparison.OrdinalIgnoreCase))
+                cache = cache == null ? value.ToString() : string.Empty;
+            else if (key.Equals("UnlockVoltage00", StringComparison.OrdinalIgnoreCase))
+                coreUnlock = coreUnlock == null ? value.ToString() : string.Empty;
+            else if (key.Equals("UnlockVoltage20", StringComparison.OrdinalIgnoreCase))
+                cacheUnlock = cacheUnlock == null ? value.ToString() : string.Empty;
         }
-        catch (Exception) { return status; }
+        return status with
+        {
+            HasVoltageSettings = voltage,
+            HasPowerSettings = power,
+            SavedCoreMv = sections == 1 && coreUnlock == "1" ? DecodeOffset(core) : null,
+            SavedCacheMv = sections == 1 && cacheUnlock == "1" ? DecodeOffset(cache) : null
+        };
+    }
+
+    private static double? DecodeOffset(string? packed)
+    {
+        // https://github.com/mihic/linux-intel-undervolt#finding-voltage-offsets
+        // Accept only the observed offset-only form. Bits 31:21 are a signed
+        // 11-bit quantity in units of 1/1024 V. Other FIVR modes remain unknown.
+        if (packed is not { Length: 10 } || !packed.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ||
+            !uint.TryParse(packed.AsSpan(2), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out uint raw) ||
+            (raw & 0x001F_FFFF) != 0)
+            return null;
+
+        return (unchecked((int)raw) >> 21) * (1000d / 1024);
     }
 
     private static bool IsIndexedKey(ReadOnlySpan<char> key, string prefix) =>

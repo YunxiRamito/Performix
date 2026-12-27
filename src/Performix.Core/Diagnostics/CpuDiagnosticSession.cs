@@ -3,10 +3,13 @@ using System.Text;
 
 namespace PreySense.Core.Diagnostics;
 
-/// A Windows interval and the adjacent hardware sample. IA is the logical processor
-/// executing the read, not a simultaneous snapshot of every core.
+/// Package-scoped IA/Ring readings and an adjacent sample of one core.
 public sealed record CpuDiagnosticSample(DateTimeOffset Timestamp, CpuOsReading Os,
-    CpuMsrReading Msr, CpuTunerStatus Tuners, bool PowerSuspect);
+    CpuMsrReading Msr, CpuTunerStatus Tuners, bool PowerSuspect)
+{
+    public CpuVoltageTelemetry Voltage { get; init; } = new();
+    public CpuXtuEvidence Xtu { get; init; } = new();
+}
 
 /// Owned by a visible diagnostic panel. There is no background sampler at startup.
 public sealed class CpuDiagnosticSession : IDisposable
@@ -19,6 +22,8 @@ public sealed class CpuDiagnosticSession : IDisposable
     private readonly Func<CpuTunerStatus> _tuners;
     private readonly Action _close;
     private readonly TimeProvider _time;
+    private readonly Lazy<CpuXtuEvidence>? _xtu;
+    private readonly Func<CpuVoltageTelemetry>? _voltage;
     private CpuTunerStatus? _cachedTuners;
     private long _lastProbe;
     private int _lowPowerCount;
@@ -34,6 +39,8 @@ public sealed class CpuDiagnosticSession : IDisposable
         _os = () => os.Value.Read();
         _msr = () => msr.Value.Read();
         _tuners = CpuTunerProbe.Inspect;
+        _xtu = new(() => TryRead(CpuXtuEvidence.Inspect) ?? new());
+        _voltage = CpuVoltageTelemetry.Read;
         _time = TimeProvider.System;
         _close = () =>
         {
@@ -115,6 +122,9 @@ public sealed class CpuDiagnosticSession : IDisposable
             _lastProbe = _time.GetTimestamp();
         }
         token.ThrowIfCancellationRequested();
+        var xtu = _xtu?.Value ?? new();
+        token.ThrowIfCancellationRequested();
+        var voltage = _voltage is null ? null : TryRead(_voltage);
         var os = TryRead(_os) ?? new CpuOsReading();
         var msr = TryRead(_msr) ?? new CpuMsrReading { Status = "unavailable" };
         var timestamp = _time.GetLocalNow();
@@ -126,7 +136,10 @@ public sealed class CpuDiagnosticSession : IDisposable
             // never changes policy or attempts to infer an IMON correction.
             _lowPowerCount = os.BusyPercent >= 90 && os.FrequencyMhz >= 3000 &&
                 msr.PackageWatts is >= 0 and < 12 ? Math.Min(3, _lowPowerCount + 1) : 0;
-            var sample = new CpuDiagnosticSample(timestamp, os, msr, _cachedTuners, _lowPowerCount == 3);
+            var sample = new CpuDiagnosticSample(timestamp, os, msr, _cachedTuners, _lowPowerCount == 3)
+            {
+                Xtu = xtu, Voltage = voltage ?? new()
+            };
             if (_history.Count == Capacity) _history.Dequeue();
             _history.Enqueue(sample);
             return sample;
@@ -186,7 +199,10 @@ public sealed class CpuDiagnosticSession : IDisposable
         var csv = new StringBuilder("Time,BusyPct,UtilityPct,OS_MHz,EffectiveMHz,C0Pct,MSR,IA_EDP,IA_MaxTurbo," +
             "IA_PL1,IA_PL2,IA_Thermal,IA_PROCHOT,Ring_EDP,PL1_W,PL2_W,ReportedPackage_W,PowerSuspect," +
             "TurboRatios,VRConfig_Raw,LogicalMHz,LogicalBusyPct,TSRunning,TSTaskFound,TSTaskEnabled," +
-            "TSConfig,TSVoltageSettings,TSPowerSettings,XTURunning,XTUServiceRunning,MemoryModules,MemoryGiB\r\n");
+            "TSConfig,TSVoltageSettings,TSPowerSettings,XTURunning,XTUServiceRunning,MemoryModules,MemoryGiB," +
+            "IA_VRThermal,IA_VRTDC,Ring_VRThermal,Ring_VRTDC,IA_RATL,VRConfigLocked,SampledProcessor," +
+            "CoreCurrentLimit,CoreCrossDomain,HWiNFO_Core_mV,HWiNFO_Cache_mV,TS_Profile1_Core_mV,TS_Profile1_Cache_mV," +
+            "XTU_RestrictedThisBoot,XTU_LogLocalTime,XTU_BootCore_mV,XTU_BootCache_mV\r\n");
         foreach (var sample in samples)
         {
             var (at, os, m, t, suspect) = sample;
@@ -197,7 +213,12 @@ public sealed class CpuDiagnosticSession : IDisposable
                 m.VrRaw ?? "", Series(os.LogicalMhz), Series(os.LogicalBusyPercent),
                 B(t.ThrottleStopRunning), B(t.TaskFound), B(t.TaskEnabled), B(t.HasConfig),
                 B(t.HasVoltageSettings), B(t.HasPowerSettings), B(t.XtuRunning), B(t.XtuServiceRunning),
-                N(os.MemoryModules), N(os.MemoryTotalGiB)).Append("\r\n");
+                N(os.MemoryModules), N(os.MemoryTotalGiB), B(m.VrThermal), B(m.VrTdc), B(m.RingVrThermal),
+                B(m.RingVrTdc), B(m.Ratl), B(m.VrConfigLocked), N(m.SampledProcessor), B(m.CurrentLimit),
+                B(m.CrossDomain), N(sample.Voltage.CoreMv), N(sample.Voltage.CacheMv), N(t.SavedCoreMv),
+                N(t.SavedCacheMv), B(sample.Xtu.RestrictedThisBoot),
+                sample.Xtu.LogTime?.ToString("s", CultureInfo.InvariantCulture) ?? "",
+                N(sample.Xtu.CoreMv), N(sample.Xtu.CacheMv)).Append("\r\n");
         }
         return csv.ToString();
     }

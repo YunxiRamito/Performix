@@ -189,9 +189,13 @@ public sealed partial class CpuDiagnosticsPanel : UserControl
 
     private static (string Name, bool? Active)[] Limits(CpuMsrReading msr) =>
     [
-        ("EDP", msr.Edp), (Loc.T("Ring EDP"), msr.RingEdp),
-        ("PL1", msr.Pl1), ("PL2", msr.Pl2), (Loc.T("Thermal"), msr.Thermal),
-        ("PROCHOT", msr.Prochot), (Loc.T("Max turbo ratio"), msr.MaxTurbo)
+        ("IA EDP / Other", msr.Edp), (Loc.T("Ring EDP"), msr.RingEdp),
+        ("PL1", msr.Pl1), ("PL2 / PL3", msr.Pl2), (Loc.T("Thermal"), msr.Thermal),
+        ("PROCHOT", msr.Prochot), (Loc.T("Max turbo ratio"), msr.MaxTurbo),
+        ("IA VR TDC", msr.VrTdc), ("Ring VR TDC", msr.RingVrTdc),
+        (Loc.T("IA VR thermal alert"), msr.VrThermal), (Loc.T("Ring VR thermal alert"), msr.RingVrThermal),
+        ("IA RATL", msr.Ratl), (Loc.T("Core current limit"), msr.CurrentLimit),
+        (Loc.T("Cross-domain limit"), msr.CrossDomain)
     ];
 
     private void RenderSample(CpuDiagnosticSample sample)
@@ -238,6 +242,10 @@ public sealed partial class CpuDiagnosticsPanel : UserControl
             _ => Loc.T("MSR readings unavailable.")
         };
         LimitsText.Text = string.Join(Environment.NewLine, Limits(msr).Select(x => $"{x.Name} · {Flag(x.Active)}"));
+        if (msr.SampledProcessor is int processor)
+            LimitsText.Text += Environment.NewLine + Format("Sampled logical processor · {0}", processor);
+        if (msr.VrConfigLocked is bool locked)
+            LimitsText.Text += Environment.NewLine + Format("VR configuration lock · {0}", Loc.T(locked ? "Enabled" : "Disabled"));
         var (hits, countWithEdp) = CpuDiagnosticSession.HighLoadEdp(history);
         if (countWithEdp > 0)
             LimitsText.Text += Environment.NewLine + Format("EDP at ≥90% CPU busy · {0}/{1} samples", hits, countWithEdp);
@@ -254,6 +262,19 @@ public sealed partial class CpuDiagnosticsPanel : UserControl
             $"CPU {i}", Number(os.LogicalBusyPercent.ElementAtOrDefault(i), "%"),
             Number(os.LogicalMhz.ElementAtOrDefault(i), " MHz"))).ToArray();
         var t = sample.Tuners;
+        static string Mv(double? mv) => mv.HasValue ? $"{mv.Value:0.0} mV" : "—";
+        static string Pair(double? core, double? cache) => $"{Mv(core)} / {Mv(cache)}";
+        var voltage = new List<string>
+        {
+            Format("HWiNFO live · {0}", Pair(sample.Voltage.CoreMv, sample.Voltage.CacheMv)),
+            Format("ThrottleStop profile 1 · saved · {0}", Pair(t.SavedCoreMv, t.SavedCacheMv))
+        };
+        if (sample.Xtu.LogTime is DateTime logged)
+            voltage.Add(Format("XTU boot log · {0} · {1}", logged.ToString("yyyy-MM-dd HH:mm"),
+                Pair(sample.Xtu.CoreMv, sample.Xtu.CacheMv)));
+        if (sample.Xtu.RestrictedThisBoot == true)
+            voltage.Add(Loc.T("XTU reported a VBS compatibility restriction on this boot."));
+        VoltageText.Text = string.Join(Environment.NewLine, voltage);
         string task = !t.TaskFound ? Loc.T("Not detected") : t.TaskEnabled switch
         {
             true => Loc.T("Enabled"), false => Loc.T("Disabled"), null => Loc.T("Unknown")

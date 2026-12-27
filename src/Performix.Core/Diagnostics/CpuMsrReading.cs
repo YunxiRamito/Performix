@@ -3,7 +3,8 @@ using System.Diagnostics;
 namespace PreySense.Core.Diagnostics;
 
 /// <summary>
-/// Current IA flags apply only to the logical processor sampled at the instant of the read.
+/// IA and Ring reasons are package-scoped on Tiger Lake. CurrentLimit and CrossDomain
+/// describe the sampled core. SampledProcessor is the logical CPU observed around that read.
 /// Null means unknown. Reported package power may be biased by firmware current reporting.
 /// </summary>
 public sealed record CpuMsrReading
@@ -20,6 +21,15 @@ public sealed record CpuMsrReading
     public bool? Thermal { get; init; }
     public bool? Prochot { get; init; }
     public bool? RingEdp { get; init; }
+    public bool? VrThermal { get; init; }
+    public bool? VrTdc { get; init; }
+    public bool? RingVrThermal { get; init; }
+    public bool? RingVrTdc { get; init; }
+    public bool? Ratl { get; init; }
+    public bool? VrConfigLocked { get; init; }
+    public bool? CurrentLimit { get; init; }
+    public bool? CrossDomain { get; init; }
+    public int? SampledProcessor { get; init; }
     public string? VrRaw { get; init; }
 }
 
@@ -28,7 +38,8 @@ internal sealed class CpuMsrDecoder
     private (uint Energy, int Exponent, long Timestamp)? _previous;
 
     internal CpuMsrReading Decode(ulong? turbo, ulong? vr, ulong? limits, ulong? units,
-        ulong? ia, ulong? ring, ulong? energy, long timestamp)
+        ulong? ia, ulong? ring, ulong? energy, long timestamp,
+        ulong? coreTherm = null, int? before = null, int? after = null, bool expectCoreTherm = false)
     {
         if (ia == ulong.MaxValue) ia = null;
         if (ring == ulong.MaxValue) ring = null;
@@ -36,6 +47,9 @@ internal sealed class CpuMsrDecoder
         if (limits == ulong.MaxValue) limits = null;
         if (units is 0 or ulong.MaxValue) units = null;
         if (energy > uint.MaxValue) energy = null;
+        // IA32_THERM_STATUS[31] is the DTS reading-valid flag. Conservatively discard
+        // the optional core sample if the sensor lacks a valid reading on this SKU.
+        if (coreTherm is >= uint.MaxValue || Bit(coreTherm, 31) != true) coreTherm = null;
 
         int[] ratios = [];
         if (turbo is ulong raw && raw != 0 && raw != ulong.MaxValue)
@@ -53,15 +67,16 @@ internal sealed class CpuMsrDecoder
         }
 
         var complete = ratios.Length == 8 && vr.HasValue && limits.HasValue && units.HasValue
-            && ia.HasValue && ring.HasValue && energy.HasValue;
+            && ia.HasValue && ring.HasValue && energy.HasValue && (!expectCoreTherm || coreTherm.HasValue);
         var empty = ratios.Length == 0 && vr is null && limits is null && units is null
-            && ia is null && ring is null && energy is null;
+            && ia is null && ring is null && energy is null && coreTherm is null;
 
         return new CpuMsrReading
         {
             Status = complete ? "ok" : empty ? "unavailable" : "partial",
             TurboRatios = ratios,
             VrRaw = vr is null ? null : $"0x{vr:X16}",
+            VrConfigLocked = Bit(vr, 31), // MSR_VR_CURRENT_CONFIG lock, independent of OC lock.
             Pl1Watts = Limit(limits, units),
             Pl2Watts = Limit(limits >> 32, units),
             PackageWatts = PackagePower(energy, units, timestamp),
@@ -69,11 +84,19 @@ internal sealed class CpuMsrDecoder
             // Only the live bits count. Sticky log bits 16..31 may predate this session.
             Prochot = Bit(ia, 0),
             Thermal = Bit(ia, 1),
-            Edp = Bit(ia, 8),
+            Ratl = Bit(ia, 5),
+            VrThermal = Bit(ia, 6),
+            VrTdc = Bit(ia, 7),
+            Edp = Bit(ia, 8), // Other: electrical or other constraints.
             Pl1 = Bit(ia, 10),
-            Pl2 = Bit(ia, 11),
+            Pl2 = Bit(ia, 11), // Combined PL2/PL3 indication.
             MaxTurbo = Bit(ia, 12),
-            RingEdp = Bit(ring, 8)
+            RingVrThermal = Bit(ring, 6),
+            RingVrTdc = Bit(ring, 7),
+            RingEdp = Bit(ring, 8), // Other, as for IA.
+            CurrentLimit = Bit(coreTherm, 12),
+            CrossDomain = Bit(coreTherm, 14),
+            SampledProcessor = coreTherm.HasValue && before == after ? before : null
         };
     }
 

@@ -91,6 +91,71 @@ public sealed class CpuMsrReaderTests
     }
 
     [TestMethod]
+    public void CoreLimits_RequireThermalMonitorDtsAndHwp()
+    {
+        const int thermalMonitor = 1 << 22;
+        Assert.IsTrue(CpuMsrReader.SupportsCoreLimits(thermalMonitor, 0x81));
+        Assert.IsFalse(CpuMsrReader.SupportsCoreLimits(0, 0x81));
+        Assert.IsFalse(CpuMsrReader.SupportsCoreLimits(thermalMonitor, 0x80));
+        Assert.IsFalse(CpuMsrReader.SupportsCoreLimits(thermalMonitor, 1));
+    }
+
+    [TestMethod]
+    public void PackageFlags_SeparateIaAndRingAlertsFromLogsAndConfiguration()
+    {
+        var decoder = new CpuMsrDecoder();
+        var sample = decoder.Decode(null, 0x80000618, null, null, 0x00800060, 0x00400080, null, 0);
+        Assert.IsTrue(sample.Ratl);
+        Assert.IsTrue(sample.VrThermal);
+        Assert.IsFalse(sample.VrTdc);
+        Assert.IsFalse(sample.RingVrThermal);
+        Assert.IsTrue(sample.RingVrTdc);
+        Assert.IsTrue(sample.VrConfigLocked);
+        Assert.IsFalse(sample.Edp);
+        Assert.IsFalse(sample.RingEdp);
+        var inverse = decoder.Decode(null, 0x618, null, null, 0x00600080, 0x00800040, null, 0);
+        Assert.IsFalse(inverse.Ratl);
+        Assert.IsFalse(inverse.VrThermal);
+        Assert.IsTrue(inverse.VrTdc);
+        Assert.IsTrue(inverse.RingVrThermal);
+        Assert.IsFalse(inverse.RingVrTdc);
+        Assert.IsFalse(inverse.VrConfigLocked);
+        Assert.IsNull(inverse.CurrentLimit);
+        Assert.IsNull(inverse.SampledProcessor);
+    }
+
+    [TestMethod]
+    public void CoreFlags_IgnoreStickyLogsAndDropAttributionOnMigration()
+    {
+        var decoder = new CpuMsrDecoder();
+        var stable = decoder.Decode(null, null, null, null, null, null, null, 0, 0x80009000, 3, 3, true);
+        Assert.IsTrue(stable.CurrentLimit);
+        Assert.IsFalse(stable.CrossDomain);
+        Assert.AreEqual(3, stable.SampledProcessor);
+        Assert.IsNull(stable.VrConfigLocked);
+        Assert.IsNull(stable.VrThermal);
+        var migrated = decoder.Decode(null, null, null, null, null, null, null, 0, 0x80006000, 3, 5, true);
+        Assert.IsFalse(migrated.CurrentLimit);
+        Assert.IsTrue(migrated.CrossDomain);
+        Assert.IsNull(migrated.SampledProcessor);
+    }
+
+    [TestMethod]
+    public void InvalidCoreSample_DoesNotInvalidatePackageDataOrReportFalse()
+    {
+        foreach (ulong? raw in new ulong?[] { null, 0, 0x5000, uint.MaxValue, ulong.MaxValue })
+        {
+            var sample = new CpuMsrDecoder().Decode(0x2C2D2E2F30303131, 0x618,
+                0x0042839800DF82D0, Units, 0x100, 0x100, 123, 0, raw, 2, 2, true);
+            Assert.AreEqual("partial", sample.Status);
+            Assert.IsTrue(sample.Edp);
+            Assert.IsNull(sample.CurrentLimit);
+            Assert.IsNull(sample.CrossDomain);
+            Assert.IsNull(sample.SampledProcessor);
+        }
+    }
+
+    [TestMethod]
     public void PackagePower_UsesEnergyScaleElapsedTimeAndUnsignedWrap()
     {
         var decoder = new CpuMsrDecoder();
