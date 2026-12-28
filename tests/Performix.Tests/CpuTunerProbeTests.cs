@@ -1,3 +1,5 @@
+using System.ComponentModel;
+using System.ServiceProcess;
 using PreySense.Core.Diagnostics;
 
 namespace PreySense.Tests;
@@ -13,6 +15,84 @@ public sealed class CpuTunerProbeTests
     [DataRow("XtuUiLauncher", true)]
     public void InteractiveClientIsSeparateFromService(string process, bool expected) =>
         Assert.AreEqual(expected, CpuTunerProbe.IsXtuClient(process));
+
+    [TestMethod]
+    public void ProcessEnumerationKeepsPositiveEvidenceOnFailure()
+    {
+        static IEnumerable<(string? Name, string? Path)> Denied(bool partial)
+        {
+            if (partial) yield return ("ThrottleStop", null);
+            throw new UnauthorizedAccessException();
+        }
+
+        var absent = CpuTunerProbe.ReadProcesses([("XtuService", null)]);
+        Assert.IsFalse(absent.ThrottleStop);
+        Assert.IsFalse(absent.Xtu);
+        var failed = CpuTunerProbe.ReadProcesses(Denied(false));
+        Assert.IsNull(failed.ThrottleStop);
+        Assert.IsNull(failed.Xtu);
+        var partial = CpuTunerProbe.ReadProcesses(Denied(true));
+        Assert.IsTrue(partial.ThrottleStop);
+        Assert.IsNull(partial.Path);
+        Assert.IsNull(partial.Xtu);
+        var hiddenName = CpuTunerProbe.ReadProcesses([(null, null), ("PerfTune", null)]);
+        Assert.IsNull(hiddenName.ThrottleStop);
+        Assert.IsTrue(hiddenName.Xtu);
+    }
+
+    [TestMethod]
+    public void MissingOrStoppedXtuServiceDiffersFromAccessDenied()
+    {
+        Assert.IsTrue(CpuTunerProbe.IsXtuServiceRunning(() => ServiceControllerStatus.Running));
+        Assert.IsFalse(CpuTunerProbe.IsXtuServiceRunning(() => ServiceControllerStatus.Stopped));
+        Assert.IsFalse(CpuTunerProbe.IsXtuServiceRunning(() =>
+            throw new InvalidOperationException("Missing", new Win32Exception(1060))));
+        Assert.IsNull(CpuTunerProbe.IsXtuServiceRunning(() =>
+            throw new InvalidOperationException("Denied", new Win32Exception(5))));
+        Assert.IsNull(CpuTunerProbe.IsXtuServiceRunning(() => throw new System.TimeoutException()));
+    }
+
+    [TestMethod]
+    public void IncompleteStartupScanNeverReportsAbsenceOrDisabled()
+    {
+        static IEnumerable<(string? Path, bool? Enabled)> Denied(bool partial)
+        {
+            if (partial) yield return ("disabled", false);
+            throw new UnauthorizedAccessException();
+        }
+
+        var missing = CpuTunerProbe.FindStartup([], () => TimeSpan.Zero);
+        Assert.IsFalse(missing.Found);
+        Assert.IsNull(missing.Enabled);
+        Assert.IsNull(CpuTunerProbe.FindStartup(Denied(false), () => TimeSpan.Zero).Found);
+        var denied = CpuTunerProbe.FindStartup(Denied(true), () => TimeSpan.Zero);
+        Assert.IsTrue(denied.Found);
+        Assert.AreEqual("disabled", denied.Path);
+        Assert.IsNull(denied.Enabled);
+        Assert.IsNull(CpuTunerProbe.FindStartup([], () => TimeSpan.FromSeconds(3)).Found);
+        Assert.IsNull(CpuTunerProbe.FindStartup(
+            Enumerable.Repeat<(string?, bool?)>(default, 1025), () => TimeSpan.Zero).Found);
+        int checks = 0;
+        var late = CpuTunerProbe.FindStartup([("first", false), ("second", true)],
+            () => checks++ == 0 ? TimeSpan.Zero : TimeSpan.FromSeconds(4));
+        Assert.IsTrue(late.Found);
+        Assert.IsNull(late.Enabled);
+    }
+
+    [TestMethod]
+    public void CompletedStartupScanPrefersEnabledOverUnknownOverDisabled()
+    {
+        var disabled = CpuTunerProbe.FindStartup([("first", false)], () => TimeSpan.Zero);
+        Assert.IsTrue(disabled.Found);
+        Assert.IsFalse(disabled.Enabled);
+        var uncertain = CpuTunerProbe.FindStartup([("first", false), ("second", null)], () => TimeSpan.Zero);
+        Assert.IsTrue(uncertain.Found);
+        Assert.IsNull(uncertain.Enabled);
+        var enabled = CpuTunerProbe.FindStartup([("first", null), ("second", true)], () => TimeSpan.Zero);
+        Assert.IsTrue(enabled.Found);
+        Assert.IsTrue(enabled.Enabled);
+        Assert.AreEqual("second", enabled.Path);
+    }
 
     [TestMethod]
     public void StartupUsesTheActionAndBothEnabledFlags()
@@ -45,6 +125,34 @@ public sealed class CpuTunerProbeTests
         Assert.IsFalse(CpuTunerProbe.ReadConfig(new(), path).HasConfig);
 
     [TestMethod]
+    public void MissingPathOrUnreadableConfigCannotEstablishSavedSettings()
+    {
+        var unknown = CpuTunerProbe.ReadConfig(new(), null);
+        Assert.IsNull(unknown.HasConfig);
+        Assert.IsNull(unknown.ThrottleStopRunning);
+        Assert.IsNull(unknown.HasVoltageSettings);
+        Assert.IsNull(unknown.HasPowerSettings);
+
+        var folder = Directory.CreateDirectory(Path.Combine(AppContext.BaseDirectory,
+            $"CpuTunerProbe-{Guid.NewGuid():N}")).FullName;
+        string ini = Path.Combine(folder, "ThrottleStop.ini");
+        try
+        {
+            File.WriteAllText(ini, "[ThrottleStop]\nFIVRVoltage00=0\n");
+            using var held = File.Open(ini, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+            var locked = CpuTunerProbe.ReadConfig(new(), Path.Combine(folder, "ThrottleStop.exe"));
+            Assert.IsTrue(locked.HasConfig);
+            Assert.IsNull(locked.HasVoltageSettings);
+            Assert.IsNull(locked.HasPowerSettings);
+        }
+        finally
+        {
+            File.Delete(ini);
+            Directory.Delete(folder);
+        }
+    }
+
+    [TestMethod]
     [DataRow("PowerIcon=1\nFIVRRowHeight=2\n;FIVRVoltage00=1\nPowerLimitEAX0=\n", false, false)]
     [DataRow("fivrvoltage00 = 0\nUnlockVoltage00=0\n", true, false)]
     [DataRow("PowerLimitEDX0=0\nPowerLimitEAX3=0\n", false, true)]
@@ -59,7 +167,7 @@ public sealed class CpuTunerProbeTests
             string exe = Path.Combine(folder, "ThrottleStop.exe");
             Assert.IsFalse(CpuTunerProbe.ReadConfig(new(), exe).HasConfig);
             File.WriteAllText(ini, "[ThrottleStop]\n" + lines);
-            var status = CpuTunerProbe.ReadConfig(new(), exe);
+            var status = CpuTunerProbe.ReadConfig(new() { ThrottleStopRunning = false }, exe);
             Assert.IsTrue(status.HasConfig);
             Assert.AreEqual(voltage, status.HasVoltageSettings);
             Assert.AreEqual(power, status.HasPowerSettings);

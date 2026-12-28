@@ -41,7 +41,10 @@ namespace PreySense.Frontend.Views
             TuningScroll.MaxHeight = Math.Max(1, MaxHeight - 292);
             Loaded += ModeSettingsWindow_Loaded;
             foreach (string name in MainViewModel.CpuBoostModeNames)
+            {
                 DropdownCpuBoost.Items.Add(name);
+                ComboBoostMode.Items.Add(name);
+            }
             DropdownCpuBoost.SelectionChanged += CpuBoostDropdown_Changed;
             Closed += (_, _) =>
             {
@@ -290,78 +293,104 @@ namespace PreySense.Frontend.Views
 
         // ---- CPU scheduling (Windows power scheme / SUB_PROCESSOR) --------------------
 
-        private static readonly string[] CpuBoostModeNames =
-            ["Disabled", "Enabled", "Aggressive", "Efficient", "Aggressive At Guaranteed", "Enabled At Guaranteed", "Efficient At Guaranteed"];
+        private bool _cpuScheduleReady;
+        private bool CpuScheduleAcSelected => ComboCpuPowerSource.SelectedIndex == 0;
 
-        private void EnsureCpuBoostItems()
+        private void ReportCpuScheduleReadError()
         {
-            if (ComboBoostMode.Items.Count == 0)
-                foreach (string name in CpuBoostModeNames) ComboBoostMode.Items.Add(name);
+            _cpuScheduleReady = false;
+            _verificationTimer.Stop();
+            SetVerificationText(Services.LocalizationService.Translate(MainViewModel.CpuScheduleReadError),
+                TryFindResource("WarningTextBrush") as Brush ?? Brushes.OrangeRed);
         }
-
-        private bool CpuScheduleAcSelected => ComboCpuPowerSource?.SelectedIndex != 1;
 
         private void LoadCpuSchedule(MainViewModel vm)
         {
-            if (SliderCpuMaxState is null) return;
-            EnsureCpuBoostItems();
-            var schedule = vm.CpuScheduleForMode(ModeIndexToByte(_selectedModeIndex));
+            _cpuScheduleReady = false;
+            if (ComboCpuPowerSource.SelectedIndex < 0) return;
+            var schedule = vm.CpuScheduleForEdit(ModeIndexToByte(_selectedModeIndex));
+            if (schedule is null)
+            {
+                ReportCpuScheduleReadError();
+                return;
+            }
             var values = schedule.For(CpuScheduleAcSelected);
+            bool wasUpdating = _isUpdatingUi;
             _isUpdatingUi = true;
-            SliderCpuMaxState.Value = values.MaxProcessorState;
-            SliderCpuEpp.Value = values.Epp;
-            SliderCpuCoreMin.Value = values.CoreParkingMin;
-            SliderCpuCoreMax.Value = values.CoreParkingMax;
-            ComboBoostMode.SelectedIndex = Math.Clamp(values.BoostMode, 0, 6);
-            BoxCpuCoreMin.Text = values.CoreParkingMin.ToString();
-            BoxCpuCoreMax.Text = values.CoreParkingMax.ToString();
-            _isUpdatingUi = false;
-            UpdateCpuScheduleLabels();
+            try
+            {
+                SliderCpuMaxState.Value = values.MaxProcessorState;
+                SliderCpuEpp.Value = values.Epp;
+                SliderCpuCoreMin.Value = values.CoreParkingMin;
+                SliderCpuCoreMax.Value = values.CoreParkingMax;
+                ComboBoostMode.SelectedIndex = values.BoostMode;
+                UpdateCpuScheduleLabels();
+                _cpuScheduleReady = true;
+            }
+            finally
+            {
+                _isUpdatingUi = wasUpdating;
+            }
         }
 
         private void UpdateCpuScheduleLabels()
         {
-            if (BoxCpuMaxState is null) return;
-            if (!_isUpdatingUi)
-            {
-                _isUpdatingUi = true;
-                BoxCpuMaxState.Text = ((int)Math.Round(SliderCpuMaxState.Value)).ToString();
-                BoxCpuEpp.Text = ((int)Math.Round(SliderCpuEpp.Value)).ToString();
-                BoxCpuCoreMin.Text = ((int)Math.Round(SliderCpuCoreMin.Value)).ToString();
-                BoxCpuCoreMax.Text = ((int)Math.Round(SliderCpuCoreMax.Value)).ToString();
-                _isUpdatingUi = false;
-            }
+            BoxCpuMaxState.Text = ((int)Math.Round(SliderCpuMaxState.Value)).ToString();
+            BoxCpuEpp.Text = ((int)Math.Round(SliderCpuEpp.Value)).ToString();
+            BoxCpuCoreMin.Text = ((int)Math.Round(SliderCpuCoreMin.Value)).ToString();
+            BoxCpuCoreMax.Text = ((int)Math.Round(SliderCpuCoreMax.Value)).ToString();
         }
 
         private void CpuSchedule_Changed(object sender, EventArgs e)
         {
-            if (_isUpdatingUi || ComboCpuPowerSource is null) return;
-            UpdateCpuScheduleLabels();
-        }
-
-        private PreySense.Mode.CpuScheduling.CpuScheduleValues ReadCpuScheduleValues()
-        {
-            double maxState = SliderCpuMaxState?.Value ?? 100;
-            double epp = SliderCpuEpp?.Value ?? 0;
-            int boost = Math.Clamp(ComboBoostMode?.SelectedIndex ?? 1, 0, 6);
-            int minCores = (int)Math.Round(SliderCpuCoreMin?.Value ?? 100);
-            int maxCores = (int)Math.Round(SliderCpuCoreMax?.Value ?? 100);
-            return PreySense.Mode.CpuScheduling.CpuScheduleValues.Default(
-                (int)Math.Round(maxState), boost, (int)Math.Round(epp),
-                Math.Clamp(minCores, 0, 100), Math.Clamp(maxCores, 0, 100));
+            if (_isUpdatingUi || !IsLoaded) return;
+            if (ReferenceEquals(sender, ComboCpuPowerSource))
+            {
+                if (DataContext is MainViewModel vm) LoadCpuSchedule(vm);
+                return;
+            }
+            _isUpdatingUi = true;
+            try
+            {
+                UpdateCpuScheduleLabels();
+            }
+            finally
+            {
+                _isUpdatingUi = false;
+            }
         }
 
         private async void ApplyCpuSchedule_Click(object sender, RoutedEventArgs e)
         {
+            if (DataContext is not MainViewModel vm) return;
+            BtnApplyCpuSchedule.IsEnabled = BtnResetCpuSchedule.IsEnabled = false;
             try
             {
-                if (DataContext is not MainViewModel vm) return;
+                if (!_cpuScheduleReady || ComboBoostMode.SelectedIndex < 0)
+                {
+                    LoadCpuSchedule(vm);
+                    return;
+                }
                 byte mode = ModeIndexToByte(_selectedModeIndex);
-                var schedule = vm.CpuScheduleForMode(mode);
-                var values = ReadCpuScheduleValues();
-                if (CpuScheduleAcSelected) schedule.Ac = values; else schedule.Dc = values;
-                vm.SaveCpuScheduleForMode(mode, schedule);
-                var result = await vm.ApplyCpuScheduleForModeAsync(mode);
+                var schedule = vm.CpuScheduleForEdit(mode, applyNow: true);
+                if (schedule is null)
+                {
+                    ReportCpuScheduleReadError();
+                    return;
+                }
+                bool ac = CpuScheduleAcSelected;
+                int minCores = (int)Math.Round(SliderCpuCoreMin.Value);
+                // This editor has no frequency control. Retain the selected side's cap.
+                var values = schedule.For(ac) with
+                {
+                    MaxProcessorState = (int)Math.Round(SliderCpuMaxState.Value),
+                    BoostMode = ComboBoostMode.SelectedIndex,
+                    Epp = (int)Math.Round(SliderCpuEpp.Value),
+                    CoreParkingMin = minCores,
+                    CoreParkingMax = Math.Max(minCores, (int)Math.Round(SliderCpuCoreMax.Value))
+                };
+                if (ac) schedule.Ac = values; else schedule.Dc = values;
+                var result = await vm.SaveCpuScheduleEditAsync(mode, schedule, true, ac, !ac);
                 SetVerificationText(
                     result.Success
                         ? Services.LocalizationService.Translate("CPU scheduling applied.")
@@ -376,18 +405,28 @@ namespace PreySense.Frontend.Views
             {
                 ReportTuningError("Apply CPU scheduling", ex);
             }
+            finally
+            {
+                BtnApplyCpuSchedule.IsEnabled = BtnResetCpuSchedule.IsEnabled = true;
+            }
         }
 
         private async void ResetCpuSchedule_Click(object sender, RoutedEventArgs e)
         {
+            if (DataContext is not MainViewModel vm) return;
+            BtnApplyCpuSchedule.IsEnabled = BtnResetCpuSchedule.IsEnabled = false;
             try
             {
-                if (DataContext is not MainViewModel vm) return;
                 var result = await vm.ResetCpuScheduleToWindowsDefaultsAsync();
-                LoadCpuSchedule(vm);
+                if (result.Success)
+                {
+                    LoadCpuSchedule(vm);
+                    if (!_cpuScheduleReady) return;
+                }
+                _verificationTimer.Stop();
                 SetVerificationText(
                     result.Success
-                        ? Services.LocalizationService.Translate("CPU scheduling restored to Windows defaults.")
+                        ? Services.LocalizationService.Translate("CPU schedules cleared. Previous settings restored where recorded.")
                         : Services.LocalizationService.Translate(result.Status),
                     result.Success
                         ? TryFindResource("SuccessTextBrush") as Brush ?? Brushes.LightGreen
@@ -396,6 +435,10 @@ namespace PreySense.Frontend.Views
             catch (Exception ex)
             {
                 ReportTuningError("Restore CPU scheduling", ex);
+            }
+            finally
+            {
+                BtnApplyCpuSchedule.IsEnabled = BtnResetCpuSchedule.IsEnabled = true;
             }
         }
 

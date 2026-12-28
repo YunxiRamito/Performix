@@ -339,14 +339,14 @@
                            VerticalAlignment="Center"
                            Visibility="{x:Bind CpuMaxFreqUnlimitedVisibility, Mode=OneWay}"/>
                 <NumberBox Style="{StaticResource TuningValueBoxStyle}"
-                           Minimum="0" Maximum="6000" SmallChange="100" LargeChange="500"
+                           Minimum="0" Maximum="8000" SmallChange="100" LargeChange="500"
                            Value="{x:Bind CpuMaxFreqMhz, Mode=TwoWay}"
                            AutomationProperties.AutomationId="TxtCpuMaxFreq"
                            AutomationProperties.Name="{x:Bind local:Loc.T('Max frequency (MHz)')}"/>
               </StackPanel>
             </Grid>
             <Slider Style="{StaticResource TuningSliderStyle}"
-                    Minimum="0" Maximum="6000" StepFrequency="100"
+                    Minimum="0" Maximum="8000" StepFrequency="100"
                     Value="{x:Bind CpuMaxFreqMhz, Mode=TwoWay}"
                     AutomationProperties.AutomationId="SldCpuMaxFreq"
                     AutomationProperties.Name="{x:Bind local:Loc.T('Max frequency (MHz)')}"/>
@@ -475,15 +475,15 @@
               <ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
             <Button Grid.Column="0" Style="{StaticResource PrimaryButtonStyle}"
-                    Click="ApplyCpuSchedule_Click"
+                    x:Name="CpuApplyButton" Click="ApplyCpuSchedule_Click"
                     AutomationProperties.AutomationId="BtnApplyCpuSchedule"
                     AutomationProperties.Name="{x:Bind local:Loc.T('Apply to Current Mode')}"
                     Content="{x:Bind local:Loc.T('Apply to Current Mode')}"/>
             <Button Grid.Column="1" Style="{StaticResource SecondaryButtonStyle}"
-                    Click="ResetCpuSchedule_Click"
+                    x:Name="CpuResetButton" Click="ResetCpuSchedule_Click"
                     AutomationProperties.AutomationId="BtnResetCpuSchedule"
-                    AutomationProperties.Name="{x:Bind local:Loc.T('Restore Windows Defaults')}"
-                    Content="{x:Bind local:Loc.T('Restore Windows Defaults')}"/>
+                    AutomationProperties.Name="{x:Bind local:Loc.T('Reset CPU schedules')}"
+                    Content="{x:Bind local:Loc.T('Reset CPU schedules')}"/>
           </Grid>
         </StackPanel>
       </Border>

@@ -9,6 +9,7 @@ namespace PreySense.Core.Diagnostics;
 /// </summary>
 public sealed record CpuMsrReading
 {
+    public CpuActivity? Activity { get; init; }
     public string Status { get; init; } = "unavailable";
     public int[] TurboRatios { get; init; } = [];
     public double? Pl1Watts { get; init; }

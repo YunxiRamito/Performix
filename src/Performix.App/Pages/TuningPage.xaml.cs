@@ -15,7 +15,7 @@
 // the operations instead. The WinUI page mirrors that: the drafts below are the ONLY source
 // for the slider + NumberBox pairs (so dragging echoes instantly and nothing is applied on
 // release), and Apply hands them to the ViewModel:
-//   CpuScheduleForMode / SaveCpuScheduleForMode / ApplyCpuScheduleForModeAsync /
+//   CpuScheduleForEdit / SaveCpuScheduleEditAsync /
 //   ResetCpuScheduleToWindowsDefaultsAsync / GpuOffsetsForMode / ApplyTuningProfileAsync /
 //   ResetGpuClockOffsetsAsync.
 // Everything that *can* be bound straight to the ViewModel is bound straight to it (see the
@@ -152,6 +152,7 @@ namespace Predex.WinUI.Pages
         // ─────────────────────────────────────────────────────────────────────────
 
         private int _cpuPowerSourceIndex;
+        private bool _cpuScheduleReady;
         /// <summary>0 = AC, 1 = DC. Switching reloads the draft from that side's schedule.</summary>
         public int CpuPowerSourceIndex
         {
@@ -172,7 +173,7 @@ namespace Predex.WinUI.Pages
             get => _cpuMaxFreqMhz;
             set
             {
-                if (Set(ref _cpuMaxFreqMhz, Clamp(value, 0, 6000)))
+                if (Set(ref _cpuMaxFreqMhz, Clamp(value, 0, CpuScheduling.MaxProcessorFrequency.Maximum)))
                     Raise(nameof(CpuMaxFreqUnlimitedVisibility));
             }
         }
@@ -389,18 +390,26 @@ namespace Predex.WinUI.Pages
         /// <summary>Seeds the CPU scheduling drafts from the active mode + selected power source.</summary>
         private void LoadCpuSchedule()
         {
+            _cpuScheduleReady = false;
             if (_vm is null) return;
             _loading = true;
             try
             {
-                var schedule = _vm.CpuScheduleForMode(CurrentModeByte);
+                var schedule = ProfileManager.IsSupportedMode(_vm.ActivePowerMode)
+                    ? _vm.CpuScheduleForEdit(CurrentModeByte) : null;
+                if (schedule is null)
+                {
+                    SetStatus(Loc.T(MainViewModel.CpuScheduleReadError), false);
+                    return;
+                }
                 var values = schedule.For(CpuPowerSourceIndex != 1);
                 CpuMaxState = values.MaxProcessorState;
-                CpuMaxFreqMhz = Math.Clamp(values.MaxFrequencyMhz, 0, 6000);
+                CpuMaxFreqMhz = Math.Clamp(values.MaxFrequencyMhz, 0, CpuScheduling.MaxProcessorFrequency.Maximum);
                 CpuEpp = values.Epp;
                 CpuCoreParkMin = values.CoreParkingMin;
                 CpuCoreParkMax = values.CoreParkingMax;
                 CpuBoostIndex = Math.Clamp(values.BoostMode, 0, BoostModes.Length - 1);
+                _cpuScheduleReady = true;
             }
             finally
             {
@@ -500,29 +509,40 @@ namespace Predex.WinUI.Pages
 
         private async void ApplyCpuSchedule_Click(object sender, RoutedEventArgs e)
         {
-            if (_vm is null) return;
-            if (sender is Button button) button.IsEnabled = false;
+            if (_vm is null || !CpuApplyButton.IsEnabled) return;
+            if (!_cpuScheduleReady || !ProfileManager.IsSupportedMode(_vm.ActivePowerMode))
+            {
+                LoadCpuSchedule();
+                return;
+            }
+            CpuApplyButton.IsEnabled = CpuResetButton.IsEnabled = false;
             try
             {
                 byte mode = CurrentModeByte;
                 int coreMin = Math.Clamp((int)Math.Round(CpuCoreParkMin), 0, 100);
                 int coreMax = Math.Clamp((int)Math.Round(CpuCoreParkMax), 0, 100);
                 if (coreMax < coreMin) coreMax = coreMin;   // powercfg rejects min > max
-                int maxFreq = Math.Clamp((int)Math.Round(CpuMaxFreqMhz), 0, 6000);
+                int maxFreq = Math.Clamp((int)Math.Round(CpuMaxFreqMhz), 0, CpuScheduling.MaxProcessorFrequency.Maximum);
 
                 // CpuScheduleValues is nested in CpuScheduling (PreySense.Mode) — not a top-level type.
                 var values = CpuScheduling.CpuScheduleValues.Default(
                     (int)Math.Round(CpuMaxState), CpuBoostIndex, (int)Math.Round(CpuEpp), coreMin, coreMax, maxFreq);
 
-                var existing = _vm.CpuScheduleForMode(mode);
+                var existing = _vm.CpuScheduleForEdit(mode, applyNow: true);
+                if (existing is null)
+                {
+                    _cpuScheduleReady = false;
+                    SetStatus(Loc.T(MainViewModel.CpuScheduleReadError), false);
+                    return;
+                }
+                bool editAc = CpuPowerSourceIndex != 1;
                 var schedule = new CpuScheduling.CpuScheduleConfig
                 {
-                    Ac = CpuPowerSourceIndex == 1 ? existing.For(true) : values,
-                    Dc = CpuPowerSourceIndex == 1 ? values : existing.For(false),
+                    Ac = editAc ? values : existing.Ac,
+                    Dc = editAc ? existing.Dc : values,
                 };
 
-                _vm.SaveCpuScheduleForMode(mode, schedule);
-                var result = await _vm.ApplyCpuScheduleForModeAsync(mode);
+                var result = await _vm.SaveCpuScheduleEditAsync(mode, schedule, true, editAc, !editAc);
                 SetStatus(result.Success ? Loc.T("CPU scheduling applied.") : Loc.T(result.Status), result.Success);
             }
             catch (Exception ex)
@@ -531,24 +551,24 @@ namespace Predex.WinUI.Pages
             }
             finally
             {
-                if (sender is Button b) b.IsEnabled = true;
+                CpuApplyButton.IsEnabled = CpuResetButton.IsEnabled = true;
             }
         }
 
         private async void ResetCpuSchedule_Click(object sender, RoutedEventArgs e)
         {
-            if (_vm is null) return;
-            if (sender is Button button) button.IsEnabled = false;
+            if (_vm is null || !CpuApplyButton.IsEnabled) return;
+            CpuApplyButton.IsEnabled = CpuResetButton.IsEnabled = false;
             try
             {
                 var result = await _vm.ResetCpuScheduleToWindowsDefaultsAsync();
                 if (result.Success)
                 {
-                    CpuMaxFreqMhz = 0;
-                    ReloadFromVm();
+                    LoadCpuSchedule();
+                    if (!_cpuScheduleReady) return;
                 }
                 SetStatus(result.Success
-                        ? Loc.T("CPU scheduling restored to Windows defaults.")
+                        ? Loc.T("CPU schedules cleared. Previous settings restored where recorded.")
                         : Loc.T(result.Status),
                     result.Success);
             }
@@ -558,7 +578,7 @@ namespace Predex.WinUI.Pages
             }
             finally
             {
-                if (sender is Button b) b.IsEnabled = true;
+                CpuApplyButton.IsEnabled = CpuResetButton.IsEnabled = true;
             }
         }
 

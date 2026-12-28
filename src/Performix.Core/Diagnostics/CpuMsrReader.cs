@@ -20,7 +20,9 @@ public sealed class CpuMsrReader : IDisposable
     private long _failedAt;
     private string? _failure;
 
-    public CpuMsrReading Read()
+    public CpuMsrReading Read() => Read(null);
+
+    internal CpuMsrReading Read(CpuActivityCounters? counters)
     {
         lock (_gate)
         {
@@ -40,7 +42,7 @@ public sealed class CpuMsrReader : IDisposable
                     if (_session.Open(module) is string error) return Failed(error);
                     _failure = null;
                 }
-                var result = _session.Sample();
+                var result = _session.Sample(counters);
                 return result.Status == "unavailable" ? Failed(result.Status) : result;
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException
@@ -159,7 +161,7 @@ public sealed class CpuMsrReader : IDisposable
             return hr < 0 ? ErrorStatus(hr) : null;
         }
 
-        internal CpuMsrReading Sample()
+        internal CpuMsrReading Sample(CpuActivityCounters? counters)
         {
             var turbo = ReadRegister(0x1AD);
             var vr = ReadRegister(0x601);
@@ -178,8 +180,10 @@ public sealed class CpuMsrReader : IDisposable
                 after = GetCurrentProcessorNumber();
             }
             var energy = ReadRegister(0x611);
-            return _decoder.Decode(turbo, vr, limits, units, ia, ring, energy, Stopwatch.GetTimestamp(),
+            var result = _decoder.Decode(turbo, vr, limits, units, ia, ring, energy, Stopwatch.GetTimestamp(),
                 coreTherm, before, after, _hasCoreLimits);
+            return counters == null || result.Status == "unavailable"
+                ? result : result with { Activity = counters.Sample(ReadRegister) };
         }
 
         [DllImport("kernel32.dll", ExactSpelling = true)]

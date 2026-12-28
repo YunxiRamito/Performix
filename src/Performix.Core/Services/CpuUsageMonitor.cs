@@ -33,13 +33,15 @@ public static class CpuUsageMonitor
 
     private static readonly object SyncLock = new();
 
-    private static readonly int ProcessorCount = Math.Max(1, Environment.ProcessorCount);
+    // SystemProcessorPerformanceInformation returns system-wide rows. The CLR
+    // worker count can be lower under affinity, job limits or DOTNET_PROCESSOR_COUNT.
+    private static readonly int ProcessorCount = SystemProcessorCount();
     private static readonly int PerfInfoStructSize = Marshal.SizeOf<SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION>();
     private static readonly int PerfInfoBufferSize = PerfInfoStructSize * ProcessorCount;
     private static readonly IntPtr PerfInfoBuffer = Marshal.AllocHGlobal(PerfInfoBufferSize);
 
-    private static readonly SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION[] _lastCoreTimes = new SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION[ProcessorCount];
-    private static readonly SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION[] _currentCoreTimes = new SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION[ProcessorCount];
+    private static SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION[] _lastCoreTimes = new SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION[ProcessorCount];
+    private static SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION[] _currentCoreTimes = new SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION[ProcessorCount];
     private static readonly bool[] _detectedECoreMap = BuildECoreMap(ProcessorCount);
 
     private static long _lastIdleTime;
@@ -68,6 +70,19 @@ public static class CpuUsageMonitor
     private static int? _customProcessorCount;
 
     private static int EffectiveProcessorCount => _customProcessorCount ?? _customECoreMap?.Length ?? ProcessorCount;
+
+    private static int SystemProcessorCount()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            uint count = GetActiveProcessorCount(ushort.MaxValue);
+            if (count > 0) return checked((int)count);
+        }
+        return Math.Max(1, Environment.ProcessorCount);
+    }
+
+    [DllImport("kernel32.dll", ExactSpelling = true)]
+    private static extern uint GetActiveProcessorCount(ushort group);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool GetSystemTimes(out long lpIdleTime, out long lpKernelTime, out long lpUserTime);
@@ -521,7 +536,17 @@ public static class CpuUsageMonitor
         _lastUserTime = 0;
         _lastSampleTimestamp = 0;
         _lastValidSampleTimestamp = 0;
-        Array.Clear(_lastCoreTimes, 0, _lastCoreTimes.Length);
-        Array.Clear(_currentCoreTimes, 0, _currentCoreTimes.Length);
+        // Synthetic topologies do not depend on the machine running the tests.
+        int capacity = Math.Max(ProcessorCount, EffectiveProcessorCount);
+        if (capacity != _lastCoreTimes.Length)
+        {
+            _lastCoreTimes = new SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION[capacity];
+            _currentCoreTimes = new SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION[capacity];
+        }
+        else
+        {
+            Array.Clear(_lastCoreTimes);
+            Array.Clear(_currentCoreTimes);
+        }
     }
 }

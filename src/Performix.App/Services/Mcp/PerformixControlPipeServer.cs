@@ -187,7 +187,7 @@ internal sealed class PerformixControlPipeServer : IDisposable
             {
                 string modeName = McpSafetyGuard.PowerModeToName(m);
                 string key = modeName.ToLowerInvariant();
-                CpuScheduling.CpuScheduleConfig cpuSched = vm.CpuScheduleForMode(m);
+                var cpuSched = vm.CpuScheduleForEdit(m);
                 FanCurveProfile fan = vm.LoadFanProfile(m);
                 ModeTuningConfig tuning = GetModeTuning(snapshot.Tuning, m);
 
@@ -195,7 +195,9 @@ internal sealed class PerformixControlPipeServer : IDisposable
                 {
                     code = m,
                     name = modeName,
-                    cpu_schedule = FormatCpuSchedule(cpuSched),
+                    cpu_schedule = cpuSched is null
+                        ? new { available = false, reason = MainViewModel.CpuScheduleReadError }
+                        : FormatCpuSchedule(cpuSched),
                     fan = FormatFanProfile(fan),
                     gpu_clock_offset = new
                     {
@@ -312,26 +314,29 @@ internal sealed class PerformixControlPipeServer : IDisposable
         bool? applyNowParam = GetOptionalBool(args, "apply_now");
         bool dryRun = GetOptionalBool(args, "dry_run") ?? false;
 
-        object payload = await RunOnUiAsync(shell.DispatcherQueue, async () =>
+        return await RunOnUiAsync(shell.DispatcherQueue, async () =>
         {
             MainViewModel vm = shell.ViewModel;
-            CpuScheduling.CpuScheduleConfig before = vm.CpuScheduleForMode(targetMode);
+            bool shouldApply = applyNowParam ?? (targetMode == vm.ActivePowerMode);
+            var before = vm.CpuScheduleForEdit(targetMode, applyNow: shouldApply);
+            if (before is null)
+                return Fail(id, MainViewModel.CpuScheduleReadError, "CPU_SETTINGS_UNAVAILABLE");
             var adjustments = new List<string>();
 
-            CpuScheduling.CpuScheduleValues mergedAc = hasAc ? MergeCpuScheduleValues(before.Ac, acObj) : before.Ac;
-            CpuScheduling.CpuScheduleValues mergedDc = hasDc ? MergeCpuScheduleValues(before.Dc, dcObj) : before.Dc;
-
-            var (sanitizedAc, acAdj) = McpSafetyGuard.SanitizeCpuSchedule(mergedAc, "ac");
-            var (sanitizedDc, dcAdj) = McpSafetyGuard.SanitizeCpuSchedule(mergedDc, "dc");
-            adjustments.AddRange(acAdj);
-            adjustments.AddRange(dcAdj);
-
-            var next = new CpuScheduling.CpuScheduleConfig { Ac = sanitizedAc, Dc = sanitizedDc };
-            bool shouldApply = applyNowParam ?? (targetMode == vm.ActivePowerMode);
-
+            CpuScheduling.CpuScheduleValues Edit(CpuScheduling.CpuScheduleValues current, JsonElement patch, string side)
+            {
+                var (values, changes) = McpSafetyGuard.SanitizeCpuSchedule(MergeCpuScheduleValues(current, patch), side);
+                adjustments.AddRange(changes);
+                return values;
+            }
+            var next = new CpuScheduling.CpuScheduleConfig
+            {
+                Ac = hasAc ? Edit(before.Ac, acObj, "ac") : before.Ac,
+                Dc = hasDc ? Edit(before.Dc, dcObj, "dc") : before.Dc
+            };
             if (dryRun)
             {
-                return (object)new
+                return Success(id, new
                 {
                     dry_run = true,
                     mode = canonicalName.ToLowerInvariant(),
@@ -339,35 +344,24 @@ internal sealed class PerformixControlPipeServer : IDisposable
                     before = FormatCpuSchedule(before),
                     after = FormatCpuSchedule(next),
                     safety_adjustments = adjustments
-                };
+                });
             }
 
             Audit($"set_cpu_schedule mode={canonicalName} apply_now={shouldApply} adjustments={adjustments.Count}");
-            vm.SaveCpuScheduleForMode(targetMode, next);
-
-            bool applied = false;
-            string applyStatus = "Saved without applying to active Windows power scheme.";
-            if (shouldApply)
-            {
-                var result = await vm.ApplyCpuScheduleForModeAsync(targetMode);
-                applied = result.Success;
-                applyStatus = result.Status;
-            }
-
-            return (object)new
+            var result = await vm.SaveCpuScheduleEditAsync(targetMode, next, shouldApply, hasAc, hasDc);
+            if (!result.Success) return Fail(id, result.Status, "CPU_SETTINGS_FAILED");
+            return Success(id, new
             {
                 dry_run = false,
                 mode = canonicalName.ToLowerInvariant(),
                 saved = true,
-                applied,
-                apply_status = applyStatus,
+                applied = shouldApply,
+                apply_status = result.Status,
                 before = FormatCpuSchedule(before),
-                after = FormatCpuSchedule(vm.CpuScheduleForMode(targetMode)),
+                after = FormatCpuSchedule(next),
                 safety_adjustments = adjustments
-            };
+            });
         }).ConfigureAwait(false);
-
-        return Success(id, payload);
     }
 
     private async Task<McpBridgeResponse> HandleResetCpuScheduleAsync(string id, ShellWindow shell, JsonElement? args)
@@ -397,7 +391,7 @@ internal sealed class PerformixControlPipeServer : IDisposable
                 dry_run = false,
                 reset = result.Success,
                 status = result.Status,
-                cleared_modes = savedModes
+                cleared_modes = result.Success ? savedModes : Array.Empty<string>()
             };
         }).ConfigureAwait(false);
 

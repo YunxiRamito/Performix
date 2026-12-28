@@ -98,187 +98,264 @@ public static class CpuScheduling
 
     private static readonly Guid SubProcessorGuidValue = Guid.Parse(SubProcessorGuid);
 
-    /// <summary>Builds the powercfg calls for one AC/DC side (pure; unit-testable).</summary>
+    private static IEnumerable<(CpuPowerSetting Setting, int Value)> Settings(CpuScheduleValues values)
+    {
+        yield return (MaxProcessorState, values.MaxProcessorState);
+        yield return (BoostMode, values.BoostMode);
+        yield return (Epp, values.Epp);
+        yield return (CoreParkingMin, values.CoreParkingMin);
+        yield return (CoreParkingMax, values.CoreParkingMax);
+        yield return (MaxProcessorFrequency, values.MaxFrequencyMhz);
+    }
+
+    private static string[] WriteArguments(string scheme, bool ac, CpuPowerSetting setting, int value) =>
+        [ac ? "/setacvalueindex" : "/setdcvalueindex", scheme, "SUB_PROCESSOR",
+            setting.Guid.ToString(), value.ToString(System.Globalization.CultureInfo.InvariantCulture)];
+
+    /// <summary>Builds the powercfg calls for one side on a scheme supporting all six settings.</summary>
     public static IEnumerable<string[]> BuildApplyArguments(CpuScheduleValues values, bool ac)
     {
-        var v = values.Clamp();
-        string mode = ac ? "/setacvalueindex" : "/setdcvalueindex";
-        yield return [mode, "SCHEME_CURRENT", "SUB_PROCESSOR", MaxProcessorState.Guid.ToString(), v.MaxProcessorState.ToString()];
-        yield return [mode, "SCHEME_CURRENT", "SUB_PROCESSOR", BoostMode.Guid.ToString(), v.BoostMode.ToString()];
-        yield return [mode, "SCHEME_CURRENT", "SUB_PROCESSOR", Epp.Guid.ToString(), v.Epp.ToString()];
-        yield return [mode, "SCHEME_CURRENT", "SUB_PROCESSOR", CoreParkingMin.Guid.ToString(), v.CoreParkingMin.ToString()];
-        yield return [mode, "SCHEME_CURRENT", "SUB_PROCESSOR", CoreParkingMax.Guid.ToString(), v.CoreParkingMax.ToString()];
-        if (v.MaxFrequencyMhz > 0)
-            yield return [mode, "SCHEME_CURRENT", "SUB_PROCESSOR", MaxProcessorFrequency.Guid.ToString(), v.MaxFrequencyMhz.ToString()];
+        foreach (var (setting, value) in Settings(values.Clamp()))
+            yield return WriteArguments("SCHEME_CURRENT", ac, setting, value);
         yield return ["/setactive", "SCHEME_CURRENT"];
     }
 
-    public static bool TryApply(CpuScheduleConfig config, out string status)
+    private static readonly object ApplyGate = new();
+
+    public static bool TryApply(CpuScheduleConfig config, out string status) =>
+        TryApply(config, true, true, out status);
+
+    /// <summary>Manual edits own only the requested side. A mode switch owns both.</summary>
+    public static bool TryApply(CpuScheduleConfig config, bool applyAc, bool applyDc, out string status)
     {
-        if (config is null)
+        lock (ApplyGate)
+            return TryApply(config, new WindowsScheme(), out status, applyAc, applyDc);
+    }
+
+    private readonly record struct Change(bool Ac, CpuPowerSetting Setting, uint Before, uint After);
+
+    internal static bool TryApply(CpuScheduleConfig config, IPowerScheme power, out string status,
+        bool applyAc = true, bool applyDc = true)
+    {
+        if (config is null || (!applyAc && !applyDc))
         {
-            status = "CPU scheduling config is null.";
+            status = "Select a CPU schedule and power source.";
             return false;
         }
 
-        if (TryApplyWithPowerApi(config))
-        {
-            status = "CPU scheduling applied.";
-            return true;
-        }
-
+        var written = new List<Change>(12);
+        Guid scheme = default;
+        bool activated = false, verified = false;
+        status = "Could not read the active CPU power settings.";
         try
         {
-            foreach (bool ac in new[] { true, false })
+            var ac = config.For(true);
+            var dc = config.For(false);
+            // Probe both sides before touching either. An absent PROCFREQMAX can
+            // only satisfy an uncapped request. Access denied is never absence.
+            if (power.Active() is not Guid active) return false;
+            scheme = active;
+            if (!TryReadSide(power, scheme, true, out var oldAc, out bool acFrequency) ||
+                !TryReadSide(power, scheme, false, out var oldDc, out bool dcFrequency))
+                return false;
+            if ((applyAc && !acFrequency && ac.MaxFrequencyMhz != 0) ||
+                (applyDc && !dcFrequency && dc.MaxFrequencyMhz != 0))
             {
-                foreach (string[] args in BuildApplyArguments(config.For(ac), ac))
+                status = "PROCFREQMAX is unavailable on this power scheme.";
+                return false;
+            }
+
+            if ((applyAc && !TryWriteSide(power, scheme, true, oldAc, ac, written, out status)) ||
+                (applyDc && !TryWriteSide(power, scheme, false, oldDc, dc, written, out status)))
+                return false;
+
+            // Pin fallback calls to the same plan and activate only once, after both sides.
+            if (power.Active() != scheme)
+            {
+                status = "The active power scheme changed during CPU scheduling.";
+                return false;
+            }
+            if (written.Count > 0)
+            {
+                activated = power.Activate(scheme) ||
+                    (power.Active() == scheme && power.Run(["/setactive", scheme.ToString()], out status));
+                if (!activated)
                 {
-                    if (!RunPowerCfg(args, out string error))
-                    {
-                        status = $"powercfg 失败（{string.Join(' ', args)}）：{error}";
-                        return false;
-                    }
+                    if (string.IsNullOrWhiteSpace(status)) status = "Could not activate the CPU power scheme.";
+                    return false;
                 }
             }
+
+            if ((applyAc && (!TryReadSide(power, scheme, true, out var actualAc, out bool hasAcFrequency) ||
+                            actualAc != ac || hasAcFrequency != acFrequency)) ||
+                (applyDc && (!TryReadSide(power, scheme, false, out var actualDc, out bool hasDcFrequency) ||
+                            actualDc != dc || hasDcFrequency != dcFrequency)) || power.Active() != scheme)
+            {
+                status = "Windows CPU settings did not match the requested AC/DC schedule.";
+                return false;
+            }
+            verified = true;
             status = "CPU scheduling applied.";
             return true;
         }
         catch (Exception ex)
         {
-            status = $"powercfg 调用失败：{ex.Message}";
+            status = $"CPU scheduling failed: {ex.Message}";
             return false;
+        }
+        finally
+        {
+            if (!verified && written.Count > 0 && !TryRestore(power, scheme, written, activated))
+                status += " Some previous CPU settings could not be restored.";
         }
     }
 
     public static bool TryReadCurrent(out CpuScheduleValues ac, out CpuScheduleValues dc)
     {
-        ac = CpuScheduleValues.Default(100, 1, 0);
-        dc = CpuScheduleValues.Default(100, 1, 0);
-
-        IntPtr schemePtr = IntPtr.Zero;
+        ac = dc = CpuScheduleValues.Default(100, 1, 0);
         try
         {
-            if (PowerGetActiveScheme(IntPtr.Zero, out schemePtr) != 0 || schemePtr == IntPtr.Zero)
-                return false;
-
-            Guid schemeGuid = Marshal.PtrToStructure<Guid>(schemePtr);
-            Guid subGroupGuid = SubProcessorGuidValue;
-
-            if (!TryReadSide(ref schemeGuid, ref subGroupGuid, ac: true, out ac))
-                return false;
-            if (!TryReadSide(ref schemeGuid, ref subGroupGuid, ac: false, out dc))
-                return false;
-
-            return true;
+            var power = new WindowsScheme();
+            return power.Active() is Guid scheme &&
+                TryReadSide(power, scheme, true, out ac, out _) &&
+                TryReadSide(power, scheme, false, out dc, out _) &&
+                power.Active() == scheme;
         }
         catch
         {
             return false;
         }
-        finally
-        {
-            if (schemePtr != IntPtr.Zero)
-                LocalFree(schemePtr);
-        }
     }
 
-    private static bool TryApplyWithPowerApi(CpuScheduleConfig config)
+    private static bool TryWriteSide(IPowerScheme power, Guid scheme, bool ac, CpuScheduleValues before,
+        CpuScheduleValues values, List<Change> written, out string status)
     {
-        IntPtr schemePtr = IntPtr.Zero;
-        try
+        foreach (var (old, next) in Settings(before).Zip(Settings(values)))
         {
-            if (PowerGetActiveScheme(IntPtr.Zero, out schemePtr) != 0 || schemePtr == IntPtr.Zero)
+            if (old.Value == next.Value) continue;
+            var change = new Change(ac, next.Setting, (uint)old.Value, (uint)next.Value);
+            if (!TryReplace(power, scheme, change, out string error))
+            {
+                status = $"{(ac ? "AC" : "DC")} {next.Setting.Key}: {error}";
                 return false;
-
-            Guid schemeGuid = Marshal.PtrToStructure<Guid>(schemePtr);
-            Guid subGroupGuid = SubProcessorGuidValue;
-
-            if (!TryWriteSide(ref schemeGuid, ref subGroupGuid, config.For(true), ac: true))
-                return false;
-            if (!TryWriteSide(ref schemeGuid, ref subGroupGuid, config.For(false), ac: false))
-                return false;
-
-            return PowerSetActiveScheme(IntPtr.Zero, ref schemeGuid) == 0;
+            }
+            written.Add(change);
         }
-        catch
-        {
-            return false;
-        }
-        finally
-        {
-            if (schemePtr != IntPtr.Zero)
-                LocalFree(schemePtr);
-        }
-    }
-
-    private static bool TryWriteSide(ref Guid schemeGuid, ref Guid subGroupGuid, CpuScheduleValues values, bool ac)
-    {
-        if (!WritePowerValue(ref schemeGuid, ref subGroupGuid, MaxProcessorState, values.MaxProcessorState, ac)
-            || !WritePowerValue(ref schemeGuid, ref subGroupGuid, BoostMode, values.BoostMode, ac)
-            || !WritePowerValue(ref schemeGuid, ref subGroupGuid, Epp, values.Epp, ac)
-            || !WritePowerValue(ref schemeGuid, ref subGroupGuid, CoreParkingMin, values.CoreParkingMin, ac)
-            || !WritePowerValue(ref schemeGuid, ref subGroupGuid, CoreParkingMax, values.CoreParkingMax, ac))
-        {
-            return false;
-        }
-
-        // PROCFREQMAX is absent on some Windows power schemes; 0 means unlimited/default,
-        // so treat a missing setting as best-effort when no frequency cap is requested.
-        if (!WritePowerValue(ref schemeGuid, ref subGroupGuid, MaxProcessorFrequency, values.MaxFrequencyMhz, ac)
-            && values.MaxFrequencyMhz > 0)
-        {
-            return false;
-        }
-
+        status = string.Empty;
         return true;
     }
 
-    private static bool WritePowerValue(
-        ref Guid schemeGuid, ref Guid subGroupGuid, CpuPowerSetting setting, int value, bool ac)
+    private static bool TryReplace(IPowerScheme power, Guid scheme, Change entry, out string error)
     {
-        Guid settingGuid = setting.Guid;
-        uint clamped = (uint)Math.Clamp(value, setting.Minimum, setting.Maximum);
-        uint rc = ac
-            ? PowerWriteACValueIndex(IntPtr.Zero, ref schemeGuid, ref subGroupGuid, ref settingGuid, clamped)
-            : PowerWriteDCValueIndex(IntPtr.Zero, ref schemeGuid, ref subGroupGuid, ref settingGuid, clamped);
-        return rc == 0;
+        bool Unchanged() => power.Read(scheme, entry.Ac, entry.Setting, out uint value) == 0 &&
+            value == entry.Before;
+
+        error = "The power setting changed or became unavailable.";
+        if (!Unchanged()) return false;
+        if (power.Write(scheme, entry.Ac, entry.Setting, entry.After)) return true;
+        // The setting might have changed during the failed native write.
+        return Unchanged() && power.Run(
+            WriteArguments(scheme.ToString(), entry.Ac, entry.Setting, (int)entry.After), out error);
     }
 
-    private static bool TryReadSide(ref Guid schemeGuid, ref Guid subGroupGuid, bool ac, out CpuScheduleValues values)
+    private static bool TryRestore(IPowerScheme power, Guid scheme, List<Change> written, bool activated)
+    {
+        bool restored = true, changed = false;
+        for (int i = written.Count - 1; i >= 0; i--)
+        {
+            var entry = written[i];
+            try
+            {
+                // Never restore an entire plan or replace an intervening edit.
+                if (power.Read(scheme, entry.Ac, entry.Setting, out uint value) != 0) { restored = false; continue; }
+                if (value == entry.Before) continue;
+                var reverse = entry with { Before = entry.After, After = entry.Before };
+                if (value != entry.After || !TryReplace(power, scheme, reverse, out _))
+                {
+                    restored = false;
+                    continue;
+                }
+                changed = true;
+                if (power.Read(scheme, entry.Ac, entry.Setting, out value) != 0 || value != entry.Before)
+                    restored = false;
+            }
+            catch (Exception) { restored = false; }
+        }
+        if (!activated || !changed) return restored;
+        try { return (power.Active() != scheme || power.Activate(scheme)) && restored; }
+        catch (Exception) { return false; }
+    }
+
+    private static bool TryReadSide(IPowerScheme power, Guid scheme, bool ac, out CpuScheduleValues values,
+        out bool hasFrequency)
     {
         values = CpuScheduleValues.Default(100, 1, 0);
-        if (!ReadPowerValue(ref schemeGuid, ref subGroupGuid, MaxProcessorState, ac, out int maxState)
-            || !ReadPowerValue(ref schemeGuid, ref subGroupGuid, BoostMode, ac, out int boost)
-            || !ReadPowerValue(ref schemeGuid, ref subGroupGuid, Epp, ac, out int epp)
-            || !ReadPowerValue(ref schemeGuid, ref subGroupGuid, CoreParkingMin, ac, out int minCores)
-            || !ReadPowerValue(ref schemeGuid, ref subGroupGuid, CoreParkingMax, ac, out int maxCores))
+        hasFrequency = false;
+        bool Read(CpuPowerSetting setting, out int value)
         {
-            return false;
+            uint rc = power.Read(scheme, ac, setting, out uint raw);
+            value = (int)raw;
+            return rc == 0 && raw <= setting.Maximum;
         }
 
-        if (!ReadPowerValue(ref schemeGuid, ref subGroupGuid, MaxProcessorFrequency, ac, out int maxFreq))
-            maxFreq = 0;
+        if (!Read(MaxProcessorState, out int maxState) || !Read(BoostMode, out int boost) ||
+            !Read(Epp, out int epp) || !Read(CoreParkingMin, out int minCores) ||
+            !Read(CoreParkingMax, out int maxCores))
+            return false;
 
-        values = new CpuScheduleValues(maxState, boost, epp, minCores, maxCores, maxFreq).Clamp();
+        uint result = power.Read(scheme, ac, MaxProcessorFrequency, out uint frequency);
+        hasFrequency = result == 0;
+        // ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, ERROR_NOT_SUPPORTED, ERROR_NOT_FOUND.
+        if (result is 2 or 3 or 50 or 1168) frequency = 0;
+        else if (!hasFrequency || frequency > MaxProcessorFrequency.Maximum) return false;
+
+        values = new(maxState, boost, epp, minCores, maxCores, (int)frequency);
         return true;
     }
 
-    private static bool ReadPowerValue(
-        ref Guid schemeGuid, ref Guid subGroupGuid, CpuPowerSetting setting, bool ac, out int value)
+    internal interface IPowerScheme
     {
-        Guid settingGuid = setting.Guid;
-        uint raw;
-        uint rc = ac
-            ? PowerReadACValueIndex(IntPtr.Zero, ref schemeGuid, ref subGroupGuid, ref settingGuid, out raw)
-            : PowerReadDCValueIndex(IntPtr.Zero, ref schemeGuid, ref subGroupGuid, ref settingGuid, out raw);
-        if (rc != 0)
+        Guid? Active();
+        uint Read(Guid scheme, bool ac, CpuPowerSetting setting, out uint value);
+        bool Write(Guid scheme, bool ac, CpuPowerSetting setting, uint value);
+        bool Activate(Guid scheme);
+        bool Run(string[] arguments, out string error);
+    }
+
+    private sealed class WindowsScheme : IPowerScheme
+    {
+        public Guid? Active()
         {
-            value = 0;
-            return false;
+            IntPtr pointer = IntPtr.Zero;
+            try
+            {
+                return PowerGetActiveScheme(IntPtr.Zero, out pointer) == 0 && pointer != IntPtr.Zero
+                    ? Marshal.PtrToStructure<Guid>(pointer) : null;
+            }
+            finally
+            {
+                if (pointer != IntPtr.Zero) LocalFree(pointer);
+            }
         }
 
-        value = (int)Math.Clamp(raw, (uint)setting.Minimum, (uint)setting.Maximum);
-        return true;
+        public uint Read(Guid scheme, bool ac, CpuPowerSetting setting, out uint value)
+        {
+            Guid group = SubProcessorGuidValue, key = setting.Guid;
+            return ac
+                ? PowerReadACValueIndex(IntPtr.Zero, ref scheme, ref group, ref key, out value)
+                : PowerReadDCValueIndex(IntPtr.Zero, ref scheme, ref group, ref key, out value);
+        }
+
+        public bool Write(Guid scheme, bool ac, CpuPowerSetting setting, uint value)
+        {
+            Guid group = SubProcessorGuidValue, key = setting.Guid;
+            return (ac
+                ? PowerWriteACValueIndex(IntPtr.Zero, ref scheme, ref group, ref key, value)
+                : PowerWriteDCValueIndex(IntPtr.Zero, ref scheme, ref group, ref key, value)) == 0;
+        }
+
+        public bool Activate(Guid scheme) => PowerSetActiveScheme(IntPtr.Zero, ref scheme) == 0;
+        public bool Run(string[] arguments, out string error) => RunPowerCfg(arguments, out error);
     }
 
     [DllImport("powrprof.dll")]

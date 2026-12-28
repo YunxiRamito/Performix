@@ -179,7 +179,10 @@ public sealed partial class CpuDiagnosticsPanel : UserControl
     private static string Watts(double? value) =>
         value is double n && double.IsFinite(n) ? $"{n:0.0} W" : Loc.T("Unknown");
 
-    private static string Detected(bool value) => value ? Loc.T("Detected") : Loc.T("Not detected");
+    private static string Detected(bool? value) => value switch
+    {
+        true => Loc.T("Detected"), false => Loc.T("Not detected"), null => Loc.T("Unknown")
+    };
     private static string Flag(bool? value) => value switch
     {
         true => Loc.T("Active"),
@@ -226,8 +229,12 @@ public sealed partial class CpuDiagnosticsPanel : UserControl
         var msr = sample.Msr;
         ModelText.Text = string.IsNullOrWhiteSpace(os.Model) ? Loc.T("CPU") : os.Model;
         var osLines = new List<string> { Format("Windows utility · {0}", Number(os.UtilityPercent, "%")) };
-        if (os.C0Percent is not null) osLines.Add(Format("C0 residency · {0}", Number(os.C0Percent, "%")));
-        if (os.EffectiveMhz is not null) osLines.Add(Format("Effective clock · {0}", Number(os.EffectiveMhz, " MHz")));
+        if (msr.Activity is { } clocks)
+            osLines.Add(Format("Busy clock (APERF/MPERF) · {0}", Number(clocks.BusyMhz, " MHz")));
+        if ((msr.Activity?.EffectiveMhz ?? os.EffectiveMhz) is double effective)
+            osLines.Add(Format("Effective clock · {0}", Number(effective, " MHz")));
+        if ((msr.Activity?.C0Percent ?? os.C0Percent) is double c0)
+            osLines.Add(Format("C0 residency · {0}", Number(c0, "%")));
         if (os.MemoryTotalGiB is int gib) osLines.Add(Format("Installed memory · {0} GiB", gib));
         if (os.MemoryModules is int modules) osLines.Add(Format("Memory modules · {0}", modules));
         OsText.Text = string.Join(Environment.NewLine, osLines);
@@ -281,7 +288,7 @@ public sealed partial class CpuDiagnosticsPanel : UserControl
         if (sample.Xtu.RestrictedThisBoot == true)
             voltage.Add(Loc.T("XTU reported a VBS compatibility restriction on this boot."));
         VoltageText.Text = string.Join(Environment.NewLine, voltage);
-        string task = !t.TaskFound ? Loc.T("Not detected") : t.TaskEnabled switch
+        string task = t.TaskFound != true ? Detected(t.TaskFound) : t.TaskEnabled switch
         {
             true => Loc.T("Enabled"), false => Loc.T("Disabled"), null => Loc.T("Unknown")
         };

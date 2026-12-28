@@ -114,7 +114,7 @@ public static class McpToolCatalog
 
         new McpToolDefinition(
             Name: PerformixMcpProtocol.Methods.ResetCpuSchedule,
-            Description: "Reset saved CPU scheduling profiles back to Performix defaults (or captured baseline) across modes.",
+            Description: "Clear saved CPU schedules for all modes and restore captured Windows settings. Keep current values where the baseline is missing.",
             InputSchema: ObjectSchema(new JsonObject
             {
                 ["dry_run"] = BoolSchema("Preview the reset without modifying saved config or applying to Windows.", defaultValue: false)

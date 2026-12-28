@@ -1,7 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
-using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using PreySense.Core.Configuration;
 using PreySense.Mode;
@@ -80,32 +78,65 @@ public partial class MainViewModel
             CpuBoostMode = clamped;
     }
 
-    /// <summary>Saved CPU scheduling profile for a mode (falls back to the mode defaults).</summary>
-    internal CpuScheduling.CpuScheduleConfig CpuScheduleForMode(byte mode)
+    internal const string CpuScheduleReadError = "Could not read the active CPU power settings.";
+
+    private static CpuScheduling.CpuScheduleConfig? WindowsSchedule() =>
+        CpuScheduling.TryReadCurrent(out var ac, out var dc)
+            ? new CpuScheduling.CpuScheduleConfig { Ac = ac, Dc = dc } : null;
+
+    // A template is useful for previewing an inactive mode. When editing the
+    // active scheme, preserve the actual values for any controls not shown.
+    internal static CpuScheduling.CpuScheduleConfig? ResolveCpuSchedule(TuningConfig tuning,
+        byte mode, byte active, Func<CpuScheduling.CpuScheduleConfig?> readCurrent, bool applyNow = false)
     {
-        var tuning = ReadCpuScheduleTuning();
-        return tuning.CpuSchedules.TryGetValue(ModeName(mode), out var saved) && saved is not null
-            ? new CpuScheduling.CpuScheduleConfig { Ac = saved.Ac, Dc = saved.Dc }
-            : CpuScheduling.CpuScheduleConfig.DefaultForMode(mode);
+        if (tuning.CpuSchedules.TryGetValue(ModeName(mode), out var saved) && saved is not null)
+            return new CpuScheduling.CpuScheduleConfig { Ac = saved.Ac, Dc = saved.Dc };
+        return mode == active || applyNow ? readCurrent() : CpuScheduling.CpuScheduleConfig.DefaultForMode(mode);
     }
 
-    internal void SaveCpuScheduleForMode(byte mode, CpuScheduling.CpuScheduleConfig schedule)
+    internal CpuScheduling.CpuScheduleConfig? CpuScheduleForEdit(byte mode, bool applyNow = false) =>
+        ResolveCpuSchedule(ReadCpuScheduleTuning(), mode, ActivePowerMode, WindowsSchedule, applyNow);
+
+    private bool TryCaptureCpuBaseline(out CpuScheduling.CpuScheduleConfig? baseline)
     {
         var tuning = ReadCpuScheduleTuning();
-        CpuScheduling.CpuScheduleValues baseAc = default!;
-        CpuScheduling.CpuScheduleValues baseDc = default!;
-        bool capturedBaseline = (tuning.CpuScheduleBaselineAc is null || tuning.CpuScheduleBaselineDc is null)
-            && CpuScheduling.TryReadCurrent(out baseAc, out baseDc);
+        baseline = null;
+        if (tuning.CpuScheduleBaselineAc is { Count: > 0 } && tuning.CpuScheduleBaselineDc is { Count: > 0 })
+            return true;
+        baseline = WindowsSchedule();
+        return baseline != null;
+    }
 
+    internal async Task<(bool Success, string Status)> SaveCpuScheduleEditAsync(byte mode,
+        CpuScheduling.CpuScheduleConfig schedule, bool applyNow, bool editAc, bool editDc)
+    {
+        if (!TryCaptureCpuBaseline(out var baseline)) return (false, CpuScheduleReadError);
+        string status = "Saved without applying to active Windows power scheme.";
+        if (applyNow)
+        {
+            var result = await Task.Run(() => ApplyCpuScheduleConfig(schedule, $"mode {ModeName(mode)}", editAc, editDc));
+            if (!result.Success) return result;
+            status = result.Status;
+        }
+        // Never persist a rejected edit for replay on the next mode switch.
+        PersistCpuSchedule(mode, schedule, baseline);
+        return (true, status);
+    }
+
+    private void PersistCpuSchedule(byte mode, CpuScheduling.CpuScheduleConfig schedule,
+        CpuScheduling.CpuScheduleConfig? baseline)
+    {
         int boost = Math.Clamp(schedule.Ac.BoostMode, 0, 6);
         var toSave = new CpuScheduling.CpuScheduleConfig { Ac = schedule.Ac, Dc = schedule.Dc };
 
         TuningStore.Update(cfg =>
         {
-            if (capturedBaseline)
+            if (baseline != null)
             {
-                cfg.Tuning.CpuScheduleBaselineAc ??= ToBaselineDictionary(baseAc);
-                cfg.Tuning.CpuScheduleBaselineDc ??= ToBaselineDictionary(baseDc);
+                if (cfg.Tuning.CpuScheduleBaselineAc is not { Count: > 0 })
+                    cfg.Tuning.CpuScheduleBaselineAc = ToBaselineDictionary(baseline.Ac);
+                if (cfg.Tuning.CpuScheduleBaselineDc is not { Count: > 0 })
+                    cfg.Tuning.CpuScheduleBaselineDc = ToBaselineDictionary(baseline.Dc);
             }
             cfg.Tuning.CpuSchedules[ModeName(mode)] = toSave;
             var profile = ModeTuningFor(cfg.Tuning, mode);
@@ -118,16 +149,10 @@ public partial class MainViewModel
         if (ActivePowerMode == mode) SetCpuBoostModeThreadSafe(boost);
     }
 
-    /// <summary>
-    /// Applies the mode's AC/DC SUB_PROCESSOR values to the current scheme. Only value indices of the
-    /// active scheme change — the scheme itself is never created, deleted or replaced.
-    /// </summary>
-    internal Task<(bool Success, string Status)> ApplyCpuScheduleForModeAsync(byte mode) =>
-        ApplyCpuScheduleConfigAsync(CpuScheduleForMode(mode), $"mode {ModeName(mode)}");
-
-    private (bool Success, string Status) ApplyCpuScheduleConfig(CpuScheduling.CpuScheduleConfig schedule, string label)
+    private (bool Success, string Status) ApplyCpuScheduleConfig(CpuScheduling.CpuScheduleConfig schedule,
+        string label, bool applyAc = true, bool applyDc = true)
     {
-        bool ok = CpuScheduling.TryApply(schedule, out string status);
+        bool ok = CpuScheduling.TryApply(schedule, applyAc, applyDc, out string status);
         if (ok) AppLogger.Log($"[CpuSchedule] {label} applied");
         else AppLogger.Error($"[CpuSchedule] {status}");
         return (ok, status);
@@ -136,63 +161,65 @@ public partial class MainViewModel
     private Task<(bool Success, string Status)> ApplyCpuScheduleConfigAsync(CpuScheduling.CpuScheduleConfig schedule, string label) =>
         Task.Run(() => ApplyCpuScheduleConfig(schedule, label));
 
-    private CpuScheduling.CpuScheduleConfig BaselineOrDefaultScheduleForMode(byte mode)
+    // Old profiles can lack one side or individual settings. Leave unrecorded
+    // values alone instead of inventing Windows defaults for this machine.
+    internal static CpuScheduling.CpuScheduleConfig RestoreCpuSchedule(TuningConfig tuning,
+        CpuScheduling.CpuScheduleConfig current) => new()
     {
-        var tuning = ReadCpuScheduleTuning();
-        var modeDefaults = CpuScheduling.CpuScheduleConfig.DefaultForMode(mode);
-        if (tuning.CpuScheduleBaselineAc is { Count: > 0 } acDict && tuning.CpuScheduleBaselineDc is { Count: > 0 } dcDict)
-        {
-            return new CpuScheduling.CpuScheduleConfig
-            {
-                Ac = FromBaselineDictionary(acDict, modeDefaults.Ac),
-                Dc = FromBaselineDictionary(dcDict, modeDefaults.Dc)
-            };
-        }
-        return modeDefaults;
-    }
+        Ac = tuning.CpuScheduleBaselineAc is { Count: > 0 } ac ? FromBaselineDictionary(ac, current.Ac) : current.Ac,
+        Dc = tuning.CpuScheduleBaselineDc is { Count: > 0 } dc ? FromBaselineDictionary(dc, current.Dc) : current.Dc
+    };
 
     internal async Task ApplyCpuSchedulingOrBoostForModeAsync(byte mode)
     {
-        if (HasCpuSchedule(mode))
+        var tuning = ReadCpuScheduleTuning();
+        if (tuning.CpuSchedules.TryGetValue(ModeName(mode), out var schedule) && schedule is not null)
         {
-            var schedule = CpuScheduleForMode(mode);
             SetCpuBoostModeThreadSafe(schedule.Ac.BoostMode);
             var result = await ApplyCpuScheduleConfigAsync(schedule, $"mode {ModeName(mode)}");
             if (!result.Success) DiagnosticMessage = result.Status;
             return;
         }
-        if (HasAnyCpuSchedule())
+        if (_cpuScheduleManagedByApp || tuning.CpuSchedules.Count > 0)
         {
-            var baseline = BaselineOrDefaultScheduleForMode(mode);
+            var current = WindowsSchedule();
+            if (current is null) { DiagnosticMessage = CpuScheduleReadError; return; }
+            var baseline = RestoreCpuSchedule(tuning, current);
             SetCpuBoostModeThreadSafe(baseline.Ac.BoostMode);
             var result = await ApplyCpuScheduleConfigAsync(baseline, $"baseline for {ModeName(mode)}");
             if (!result.Success) DiagnosticMessage = result.Status;
             return;
         }
-        if (!await ApplyCpuBoostForModeAsync(mode))
+        // Legacy boost applies one value to both power sources. After a reset
+        // no profile owns this setting, so keep the restored AC/DC distinction.
+        if (ModeTuningFor(tuning, mode).EffectiveCpuBoostMode.HasValue &&
+            !await ApplyCpuBoostForModeAsync(mode))
             DiagnosticMessage = "Mode selected, but CPU boost failed.";
     }
 
     internal bool ApplyCpuSchedulingOrBoostForMode(byte mode, out string? failure)
     {
         failure = null;
-        if (HasCpuSchedule(mode))
+        var tuning = ReadCpuScheduleTuning();
+        if (tuning.CpuSchedules.TryGetValue(ModeName(mode), out var schedule) && schedule is not null)
         {
-            var schedule = CpuScheduleForMode(mode);
             SetCpuBoostModeThreadSafe(schedule.Ac.BoostMode);
             var result = ApplyCpuScheduleConfig(schedule, $"mode {ModeName(mode)}");
             if (!result.Success) failure = result.Status;
             return result.Success;
         }
-        if (HasAnyCpuSchedule())
+        if (_cpuScheduleManagedByApp || tuning.CpuSchedules.Count > 0)
         {
-            var baseline = BaselineOrDefaultScheduleForMode(mode);
+            var current = WindowsSchedule();
+            if (current is null) { failure = CpuScheduleReadError; return false; }
+            var baseline = RestoreCpuSchedule(tuning, current);
             SetCpuBoostModeThreadSafe(baseline.Ac.BoostMode);
             var result = ApplyCpuScheduleConfig(baseline, $"baseline for {ModeName(mode)}");
             if (!result.Success) failure = result.Status;
             return result.Success;
         }
-        if (!ApplyCpuBoostForMode(mode))
+        if (ModeTuningFor(tuning, mode).EffectiveCpuBoostMode.HasValue &&
+            !ApplyCpuBoostForMode(mode))
         {
             failure = "CPU boost could not be applied by Windows";
             return false;
@@ -200,22 +227,12 @@ public partial class MainViewModel
         return true;
     }
 
-    /// <summary>Restores Windows defaults for the settings this page owns and clears saved schedules.</summary>
+    /// <summary>Restores recorded Windows values and clears saved schedules.</summary>
     internal async Task<(bool Success, string Status)> ResetCpuScheduleToWindowsDefaultsAsync()
     {
-        const int windowsMaxState = 100, windowsBoost = 1, windowsEpp = 0, windowsCores = 100, windowsMaxFreq = 0;
-        var fallbackValues = CpuScheduling.CpuScheduleValues.Default(
-            windowsMaxState, windowsBoost, windowsEpp, windowsCores, windowsCores, windowsMaxFreq);
-        var tuning = ReadCpuScheduleTuning();
-        var defaults = new CpuScheduling.CpuScheduleConfig
-        {
-            Ac = tuning.CpuScheduleBaselineAc is { Count: > 0 } acDict
-                ? FromBaselineDictionary(acDict, fallbackValues)
-                : fallbackValues,
-            Dc = tuning.CpuScheduleBaselineDc is { Count: > 0 } dcDict
-                ? FromBaselineDictionary(dcDict, fallbackValues)
-                : fallbackValues
-        };
+        var current = WindowsSchedule();
+        if (current is null) return (false, CpuScheduleReadError);
+        var defaults = RestoreCpuSchedule(ReadCpuScheduleTuning(), current);
         var result = await Task.Run(() =>
         {
             bool ok = CpuScheduling.TryApply(defaults, out string status);
@@ -241,11 +258,4 @@ public partial class MainViewModel
         }
         return (result.ok, result.status);
     }
-
-    /// <summary>True when the mode has an explicitly saved CPU schedule (switching modes applies it).</summary>
-    private bool HasCpuSchedule(byte mode) =>
-        ReadCpuScheduleTuning().CpuSchedules.ContainsKey(ModeName(mode));
-
-    private bool HasAnyCpuSchedule() =>
-        _cpuScheduleManagedByApp || ReadCpuScheduleTuning().CpuSchedules.Count > 0;
 }

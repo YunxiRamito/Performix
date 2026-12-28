@@ -121,13 +121,14 @@ public sealed class LightingFixAndHotkeyTests
     }
 
     [TestMethod]
-    public void CpuSchedulingBuildApplyArguments_OmitsProcFreqMaxWhenZero()
+    public void CpuSchedulingBuildApplyArguments_ClearsProcFreqMaxWhenZero()
     {
         var uncapped = CpuScheduling.CpuScheduleValues.Default(100, 1, 0, 100, 100, maxFrequencyMhz: 0);
         var args = CpuScheduling.BuildApplyArguments(uncapped, ac: true).ToArray();
 
-        Assert.HasCount(6, args);
-        Assert.IsFalse(args.Any(a => a.Contains(CpuScheduling.MaxProcessorFrequency.Guid.ToString(), StringComparer.OrdinalIgnoreCase)));
+        Assert.HasCount(7, args);
+        CollectionAssert.AreEqual(new[] { "/setacvalueindex", "SCHEME_CURRENT", "SUB_PROCESSOR",
+            CpuScheduling.MaxProcessorFrequency.Guid.ToString(), "0" }, args[^2]);
         CollectionAssert.AreEqual(new[] { "/setactive", "SCHEME_CURRENT" }, args[^1]);
     }
 }

@@ -17,6 +17,30 @@ public class CpuUsageMonitorTests
         (long)(seconds * Stopwatch.Frequency);
 
     [TestMethod]
+    public void SyntheticTopologyCanExceedHostProcessorCount()
+    {
+        const int count = 129;
+        long now = 1;
+        CpuUsageMonitor.ConfigureForTesting(() => now, null, processorCount: count,
+            processorPerformanceProvider: rows =>
+            {
+                for (int i = 0; i < count; i++)
+                {
+                    rows[i].KernelTime = now;
+                    rows[i].IdleTime = i == count - 1 ? 0 : now;
+                }
+                return true;
+            });
+        CpuUsageMonitor.Warmup();
+        now += SecondsToTicks(1);
+        var snapshot = CpuUsageMonitor.GetSnapshot();
+        Assert.IsNotNull(snapshot);
+        Assert.AreEqual(count, snapshot.Value.LogicalProcessorCount);
+        Assert.AreEqual(100, snapshot.Value.MaxCoreUsage);
+        Assert.AreEqual(1, snapshot.Value.TotalUsage);
+    }
+
+    [TestMethod]
     public void FirstSample_WithoutWarmup_ReturnsNullBaseline()
     {
         long mockTime = 1000;

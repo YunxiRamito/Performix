@@ -53,8 +53,11 @@ public sealed record CpuXtuEvidence(bool? RestrictedThisBoot = null, DateTime? L
         bool ambiguous = false;
         while (reader.ReadLine() is { } line)
         {
-            if (line.Length < 25 || !DateTime.TryParseExact(line.AsSpan(0, 24),
-                "yyyy/MM/dd-HH:mm:ss.ffff", CultureInfo.InvariantCulture, DateTimeStyles.None, out var stamp)
+            // XTU trims trailing fractional zeros, sometimes down to whole seconds.
+            // Parse the entire field so a longer or malformed stamp cannot be truncated.
+            int separator = line.IndexOf('|');
+            if (separator is not (19 or >= 21 and <= 27) || !DateTime.TryParseExact(line.AsSpan(0, separator),
+                "yyyy/MM/dd-HH:mm:ss.FFFFFFF", CultureInfo.InvariantCulture, DateTimeStyles.None, out var stamp)
                 || stamp > now) continue;
             if (stamp >= boot && line.Contains("Platform compatibility check failure", StringComparison.Ordinal) &&
                 line.Contains("Virtualization-based security", StringComparison.Ordinal)) limited = true;

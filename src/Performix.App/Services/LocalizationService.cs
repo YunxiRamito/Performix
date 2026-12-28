@@ -316,6 +316,20 @@ namespace PreySense.Frontend.Services
                     ["es-ES"] = "Proceso de ThrottleStop · {0}",
                     ["fr-FR"] = "Processus ThrottleStop · {0}",
                 },
+                ["Could not read the active CPU power settings."] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "无法读取当前电源计划的 CPU 设置。",
+                    ["hi-IN"] = "मौजूदा पावर प्लान की CPU सेटिंग नहीं पढ़ी जा सकी।",
+                    ["es-ES"] = "No se pudo leer la configuración de CPU del plan de energía activo.",
+                    ["fr-FR"] = "Impossible de lire les paramètres du processeur du mode d’alimentation actif.",
+                },
+                ["Busy clock (APERF/MPERF) · {0}"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "忙时频率（APERF/MPERF）· {0}",
+                    ["hi-IN"] = "सक्रिय आवृत्ति (APERF/MPERF) · {0}",
+                    ["es-ES"] = "Frecuencia en actividad (APERF/MPERF) · {0}",
+                    ["fr-FR"] = "Fréquence en activité (APERF/MPERF) · {0}",
+                },
                 ["C0 residency · {0}"] = new(StringComparer.Ordinal)
                 {
                     ["zh-CN"] = "C0 驻留时间占比 · {0}",
@@ -1365,7 +1379,7 @@ namespace PreySense.Frontend.Services
 
             // ── R3: tuning labels / controls that have no UiText row ────────────────
             // (UiText already carries Boost Mode / Fan Policy / Apply to Current Mode /
-            //  Restore Windows Defaults / Open Curve Editor / Power source / GPU Mode with
+            //  Reset CPU schedules / Open Curve Editor / Power source / GPU Mode with
             //  all five languages; the pages had the wrong capitalisation, which is why they
             //  rendered in English. Those call sites were fixed instead of duplicated here.)
             ["Max processor state (%)"] = "最大处理器状态 (%)",

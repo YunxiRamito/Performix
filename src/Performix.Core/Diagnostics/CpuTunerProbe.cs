@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.Management;
@@ -5,17 +6,20 @@ using System.ServiceProcess;
 
 namespace PreySense.Core.Diagnostics;
 
-/// <summary>Observed processes, scheduled startup and saved keys. No hardware readback is implied.</summary>
+/// <summary>
+/// Observed processes, scheduled startup and saved keys. Null means unknown or not
+/// examined, false means a completed check was negative. No hardware readback is implied.
+/// </summary>
 public sealed record CpuTunerStatus
 {
-    public bool ThrottleStopRunning { get; init; }
-    public bool XtuServiceRunning { get; init; }
-    public bool XtuRunning { get; init; }
-    public bool TaskFound { get; init; }
+    public bool? ThrottleStopRunning { get; init; }
+    public bool? XtuServiceRunning { get; init; }
+    public bool? XtuRunning { get; init; }
+    public bool? TaskFound { get; init; }
     public bool? TaskEnabled { get; init; }
-    public bool HasConfig { get; init; }
-    public bool HasVoltageSettings { get; init; }
-    public bool HasPowerSettings { get; init; }
+    public bool? HasConfig { get; init; }
+    public bool? HasVoltageSettings { get; init; }
+    public bool? HasPowerSettings { get; init; }
     /// <summary>Saved CPU core offset in profile 1 (index 0), in mV. No live readback.</summary>
     public double? SavedCoreMv { get; init; }
     /// <summary>Saved CPU cache offset in profile 1 (index 0), in mV. No live readback.</summary>
@@ -25,24 +29,30 @@ public sealed record CpuTunerStatus
 public static class CpuTunerProbe
 {
     private const int MaxIniBytes = 256 * 1024;
+    private static readonly TimeSpan StartupBudget = TimeSpan.FromSeconds(3);
 
     public static bool IsInteractiveTunerRunning()
     {
-        var processes = ReadProcesses(includePath: false);
-        return processes.ThrottleStop || processes.Xtu;
+        var processes = ReadProcesses(EnumerateProcesses(includePath: false));
+        return processes.ThrottleStop == true || processes.Xtu == true;
     }
 
     /// <summary>Run off the UI thread. Each source can be unavailable independently.</summary>
     public static CpuTunerStatus Inspect()
     {
-        var processes = ReadProcesses(includePath: true);
-        var task = FindStartup();
+        var processes = ReadProcesses(EnumerateProcesses(includePath: true));
+        var timer = Stopwatch.StartNew();
+        var task = FindStartup(EnumerateStartupTasks(), () => timer.Elapsed);
         var status = new CpuTunerStatus
         {
             ThrottleStopRunning = processes.ThrottleStop,
             XtuRunning = processes.Xtu,
-            XtuServiceRunning = IsXtuServiceRunning(),
-            TaskFound = task.Path != null,
+            XtuServiceRunning = IsXtuServiceRunning(static () =>
+            {
+                using var service = new ServiceController("XTU3SERVICE");
+                return service.Status;
+            }),
+            TaskFound = task.Found,
             TaskEnabled = task.Enabled
         };
         return ReadConfig(status, processes.Path ?? task.Path);
@@ -53,61 +63,96 @@ public static class CpuTunerProbe
         name.Equals("XtuUi", StringComparison.OrdinalIgnoreCase) ||
         name.Equals("XtuUiLauncher", StringComparison.OrdinalIgnoreCase);
 
-    private static (bool ThrottleStop, bool Xtu, string? Path) ReadProcesses(bool includePath)
+    private static IEnumerable<(string? Name, string? Path)> EnumerateProcesses(bool includePath)
     {
-        bool ts = false, xtu = false;
+        foreach (var process in Process.GetProcesses())
+        {
+            string? name = null, path = null;
+            using (process)
+            {
+                try
+                {
+                    name = process.ProcessName;
+                    if (includePath && name.Equals("ThrottleStop", StringComparison.OrdinalIgnoreCase))
+                        path = process.MainModule?.FileName;
+                }
+                // An elevated process can reveal its name but deny MainModule access.
+                catch (Exception e) when (ProbeFailed(e)) { }
+            }
+            yield return (name, path);
+        }
+    }
+
+    internal static (bool? ThrottleStop, bool? Xtu, string? Path) ReadProcesses(
+        IEnumerable<(string? Name, string? Path)> processes)
+    {
+        bool ts = false, xtu = false, complete = true;
         string? path = null;
         try
         {
-            foreach (var process in Process.GetProcesses())
+            foreach (var process in processes)
             {
-                using (process)
-                try
-                {
-                    string name = process.ProcessName;
-                    xtu |= IsXtuClient(name);
-                    if (!name.Equals("ThrottleStop", StringComparison.OrdinalIgnoreCase)) continue;
-                    ts = true;
-                    if (includePath) path ??= process.MainModule?.FileName;
-                }
-                catch (Exception) { /* Process exited or runs elevated. */ }
+                if (string.IsNullOrEmpty(process.Name)) { complete = false; continue; }
+                xtu |= IsXtuClient(process.Name);
+                if (!process.Name.Equals("ThrottleStop", StringComparison.OrdinalIgnoreCase)) continue;
+                ts = true;
+                path ??= process.Path;
             }
         }
-        catch (Exception) { /* Process enumeration unavailable. */ }
-        return (ts, xtu, path);
+        catch (Exception e) when (ProbeFailed(e)) { complete = false; }
+        return (ts || complete ? ts : null, xtu || complete ? xtu : null, path);
     }
 
-    private static bool IsXtuServiceRunning()
+    internal static bool? IsXtuServiceRunning(Func<ServiceControllerStatus> query)
     {
-        try
-        {
-            using var service = new ServiceController("XTU3SERVICE");
-            return service.Status == ServiceControllerStatus.Running;
-        }
-        catch (Exception) { return false; }
+        try { return query() == ServiceControllerStatus.Running; }
+        // ServiceController wraps ERROR_SERVICE_DOES_NOT_EXIST in InvalidOperationException.
+        catch (Exception e) when (e.GetBaseException() is Win32Exception { NativeErrorCode: 1060 }) { return false; }
+        catch (Exception e) when (ProbeFailed(e)) { return null; }
     }
 
-    private static (string? Path, bool? Enabled) FindStartup()
+    private static bool ProbeFailed(Exception e) => e is not (OutOfMemoryException or OperationCanceledException);
+
+    internal static (string? Path, bool? Enabled, bool? Found) FindStartup(
+        IEnumerable<(string? Path, bool? Enabled)> tasks, Func<TimeSpan> elapsed)
     {
         (string? Path, bool? Enabled) best = default;
-        var budget = TimeSpan.FromSeconds(3);
-        var timer = Stopwatch.StartNew();
+        int count = 0;
         try
         {
-            // The provider includes disabled tasks and exposes typed fields in every locale.
-            using var searcher = new ManagementObjectSearcher(
-                @"root\Microsoft\Windows\TaskScheduler",
-                "SELECT Actions, Triggers, Settings FROM MSFT_ScheduledTask",
-                new System.Management.EnumerationOptions { Rewindable = false, BlockSize = 16, Timeout = budget });
-            using var tasks = searcher.Get();
-            int count = 0;
-            foreach (ManagementObject task in tasks)
+            foreach (var task in tasks)
             {
-                using (task)
+                if (++count > 1024 || elapsed() >= StartupBudget) break;
+                if (task.Path == null) continue;
+                if (task.Enabled == true) return (task.Path, true, true);
+                if (best.Path == null || best.Enabled == false && task.Enabled == null)
+                    best = task;
+            }
+            if (count <= 1024 && elapsed() < StartupBudget)
+                return (best.Path, best.Enabled, best.Path != null);
+        }
+        catch (Exception e) when (ProbeFailed(e)) { }
+        // A partial scan can prove a task exists, but an unseen enabled task
+        // could still override a disabled one.
+        return (best.Path, null, best.Path != null ? true : null);
+    }
+
+    private static IEnumerable<(string? Path, bool? Enabled)> EnumerateStartupTasks()
+    {
+        // Yield one result per task, including unrelated tasks, to enforce the count limit.
+        using var searcher = new ManagementObjectSearcher(
+            @"root\Microsoft\Windows\TaskScheduler",
+            "SELECT Actions, Triggers, Settings FROM MSFT_ScheduledTask",
+            new System.Management.EnumerationOptions { Rewindable = false, BlockSize = 16, Timeout = StartupBudget });
+        using var tasks = searcher.Get();
+        foreach (ManagementObject task in tasks)
+        {
+            (string? Path, bool? Enabled) best = default;
+            using (task)
+            {
+                if (task["Actions"] is ManagementBaseObject[] actions &&
+                    task["Triggers"] is ManagementBaseObject[] triggers)
                 {
-                    if (++count > 1024 || timer.Elapsed > budget) break;
-                    if (task["Actions"] is not ManagementBaseObject[] actions ||
-                        task["Triggers"] is not ManagementBaseObject[] triggers) continue;
                     foreach (var action in actions)
                     {
                         if (action.ClassPath.ClassName != "MSFT_TaskExecAction") continue;
@@ -118,14 +163,12 @@ public static class CpuTunerProbe
                         {
                             best = SelectStartup(best, path, enabled, trigger.ClassPath.ClassName,
                                 trigger["Enabled"] as bool?);
-                            if (best.Enabled == true) return best;
                         }
                     }
                 }
             }
+            yield return best;
         }
-        catch (Exception) { /* Keep partial evidence on access denial, missing provider or timeout. */ }
-        return best;
     }
 
     internal static (string? Path, bool? Enabled) SelectStartup(
@@ -151,16 +194,20 @@ public static class CpuTunerProbe
         try
         {
             // Never resolve a task against our working directory, network shares or device paths.
-            if (executable == null || executable.Length > 4096 || !Path.IsPathFullyQualified(executable) ||
+            if (executable == null) return status;
+            if (executable.Length > 4096 || !Path.IsPathFullyQualified(executable) ||
                 !char.IsAsciiLetter(executable[0]) || executable[1] != ':' || executable.AsSpan(2).Contains(':'))
-                return status;
+                return status with { HasConfig = false };
             var exe = new FileInfo(executable);
             if (exe.Directory == null || new DriveInfo(exe.Directory.Root.Name).DriveType != DriveType.Fixed)
                 return status;
             for (var dir = exe.Directory; dir != null; dir = dir.Parent)
-                if ((dir.Attributes & FileAttributes.ReparsePoint) != 0) return status;
+                if ((File.GetAttributes(dir.FullName) & FileAttributes.ReparsePoint) != 0) return status;
             var ini = new FileInfo(Path.Combine(exe.DirectoryName!, "ThrottleStop.ini"));
-            if (!ini.Exists || (ini.Attributes & FileAttributes.ReparsePoint) != 0) return status;
+            // FileInfo.Exists also returns false on access denial. Only a verified
+            // missing file is negative. Unreadable saved settings stay unknown.
+            if ((File.GetAttributes(ini.FullName) & (FileAttributes.ReparsePoint | FileAttributes.Directory)) != 0)
+                return status;
             status = status with { HasConfig = true };
             if (ini.Length > MaxIniBytes) return status;
             using var stream = new FileStream(ini.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
@@ -170,7 +217,11 @@ public static class CpuTunerProbe
             using var reader = new StreamReader(new MemoryStream(bytes, 0, size));
             return ReadSettings(status, reader);
         }
-        catch (Exception) { return status; }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return status with { HasConfig = false };
+        }
+        catch (Exception e) when (ProbeFailed(e)) { return status; }
     }
 
     internal static CpuTunerStatus ReadSettings(CpuTunerStatus status, TextReader reader)

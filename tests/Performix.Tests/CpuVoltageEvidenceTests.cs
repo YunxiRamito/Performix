@@ -44,6 +44,51 @@ public class CpuVoltageEvidenceTests
         Assert.IsNull(CpuXtuEvidence.Parse(new StringReader(log + log), now.AddDays(-1), now).LogTime);
     }
 
+    [TestMethod]
+    [DataRow("", 0)]
+    [DataRow(".3", 3_000_000)]
+    [DataRow(".03", 300_000)]
+    [DataRow(".301", 3_010_000)]
+    [DataRow(".3012", 3_012_000)]
+    [DataRow(".30123", 3_012_300)]
+    [DataRow(".301234", 3_012_340)]
+    [DataRow(".3012345", 3_012_345)]
+    public void XtuParsesWholeSecondsAndVariableFractionalPrecision(string fraction, int ticks)
+    {
+        var second = new DateTime(2026, 12, 28, 12, 21, 22);
+        string log = $"2026/12/28-12:21:22{fraction}|WARN] -> Control [0x00000022|CpuVoltageOffset] has a boot value record of 0, but booted with -70; control";
+        var record = CpuXtuEvidence.Parse(new StringReader(log), second, second.AddSeconds(1));
+        Assert.AreEqual(second.AddTicks(ticks), record.LogTime);
+        Assert.AreEqual(-70d, record.CoreMv);
+        Assert.IsNull(record.CacheMv);
+    }
+
+    [TestMethod]
+    public void XtuRestrictionMustFallBetweenBootAndNowInclusive()
+    {
+        const string log = "2026/12/28-12:21:22.301|!ERR] Platform compatibility check failure - Virtualization-based security";
+        var stamp = new DateTime(2026, 12, 28, 12, 21, 22, 301);
+        Assert.IsTrue(CpuXtuEvidence.Parse(new StringReader(log), stamp, stamp).RestrictedThisBoot);
+        Assert.IsNull(CpuXtuEvidence.Parse(new StringReader(log), stamp.AddTicks(1), stamp.AddHours(1)).RestrictedThisBoot);
+        Assert.IsNull(CpuXtuEvidence.Parse(new StringReader(log), stamp.AddMinutes(-1), stamp.AddTicks(-1)).RestrictedThisBoot);
+    }
+
+    [TestMethod]
+    [DataRow("2026/12/28-12:21:22.|")]
+    [DataRow("2026/12/28-12:21:22.3012")]
+    [DataRow("2026/12/28-12:21:22.3012x|")]
+    [DataRow("2026/12/28-12:21:22.12345678|")]
+    [DataRow("2026/12/28-12:21:22.3012Z|")]
+    [DataRow("2026/12/28-12:21:22.3012 |")]
+    [DataRow("2026/12/32-12:21:22.301|")]
+    public void XtuRejectsMalformedOrUnterminatedTimestampFields(string prefix)
+    {
+        string log = $"{prefix}!ERR] Platform compatibility check failure - Virtualization-based security\n" +
+            $"{prefix}WARN] -> Control [0x0000004F|Ring Voltage Offset] has a boot value record of 0, but booted with -70; control";
+        var boot = new DateTime(2026, 12, 28);
+        Assert.AreEqual(new CpuXtuEvidence(), CpuXtuEvidence.Parse(new StringReader(log), boot, boot.AddDays(1)));
+    }
+
     private static byte[] MakeSensors()
     {
         var data = new byte[308 + 2 * 316];

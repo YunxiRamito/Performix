@@ -37,7 +37,8 @@ public sealed class CpuDiagnosticSession : IDisposable
         var os = new Lazy<CpuOsReader>(() => new CpuOsReader());
         var msr = new Lazy<CpuMsrReader>(() => new CpuMsrReader());
         _os = () => os.Value.Read();
-        _msr = () => msr.Value.Read();
+        var counters = new CpuActivityCounters();
+        _msr = () => msr.Value.Read(counters);
         _tuners = CpuTunerProbe.Inspect;
         _xtu = new(() => TryRead(CpuXtuEvidence.Inspect) ?? new());
         _voltage = CpuVoltageTelemetry.Read;
@@ -119,7 +120,10 @@ public sealed class CpuDiagnosticSession : IDisposable
         }
         try
         {
-            return await Task.Run(() => Collect(cancellationToken), cancellationToken).ConfigureAwait(false);
+            // Isolate temporary per-CPU affinity from the UI and shared worker pool.
+            return await Task.Factory.StartNew(() => Collect(cancellationToken), cancellationToken,
+                TaskCreationOptions.LongRunning | TaskCreationOptions.DenyChildAttach, TaskScheduler.Default)
+                .ConfigureAwait(false);
         }
         finally
         {
@@ -219,12 +223,13 @@ public sealed class CpuDiagnosticSession : IDisposable
             "TSConfig,TSVoltageSettings,TSPowerSettings,XTURunning,XTUServiceRunning,MemoryModules,MemoryGiB," +
             "IA_VRThermal,IA_VRTDC,Ring_VRThermal,Ring_VRTDC,IA_RATL,VRConfigLocked,SampledProcessor," +
             "CoreCurrentLimit,CoreCrossDomain,HWiNFO_Core_mV,HWiNFO_Cache_mV,TS_Profile1_Core_mV,TS_Profile1_Cache_mV," +
-            "XTU_RestrictedThisBoot,XTU_LogLocalTime,XTU_BootCore_mV,XTU_BootCache_mV\r\n");
+            "XTU_RestrictedThisBoot,XTU_LogLocalTime,XTU_BootCore_mV,XTU_BootCache_mV,HardwareBusyMHz\r\n");
         foreach (var sample in samples)
         {
             var (at, os, m, t, suspect) = sample;
             csv.AppendJoin(',', at.ToString("O", CultureInfo.InvariantCulture),
-                N(os.BusyPercent), N(os.UtilityPercent), N(os.FrequencyMhz), N(os.EffectiveMhz), N(os.C0Percent),
+                N(os.BusyPercent), N(os.UtilityPercent), N(os.FrequencyMhz),
+                N(m.Activity?.EffectiveMhz ?? os.EffectiveMhz), N(m.Activity?.C0Percent ?? os.C0Percent),
                 m.Status, B(m.Edp), B(m.MaxTurbo), B(m.Pl1), B(m.Pl2), B(m.Thermal), B(m.Prochot), B(m.RingEdp),
                 N(m.Pl1Watts), N(m.Pl2Watts), N(m.PackageWatts), B(suspect), string.Join('|', m.TurboRatios),
                 m.VrRaw ?? "", Series(os.LogicalMhz), Series(os.LogicalBusyPercent),
@@ -235,7 +240,7 @@ public sealed class CpuDiagnosticSession : IDisposable
                 B(m.CrossDomain), N(sample.Voltage.CoreMv), N(sample.Voltage.CacheMv), N(t.SavedCoreMv),
                 N(t.SavedCacheMv), B(sample.Xtu.RestrictedThisBoot),
                 sample.Xtu.LogTime?.ToString("s", CultureInfo.InvariantCulture) ?? "",
-                N(sample.Xtu.CoreMv), N(sample.Xtu.CacheMv)).Append("\r\n");
+                N(sample.Xtu.CoreMv), N(sample.Xtu.CacheMv), N(m.Activity?.BusyMhz)).Append("\r\n");
         }
         return csv.ToString();
     }

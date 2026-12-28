@@ -194,9 +194,9 @@
                                 <Button x:Name="BtnApplyCpuSchedule" Content="Apply to Current Mode" Style="{StaticResource WindowFooterButtonStyle}"
                                         Margin="0,0,4,0" Click="ApplyCpuSchedule_Click"
                                         AutomationProperties.AutomationId="BtnApplyCpuSchedule" AutomationProperties.Name="Apply to current mode"/>
-                                <Button x:Name="BtnResetCpuSchedule" Content="Restore Windows Defaults" Style="{StaticResource WindowFooterButtonStyle}"
+                                <Button x:Name="BtnResetCpuSchedule" Content="Reset CPU schedules" Style="{StaticResource WindowFooterButtonStyle}"
                                         Margin="4,0,0,0" Click="ResetCpuSchedule_Click"
-                                        AutomationProperties.AutomationId="BtnResetCpuSchedule" AutomationProperties.Name="Restore Windows defaults"/>
+                                        AutomationProperties.AutomationId="BtnResetCpuSchedule" AutomationProperties.Name="Reset CPU schedules"/>
                             </UniformGrid>
                         </StackPanel>
                     </Border>
