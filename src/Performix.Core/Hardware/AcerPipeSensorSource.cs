@@ -8,7 +8,7 @@ using System.Threading;
 namespace PreySense.Core.Hardware;
 
 /// <summary>
-/// Read-only client for the Predator Sense service named pipe
+/// Sensor and operating-mode client for the Predator Sense service named pipe
 /// (<c>\\.\pipe\predatorsense_service_namedpipe</c>, service <c>PSSvc</c>).
 /// </summary>
 /// <remarks>
@@ -26,9 +26,8 @@ namespace PreySense.Core.Hardware;
 /// (°C or RPM, no scaling).
 /// </para>
 /// <para>
-/// SAFETY: the OEM service terminates its own process on a malformed frame, so this class
-/// only ever emits the exact 11-byte cmd-15 read frame; there is no generic "send anything"
-/// entry point. Only read commands are implemented — no Set command is reachable from here.
+/// SAFETY: the OEM service terminates its own process on a malformed frame. Sensor requests
+/// use the exact 11-byte cmd-15 frame. Mode writes and confirmations use cmd 32 and cmd 33.
 /// </para>
 /// <para>
 /// Failure policy: every public read returns <c>null</c> (never throws to callers) and the
@@ -71,6 +70,11 @@ public sealed class AcerPipeSensorSource
     // block IsPipeAvailable/LastError/Probe callers for an unbounded time.
     private readonly SemaphoreSlim _ioGate = new(1, 1);
     private const int IoLockTimeoutMs = 1000;
+    // EC reads on a loaded system can exceed the 800 ms sensor deadline. An explicit
+    // switch gets one lock wait and two bounded exchanges, at most 8 s in total.
+    private const int ModeLockTimeoutMs = 2000;
+    private const int ModeConnectTimeoutMs = 1200;
+    private const int ModeExchangeTimeoutMs = 1800;
     private readonly int _connectTimeoutMs;
     private readonly string _pipeName;
     private bool _lastAvailable;
@@ -313,6 +317,12 @@ public sealed class AcerPipeSensorSource
             return false;
         }
 
+        return DecodePowerMode(raw, out mode, out status);
+    }
+
+    private static bool DecodePowerMode(ulong raw, out byte mode, out string status)
+    {
+        mode = 0;
         int serviceStatus = (int)(raw & 0xFF);
         if (serviceStatus != 0)
         {
@@ -329,33 +339,64 @@ public sealed class AcerPipeSensorSource
     /// Writes the Acer operating mode through the pipe (cmd 32) and confirms it with cmd 33.
     /// No optimistic result: the caller only gets true when the readback matches.
     /// </summary>
-    public bool TrySetPowerMode(byte mode, out string status)
+    public bool TrySetPowerMode(byte mode, out string status) =>
+        TrySetPowerMode(mode, out status, out _);
+
+    public bool TrySetPowerMode(byte mode, out string status, out bool allowWmiFallback) =>
+        TrySetPowerMode(mode, out status, out allowWmiFallback, out _);
+
+    /// <summary>
+    /// An explicit switch is independent of the sensor failure cache. Only failure before
+    /// sending permits a different setter. After WriteAsync starts the EC may have already
+    /// changed mode even if the reply is lost, so only a fresh read may resolve uncertainty.
+    /// </summary>
+    public bool TrySetPowerMode(byte mode, out string status, out bool allowWmiFallback, out bool needsReadback)
     {
+        allowWmiFallback = false;
+        needsReadback = false;
         ulong payload = OperatingModeSelector | ((ulong)mode << 8);
         byte[] argument = new byte[8];
         BinaryPrimitives.WriteUInt64LittleEndian(argument, payload);
 
-        if (!TrySendCommand(CmdSetGamingMiscSetting, argument, out _, out string? error))
+        if (!_ioGate.Wait(ModeLockTimeoutMs))
         {
-            status = $"pipe SetGamingMiscSetting failed: {error}";
+            status = "mode switch busy: another pipe transaction is still in flight";
             return false;
         }
 
-        // The OEM Set reply (0xFFFFFFFF) is not a status flag — confirm by reading back.
-        if (!TryGetPowerMode(out byte actual, out string getStatus))
+        try
         {
-            status = $"set sent but readback failed: {getStatus}";
-            return false;
-        }
+            bool replied = Exchange(CmdSetGamingMiscSetting, argument, true, out _, out string? setError, out bool sent);
+            if (!replied && !sent)
+            {
+                allowWmiFallback = true;
+                status = $"pipe SetGamingMiscSetting failed before write: {setError}";
+                return false;
+            }
 
-        if (actual != mode)
+            // Hold the same gate through confirmation. A fan poll must neither get
+            // between these commands nor block this read with its negative cache.
+            string note = replied ? string.Empty : $" (Set reply unavailable: {setError})";
+            if (!Exchange(CmdGetGamingMiscSetting, BuildUIntArgument(OperatingModeSelector), true,
+                    out ulong raw, out string? getError, out _))
+            {
+                needsReadback = true;
+                status = $"set 0x{mode:X2}{note} but pipe readback failed: {getError}";
+                return false;
+            }
+            if (!DecodePowerMode(raw, out byte actual, out string getStatus) || actual != mode)
+            {
+                status = $"set 0x{mode:X2}{note} but readback reports {getStatus}";
+                return false;
+            }
+
+            status = $"mode set to 0x{mode:X2} (readback confirmed){note}";
+            return true;
+        }
+        finally
         {
-            status = $"set 0x{mode:X2} but readback reports 0x{actual:X2}";
-            return false;
+            _ioGate.Release();
         }
-
-        status = $"mode set to 0x{mode:X2} (readback confirmed)";
-        return true;
     }
 
     /// <summary>
@@ -386,47 +427,57 @@ public sealed class AcerPipeSensorSource
                 }
             }
 
-            try
-            {
-                using var pipe = CreatePipe();
-                pipe.Connect(_connectTimeoutMs);
-
-                byte[] frame = BuildCommandFrame(cmd, argument);
-                pipe.Write(frame, 0, frame.Length);
-                pipe.Flush();
-
-                byte[] header = ReadExact(pipe, 5);
-                int numArgs = header[0];
-                int payloadLength = BinaryPrimitives.ReadInt32LittleEndian(header.AsSpan(1, 4));
-                if (numArgs != 1 || payloadLength is not (4 or 8))
-                {
-                    error = $"unexpected reply header (numArgs={numArgs}, len={payloadLength}); expected 1/4 or 1/8";
-                    MarkUnavailable(error);
-                    return false;
-                }
-
-                byte[] payload = ReadExact(pipe, payloadLength);
-                raw = payloadLength == 8
-                    ? BinaryPrimitives.ReadUInt64LittleEndian(payload)
-                    : BinaryPrimitives.ReadUInt32LittleEndian(payload);
-                MarkAvailable();
-                return true;
-            }
-            catch (Exception ex) when (ex is IOException
-                                          or TimeoutException
-                                          or UnauthorizedAccessException
-                                          or NotSupportedException
-                                          or InvalidOperationException
-                                          or ObjectDisposedException)
-            {
-                error = $"{ex.GetType().Name}: {ex.Message}";
-                MarkUnavailable(error);
-                return false;
-            }
+            return Exchange(cmd, argument, false, out raw, out error, out _);
         }
         finally
         {
             _ioGate.Release();
+        }
+    }
+
+    // Caller owns _ioGate. Each exchange has its own connection, so a late Set
+    // reply cannot be mistaken for the subsequent Get response.
+    private bool Exchange(short cmd, byte[] argument, bool switching, out ulong raw,
+        out string? error, out bool writeStarted)
+    {
+        raw = 0;
+        error = null;
+        writeStarted = false;
+        try
+        {
+            using var pipe = CreatePipe();
+            pipe.Connect(switching ? ModeConnectTimeoutMs : _connectTimeoutMs);
+            byte[] frame = BuildCommandFrame(cmd, argument);
+            using var deadline = switching ? new CancellationTokenSource(ModeExchangeTimeoutMs) : null;
+            writeStarted = true;
+            if (deadline != null)
+                pipe.WriteAsync(frame.AsMemory(), deadline.Token).AsTask().GetAwaiter().GetResult();
+            else
+                pipe.Write(frame, 0, frame.Length);
+
+            byte[] header = ReadExact(pipe, 5, deadline);
+            int numArgs = header[0];
+            int length = BinaryPrimitives.ReadInt32LittleEndian(header.AsSpan(1, 4));
+            if (numArgs != 1 || length is not (4 or 8))
+            {
+                error = $"unexpected reply header (numArgs={numArgs}, len={length}); expected 1/4 or 1/8";
+                MarkUnavailable(error);
+                return false;
+            }
+            byte[] payload = ReadExact(pipe, length, deadline);
+            raw = length == 8 ? BinaryPrimitives.ReadUInt64LittleEndian(payload)
+                              : BinaryPrimitives.ReadUInt32LittleEndian(payload);
+            MarkAvailable();
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or TimeoutException or UnauthorizedAccessException
+            or NotSupportedException or InvalidOperationException or OperationCanceledException)
+        {
+            error = ex is OperationCanceledException
+                ? $"TimeoutException: pipe write timed out after {ModeExchangeTimeoutMs} ms"
+                : $"{ex.GetType().Name}: {ex.Message}";
+            MarkUnavailable(error);
+            return false;
         }
     }
 
@@ -455,11 +506,12 @@ public sealed class AcerPipeSensorSource
     /// Observe I/O completion (including cancellation) before the caller disposes the pipe.
     /// GetResult preserves IOException for the transport catch filters and negative cache.
     /// </summary>
-    private static byte[] ReadExact(Stream stream, int count)
+    private static byte[] ReadExact(Stream stream, int count, CancellationTokenSource? transaction = null)
     {
         const int ReadTimeoutMs = 800;
         byte[] buffer = new byte[count];
-        using var deadline = new CancellationTokenSource(ReadTimeoutMs);
+        using var local = transaction == null ? new CancellationTokenSource(ReadTimeoutMs) : null;
+        var deadline = transaction ?? local!;
         try
         {
             stream.ReadExactlyAsync(buffer, deadline.Token).AsTask().GetAwaiter().GetResult();
@@ -467,7 +519,8 @@ public sealed class AcerPipeSensorSource
         }
         catch (OperationCanceledException ex) when (deadline.IsCancellationRequested)
         {
-            throw new TimeoutException($"pipe read timed out after {ReadTimeoutMs} ms ({count} bytes expected)", ex);
+            int timeout = transaction == null ? ReadTimeoutMs : ModeExchangeTimeoutMs;
+            throw new TimeoutException($"pipe read timed out after {timeout} ms ({count} bytes expected)", ex);
         }
     }
 

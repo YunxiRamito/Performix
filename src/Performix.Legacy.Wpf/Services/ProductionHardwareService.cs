@@ -39,7 +39,8 @@ namespace PreySense.Frontend.Services
         {
             if (_pipeSensors.TryGetPowerMode(out mode, out _))
                 return true;
-            return _wmi.TryGetPowerProfile(out mode);
+            // The general profile getter can return the last requested mode from cache.
+            return _wmi.TryGetPowerProfileWmi(out mode);
         }
         public CustomLightingEffectsEngine LightingEngine => _lightingEngine.Value;
         public WmiController Wmi => _wmi;
@@ -235,22 +236,15 @@ namespace PreySense.Frontend.Services
         /// </summary>
         public bool SetPowerMode(byte mode)
         {
-            string status = string.Empty;
-
-            // Always try the pipe first: IsPipeAvailable may still be false before the first read,
-            // so it must not decide the channel. A transport failure (pipe unreachable) is the only
-            // case that falls back to the legacy WMI setter.
-            if (_pipeSensors.TrySetPowerMode(mode, out status))
+            // The pipe transaction already includes cmd 33 verification. A lost reply after cmd 32
+            // must never trigger another write, even if a concurrent sensor poll reports an outage.
+            bool applied = _pipeSensors.TrySetPowerMode(mode, out string status, out bool allowWmiFallback,
+                out bool needsReadback);
+            if (needsReadback && _wmi.TryGetPowerProfileWmi(out byte confirmed) && confirmed == mode)
             {
-                // TrySetPowerMode already confirms with a cmd 33 readback.
-                if (!_pipeSensors.TryGetPowerMode(out byte readBack, out string readStatus) || readBack != mode)
-                {
-                    LastPowerModeStatus = $"readback mismatch after set: {readStatus}";
-                    AppLogger.Error($"[Mode] {LastPowerModeStatus}");
-                    return false;
-                }
+                status = $"confirmed by fresh WMI readback ({status})";
             }
-            else if (!_pipeSensors.IsPipeAvailable)
+            else if (allowWmiFallback)
             {
                 // Pipe gone (PSSvc stopped): try the legacy WMI path, then confirm via WMI Get,
                 // which is known-good on this chassis.
@@ -261,7 +255,7 @@ namespace PreySense.Frontend.Services
                     AppLogger.Error($"[Mode] {LastPowerModeStatus}");
                     return false;
                 }
-                if (!_wmi.TryGetPowerProfile(out byte readBack) || readBack != mode)
+                if (!_wmi.TryGetPowerProfileWmi(out byte readBack) || readBack != mode)
                 {
                     LastPowerModeStatus = "WMI readback mismatch after set";
                     AppLogger.Error($"[Mode] {LastPowerModeStatus}");
@@ -269,9 +263,9 @@ namespace PreySense.Frontend.Services
                 }
                 status = "mode set through the legacy WMI fallback (pipe unavailable)";
             }
-            else
+            else if (!applied)
             {
-                // Pipe answered but refused / disagreed on readback: never claim success.
+                // Busy, refused, or unconfirmed. Preserve this transaction's actual error.
                 LastPowerModeStatus = status;
                 AppLogger.Error($"[Mode] Pipe switch to 0x{mode:X2} failed: {status}");
                 return false;
