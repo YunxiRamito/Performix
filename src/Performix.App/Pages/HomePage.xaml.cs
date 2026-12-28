@@ -31,6 +31,7 @@ namespace Predex.WinUI.Pages
         private const float SlideOffsetDip = -4f;
 
         private readonly DispatcherQueue _dispatcher;
+        private readonly PropertyChangedSubscription _homeSubscription = new();
         private bool _sectionTranslationReady;
         private bool _collapseInProgress;
         private int _densityAnimId;
@@ -49,8 +50,8 @@ namespace Predex.WinUI.Pages
 
         private void OnLoaded(object sender, RoutedEventArgs e)
         {
-            ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
-            ViewModel.PropertyChanged += OnViewModelPropertyChanged;
+            if (App.CurrentShell is not { } shell) return;
+            _homeSubscription.Attach(shell.ViewModel, OnViewModelPropertyChanged);
             UpdateModeProgress();
             UpdateGpuTileLayout();
 
@@ -87,7 +88,8 @@ namespace Predex.WinUI.Pages
         {
             _densityAnimId++;
             _collapseInProgress = false;
-            ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
+            // Shutdown can clear CurrentShell before XAML unloads the page.
+            _homeSubscription.Detach();
             HideModeProgress();
             Predex.WinUI.Services.AppearanceService.UiPanelsChanged -= OnUiPanelsChanged;
             TelemetryCoordinator.SnapshotAvailable -= OnTelemetrySnapshot;
@@ -524,10 +526,14 @@ namespace Predex.WinUI.Pages
 
         private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
         {
+            if (_dispatcher.HasThreadAccess && (!_homeSubscription.IsAttached || App.CurrentShell == null)) return;
             if (e.PropertyName == nameof(MainViewModel.PendingPowerMode))
             {
                 if (_dispatcher.HasThreadAccess) UpdateModeProgress();
-                else _dispatcher.TryEnqueue(UpdateModeProgress);
+                else _dispatcher.TryEnqueue(() =>
+                {
+                    if (_homeSubscription.IsAttached && App.CurrentShell != null) UpdateModeProgress();
+                });
                 return;
             }
             // The GPU row is a fixed three-column layout, so no property drives a re-flow here:
@@ -538,7 +544,10 @@ namespace Predex.WinUI.Pages
             if (_telemetryLogged || e.PropertyName != nameof(MainViewModel.CpuFanText)) return;
 
             if (_dispatcher.HasThreadAccess) LogTelemetryOnce();
-            else _dispatcher.TryEnqueue(LogTelemetryOnce);
+            else _dispatcher.TryEnqueue(() =>
+            {
+                if (_homeSubscription.IsAttached && App.CurrentShell != null) LogTelemetryOnce();
+            });
         }
 
         private void LogTelemetryOnce()
