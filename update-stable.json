@@ -1,15 +1,15 @@
 {
   "schema": 1,
   "channel": "stable",
-  "version": "0.2.3",
-  "publishedAt": "2026-12-28T10:25:23Z",
-  "notes": "### 对照 CPU 忙时频率与有效频率\n\n- 在 i9-11900H 上手动开始 CPU 诊断后，可以同时查看 Windows 估算频率、处理器忙时频率、有效频率和 C0 活跃时间占比。新读数需要已安装且通过校验的 PawnIO，以及连续两次完整采样。没有可靠数据时留空。应用启动时不会自动采样。\n- 导出 CSV 保留原有列顺序，在末尾增加 `HardwareBusyMHz`。修正 XTU 日志时间的小数位变化导致漏报本次启动兼容性限制的问题。调校程序、服务或启动任务无法查询时显示未知。\n- 修正进程可用的逻辑处理器数少于整机时，逐核使用率可能缺失的问题。\n\n### 分开应用插电与电池设置\n\n- 调校页和 MCP 只写入本次选中的电源侧，切换性能模式时仍按该模式的已保存设置执行。活动模式没有保存档案时读取当前 Windows 方案。重置后保留插电与电池原先各自的睿频设置。\n- 写入前核对原值，写入后再次读取。失败时尝试撤回本次更改，并保留期间其他程序改过的值。立即应用失败的设置不会保存到模式中。\n- 新增的硬件计数器只用于诊断。本版不会写入电压、电流上限或功耗限制。",
+  "version": "0.2.4",
+  "publishedAt": "2026-12-28T13:13:29Z",
+  "notes": "### 修复电脑繁忙时切换性能模式报错\n\n- 手动切换模式时会直接联系宏碁服务，后台传感器刚刚超时也能立即重试。切档和确认各自有更长的等待时间，后台轮询的等待时间保持不变。\n- 发出切档指令后即使丢失回复，也会重新读取实际档位。只有读到目标档位才显示成功，避免向硬件重复发送切档指令。",
   "assets": [
     {
       "name": "Performix-win-x64.zip",
-      "url": "https://github.com/YunxiRamito/Performix/releases/download/v0.2.3/Performix-win-x64.zip",
-      "sizeBytes": 33986841,
-      "sha256": "4d1f22a03dba906931dbb7c330804fd551dbf2f7c7c3531c7f1692fde94b9cf9"
+      "url": "https://github.com/YunxiRamito/Performix/releases/download/v0.2.4/Performix-win-x64.zip",
+      "sizeBytes": 33987891,
+      "sha256": "27085b7d2e8a82e06c0ffcb94397c74e8875bbbd4a726c3ecec082ed71ad6eed"
     }
   ]
 }
