@@ -218,7 +218,7 @@ public sealed class CpuDiagnosticSession : IDisposable
         // All cells are either numbers, fixed tokens or pipe-delimited numeric series.
         // No paths, user input, process names or task commands are written.
         var csv = new StringBuilder("Time,BusyPct,UtilityPct,OS_MHz,EffectiveMHz,C0Pct,MSR,IA_EDP,IA_MaxTurbo," +
-            "IA_PL1,IA_PL2,IA_Thermal,IA_PROCHOT,Ring_EDP,PL1_W,PL2_W,ReportedPackage_W,PowerSuspect," +
+            "IA_EDP_Log,IA_PL1,IA_PL2,IA_Thermal,IA_PROCHOT,Ring_EDP,Ring_EDP_Log,PL1_W,PL2_W,ReportedPackage_W,PowerSuspect," +
             "TurboRatios,VRConfig_Raw,LogicalMHz,LogicalBusyPct,TSRunning,TSTaskFound,TSTaskEnabled," +
             "TSConfig,TSVoltageSettings,TSPowerSettings,XTURunning,XTUServiceRunning,MemoryModules,MemoryGiB," +
             "IA_VRThermal,IA_VRTDC,Ring_VRThermal,Ring_VRTDC,IA_RATL,VRConfigLocked,SampledProcessor," +
@@ -230,7 +230,8 @@ public sealed class CpuDiagnosticSession : IDisposable
             csv.AppendJoin(',', at.ToString("O", CultureInfo.InvariantCulture),
                 N(os.BusyPercent), N(os.UtilityPercent), N(os.FrequencyMhz),
                 N(m.Activity?.EffectiveMhz ?? os.EffectiveMhz), N(m.Activity?.C0Percent ?? os.C0Percent),
-                m.Status, B(m.Edp), B(m.MaxTurbo), B(m.Pl1), B(m.Pl2), B(m.Thermal), B(m.Prochot), B(m.RingEdp),
+                m.Status, B(m.Edp), B(m.EdpLog), B(m.MaxTurbo), B(m.Pl1), B(m.Pl2), B(m.Thermal), B(m.Prochot),
+                B(m.RingEdp), B(m.RingEdpLog),
                 N(m.Pl1Watts), N(m.Pl2Watts), N(m.PackageWatts), B(suspect), string.Join('|', m.TurboRatios),
                 m.VrRaw ?? "", Series(os.LogicalMhz), Series(os.LogicalBusyPercent),
                 B(t.ThrottleStopRunning), B(t.TaskFound), B(t.TaskEnabled), B(t.HasConfig),

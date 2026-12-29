@@ -127,6 +127,10 @@ namespace Predex.WinUI
             }
 
             Diagnostics.CrashDoctor.MarkStage("primary.initialize");
+            // A legacy Scheduled Task may have launched this instance at priority 7
+            // (BelowNormal). Repair the live process as well as the task XML so a reboot is not
+            // required before the UI becomes responsive under a full CPU load.
+            StartupTaskService.NormalizeCurrentProcessPriority();
             // ── Compat shim: capture the UI thread's DispatcherQueue ────────────
             // Must happen here: OnLaunched is the earliest point that is guaranteed to run on
             // the WinUI UI thread and that precedes the shell / ViewModels. WPF's

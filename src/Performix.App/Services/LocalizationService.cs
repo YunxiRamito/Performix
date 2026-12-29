@@ -694,6 +694,20 @@ namespace PreySense.Frontend.Services
                     ["es-ES"] = "EDP del bus de anillo",
                     ["fr-FR"] = "EDP de l’anneau",
                 },
+                ["IA EDP / Other history"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "IA EDP / Other 历史",
+                    ["hi-IN"] = "IA EDP / Other इतिहास",
+                    ["es-ES"] = "Historial IA EDP / Other",
+                    ["fr-FR"] = "Historique IA EDP / Other"
+                },
+                ["Ring EDP history"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "环形总线 EDP 历史",
+                    ["hi-IN"] = "Ring EDP इतिहास",
+                    ["es-ES"] = "Historial EDP del bus de anillo",
+                    ["fr-FR"] = "Historique EDP de l’anneau"
+                },
                 ["Check CPU load and limits. Closing this page clears the samples."] = new(StringComparer.Ordinal)
                 {
                     ["zh-CN"] = "查看 CPU 负载和限制。离开本页后将清空采样记录。",

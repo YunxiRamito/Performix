@@ -12,11 +12,36 @@ namespace PreySense.Frontend.Services
     public static class StartupTaskService
     {
         public const string TaskName = "PreySense";
+        // Task Scheduler priority 4 maps to NORMAL_PRIORITY_CLASS. The previous value 7
+        // maps to BELOW_NORMAL_PRIORITY_CLASS and made the control panel starve while the
+        // machine was fully loaded.
+        private const string InteractiveTaskPriority = "4";
         private const string TaskNamespace = "http://schemas.microsoft.com/windows/2004/02/mit/task";
 
         private static readonly StartupTaskRegistration Registration = new(RunSchtasks,
             () => Environment.ProcessPath, () => WindowsIdentity.GetCurrent().User?.Value,
             StartupPreferenceStore.Read, StartupPreferenceStore.Write);
+
+        /// <summary>
+        /// Repairs the priority inherited from an older Scheduled Task launch. The task
+        /// definition is fixed separately, but an already-running process keeps the class it
+        /// was launched with, so the current instance also needs a one-time normalization.
+        /// This only touches Performix itself and never changes a child or another process.
+        /// </summary>
+        public static void NormalizeCurrentProcessPriority()
+        {
+            try
+            {
+                using Process process = Process.GetCurrentProcess();
+                if (process.PriorityClass == ProcessPriorityClass.BelowNormal)
+                    process.PriorityClass = ProcessPriorityClass.Normal;
+            }
+            catch (Exception ex)
+            {
+                // Priority repair is best effort. A locked-down host must still start normally.
+                AppLogger.Error($"Current process priority normalization failed: {ex.Message}");
+            }
+        }
 
         private static readonly object StartupQueryGate = new();
         private static Task<bool>? _inFlightResolveTask;
@@ -196,7 +221,7 @@ namespace PreySense.Frontend.Services
                     <Enabled>true</Enabled>
                     <Hidden>false</Hidden>
                     <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
-                    <Priority>7</Priority>
+                    <Priority>{InteractiveTaskPriority}</Priority>
                   </Settings>
                   <Triggers>
                     <LogonTrigger>
@@ -423,6 +448,9 @@ namespace PreySense.Frontend.Services
                     ValueOrDefault(settings, ns + "RunOnlyIfNetworkAvailable", "false") == "false" &&
                     ValueOrDefault(settings?.Element(ns + "IdleSettings"), ns + "StopOnIdleEnd", "false") == "false" &&
                     ValueOrDefault(settings?.Element(ns + "IdleSettings"), ns + "RestartOnIdle", "false") == "false" &&
+                    // Missing means Task Scheduler's default priority 7 (BelowNormal), so it
+                    // must not be treated as compliant. A healthy task must carry explicit 4.
+                    ValueOrDefault(settings, ns + "Priority", "7") == InteractiveTaskPriority &&
                     actual.Element(ns + "Triggers")?.Elements().Count() == 1 &&
                     actions?.Elements().Count() == 1 &&
                     trigger?.Element(ns + "EndBoundary") == null &&

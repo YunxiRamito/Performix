@@ -18,6 +18,7 @@ namespace PreySense.Tests
             StringAssert.Contains(xml, "<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>");
             StringAssert.Contains(xml, "<StartWhenAvailable>true</StartWhenAvailable>");
             StringAssert.Contains(xml, "<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>");
+            StringAssert.Contains(xml, "<Priority>4</Priority>");
             StringAssert.Contains(xml, "<LogonType>InteractiveToken</LogonType>");
             StringAssert.Contains(xml, "<Arguments>--minimized</Arguments>");
             StringAssert.Contains(xml, @"<WorkingDirectory>D:\Applications\Prey Sense</WorkingDirectory>");

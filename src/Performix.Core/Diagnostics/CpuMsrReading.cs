@@ -16,12 +16,16 @@ public sealed record CpuMsrReading
     public double? Pl2Watts { get; init; }
     public double? PackageWatts { get; init; }
     public bool? Edp { get; init; }
+    /// <summary>Sticky IA Other log bit. It remains set after a prior event until firmware clears it.</summary>
+    public bool? EdpLog { get; init; }
     public bool? MaxTurbo { get; init; }
     public bool? Pl1 { get; init; }
     public bool? Pl2 { get; init; }
     public bool? Thermal { get; init; }
     public bool? Prochot { get; init; }
     public bool? RingEdp { get; init; }
+    /// <summary>Sticky Ring Other log bit. It remains set after a prior event until firmware clears it.</summary>
+    public bool? RingEdpLog { get; init; }
     public bool? VrThermal { get; init; }
     public bool? VrTdc { get; init; }
     public bool? RingVrThermal { get; init; }
@@ -89,12 +93,14 @@ internal sealed class CpuMsrDecoder
             VrThermal = Bit(ia, 6),
             VrTdc = Bit(ia, 7),
             Edp = Bit(ia, 8), // Other: electrical or other constraints.
+            EdpLog = Bit(ia, 24), // Other log: sticky history, not a live limiter.
             Pl1 = Bit(ia, 10),
             Pl2 = Bit(ia, 11), // Combined PL2/PL3 indication.
             MaxTurbo = Bit(ia, 12),
             RingVrThermal = Bit(ring, 6),
             RingVrTdc = Bit(ring, 7),
             RingEdp = Bit(ring, 8), // Other, as for IA.
+            RingEdpLog = Bit(ring, 24), // Other log: sticky history, not a live limiter.
             CurrentLimit = Bit(coreTherm, 12),
             CrossDomain = Bit(coreTherm, 14),
             SampledProcessor = coreTherm.HasValue && before == after ? before : null

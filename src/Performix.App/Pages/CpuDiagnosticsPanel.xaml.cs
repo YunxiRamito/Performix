@@ -201,6 +201,12 @@ public sealed partial class CpuDiagnosticsPanel : UserControl
         (Loc.T("Cross-domain limit"), msr.CrossDomain)
     ];
 
+    private static (string Name, bool? Active)[] HistoricalLimits(CpuMsrReading msr) =>
+    [
+        (Loc.T("IA EDP / Other history"), msr.EdpLog),
+        (Loc.T("Ring EDP history"), msr.RingEdpLog)
+    ];
+
     private void RenderSample(CpuDiagnosticSample sample)
     {
         if (_session == null) return;
@@ -249,6 +255,8 @@ public sealed partial class CpuDiagnosticsPanel : UserControl
             _ => Loc.T("MSR readings unavailable.")
         };
         LimitsText.Text = string.Join(Environment.NewLine, Limits(msr).Select(x => $"{x.Name} · {Flag(x.Active)}"));
+        LimitsText.Text += Environment.NewLine + string.Join(Environment.NewLine,
+            HistoricalLimits(msr).Select(x => $"{x.Name} · {Flag(x.Active)}"));
         if (msr.SampledProcessor is int processor)
             LimitsText.Text += Environment.NewLine + Format("Sampled logical processor · {0}", processor);
         if (msr.VrConfigLocked is bool locked)

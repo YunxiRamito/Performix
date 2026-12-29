@@ -42,7 +42,9 @@ public sealed class CpuMsrReaderTests
         Assert.AreEqual(115d, reading.Pl2Watts);
         Assert.IsNull(reading.PackageWatts);
         Assert.IsTrue(reading.Edp);
+        Assert.IsTrue(reading.EdpLog);
         Assert.IsTrue(reading.RingEdp);
+        Assert.IsTrue(reading.RingEdpLog);
         Assert.IsFalse(reading.MaxTurbo);
         Assert.IsFalse(reading.Pl1);
         Assert.IsFalse(reading.Pl2);
@@ -61,7 +63,9 @@ public sealed class CpuMsrReaderTests
         Assert.IsNull(missing.Pl1Watts);
         Assert.IsNull(missing.Pl2Watts);
         Assert.IsNull(missing.Edp);
+        Assert.IsNull(missing.EdpLog);
         Assert.IsNull(missing.RingEdp);
+        Assert.IsNull(missing.RingEdpLog);
         Assert.IsNull(missing.Prochot);
         var partial = decoder.Decode(null, 0, 0x0000800800000008, Units, 0, null, null, 0);
         Assert.AreEqual("partial", partial.Status);
@@ -112,7 +116,9 @@ public sealed class CpuMsrReaderTests
         Assert.IsTrue(sample.RingVrTdc);
         Assert.IsTrue(sample.VrConfigLocked);
         Assert.IsFalse(sample.Edp);
+        Assert.IsTrue(sample.EdpLog);
         Assert.IsFalse(sample.RingEdp);
+        Assert.IsTrue(sample.RingEdpLog);
         var inverse = decoder.Decode(null, 0x618, null, null, 0x00600080, 0x00800040, null, 0);
         Assert.IsFalse(inverse.Ratl);
         Assert.IsFalse(inverse.VrThermal);

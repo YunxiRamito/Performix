@@ -85,6 +85,19 @@ public class StartupTaskRegistrationTests
     }
 
     [TestMethod]
+    public void BelowNormalTask_IsReplacedWithNormalPriority()
+    {
+        var doc = XDocument.Parse(BuildLogonTaskXml(_exe, User));
+        doc.Descendants(Ns + "Priority").Single().Value = "7";
+        var fake = new Scheduler { Xml = doc.ToString() };
+
+        Assert.IsTrue(Create(fake).ReconcileExisting());
+        Assert.AreEqual(1, fake.Creates);
+        var saved = XDocument.Parse(fake.Xml!);
+        Assert.AreEqual("4", saved.Descendants(Ns + "Priority").Single().Value);
+    }
+
+    [TestMethod]
     public void RegistrationRequiresReadback_NotJustSuccessfulCreateExitCode()
     {
         var fake = new Scheduler { CorruptReadback = true };
@@ -108,6 +121,7 @@ public class StartupTaskRegistrationTests
                 </Principal>
               </Principals>
               <Settings>
+                <Priority>4</Priority>
                 <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
                 <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
                 <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>

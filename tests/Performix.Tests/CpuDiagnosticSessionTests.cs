@@ -115,11 +115,13 @@ public class CpuDiagnosticSessionTests
             await session.ExportAsync(path);
             var rows = await File.ReadAllLinesAsync(path);
             Assert.HasCount(2, rows);
+            StringAssert.Contains(rows[0], "IA_EDP_Log");
+            StringAssert.Contains(rows[0], "Ring_EDP_Log");
             var fields = rows[1].Split(',');
             Assert.HasCount(rows[0].Split(',').Length, fields);
             Assert.AreEqual("92.25", fields[1]);
             Assert.AreEqual("", fields[7]);
-            Assert.AreEqual("3700||3800", fields[20]);
+            Assert.AreEqual("3700||3800", fields[22]);
             Assert.HasCount(1, directory.GetFiles());
         }
         finally { directory.Delete(true); }
