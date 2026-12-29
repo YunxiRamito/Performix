@@ -108,7 +108,7 @@ public sealed class CpuMsrReaderTests
     public void PackageFlags_SeparateIaAndRingAlertsFromLogsAndConfiguration()
     {
         var decoder = new CpuMsrDecoder();
-        var sample = decoder.Decode(null, 0x80000618, null, null, 0x00800060, 0x00400080, null, 0);
+        var sample = decoder.Decode(null, 0x80000618, null, null, 0x01000060, 0x01000080, null, 0);
         Assert.IsTrue(sample.Ratl);
         Assert.IsTrue(sample.VrThermal);
         Assert.IsFalse(sample.VrTdc);
