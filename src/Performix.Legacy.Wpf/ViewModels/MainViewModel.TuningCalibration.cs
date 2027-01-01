@@ -108,6 +108,14 @@ public partial class MainViewModel
 
     private async Task InitializeTuningAndSessionAsync()
     {
+        // A marked build must not start PSSvc or switch EC modes to capture
+        // factory defaults. The tuning page still requests live GPU capabilities.
+        if (_pilot)
+        {
+            await InitializeSessionAsync();
+            return;
+        }
+
         // The Predator service (PSSvc) owns the named pipe that provides sensors AND the working
         // operating-mode switch. It is a Manual-start OEM service, so restart it if the user quit
         // the OEM app and it stopped.

@@ -51,6 +51,213 @@ public sealed class McpPowerModeTests
         typeof(MainViewModel).GetMethod("CancelPendingModeSwitch", BindingFlags.Instance | BindingFlags.NonPublic)!
             .Invoke(vm, null);
 
+    private static MainViewModel CreatePlanTest(ModeHardware hardware)
+    {
+        var vm = Create(hardware, PowerSourceKind.Ac);
+        // Keep scenario state in memory. No session saves, fan profile loads or live plans.
+        const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Instance;
+        typeof(MainViewModel).GetField("_isRestoringSession", flags)!.SetValue(vm, true);
+        typeof(MainViewModel).GetField("_fanStopping", flags)!.SetValue(vm, true);
+        vm.PowerPlanTestExecutor = _ => (true, string.Empty);
+        return vm;
+    }
+
+    [TestMethod]
+    public void EnergySaver_PinsTheTargetSchemeAndStopsIfTheUserSwitchesPlans()
+    {
+        var target = Guid.NewGuid();
+        var other = Guid.NewGuid();
+        Guid active = other;
+        var commands = new List<string>();
+        bool Run(string command) { commands.Add(command); return true; }
+
+        Assert.IsFalse(PowerLimitController.TrySetEnergySaver(target, true, () => active, Run));
+        Assert.AreEqual(0, commands.Count);
+        active = target;
+        Assert.IsFalse(PowerLimitController.TrySetEnergySaver(target, true, () => active,
+            command => { active = other; return Run(command); }));
+        CollectionAssert.AreEqual(new[] { $"-setdcvalueindex {target:D} sub_energysaver esbattthreshold 100" }, commands);
+
+        commands.Clear();
+        active = target;
+        Assert.IsTrue(PowerLimitController.TrySetEnergySaver(target, false, () => active, Run));
+        CollectionAssert.AreEqual(new[] { $"-setdcvalueindex {target:D} sub_energysaver esbattthreshold 0",
+            $"-setactive {target:D}" }, commands);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task SameModeSelection_RepairsOnlyAnExternalPlanChange(bool viaMcp)
+    {
+        int writes = 0, toasts = 0;
+        var vm = CreatePlanTest(new ModeHardware { BeforeWrite = _ => writes++ });
+        var plans = new List<byte>();
+        bool matches = true;
+        vm.ModeToastPresenter = (_, _) => toasts++;
+        vm.PowerPlanMatchesTestExecutor = _ => matches;
+        vm.PowerPlanTestExecutor = mode =>
+        {
+            plans.Add(mode);
+            matches = true;
+            return (true, string.Empty);
+        };
+        async Task SelectCurrent()
+        {
+            if (viaMcp) Assert.IsTrue((await vm.ApplyExplicitModeSwitchAsync(1)).Applied);
+            else await vm.SetModeAsync(1);
+        }
+
+        await SelectCurrent();
+        Assert.IsEmpty(plans);
+        Assert.AreEqual(0, toasts);
+        matches = false;
+        await SelectCurrent();
+        await SelectCurrent();
+        CollectionAssert.AreEqual(new byte[] { 1 }, plans);
+        Assert.AreEqual(1, toasts);
+        Assert.AreEqual(0, writes);
+        Assert.IsNull(vm.PendingPowerMode);
+        Assert.IsFalse(vm.IsModeSelectionPending());
+    }
+
+    [TestMethod]
+    public async Task SameModeSourceEvent_RechecksPlanButDoesNotSwitchTheEc()
+    {
+        int writes = 0;
+        var hardware = new ModeHardware { BeforeWrite = _ => writes++ };
+        hardware.SetPowerMode(4);
+        var vm = CreatePlanTest(hardware);
+        vm.ActivePowerMode = 4;
+        var plans = new List<byte>();
+        vm.PowerPlanMatchesTestExecutor = _ => plans.Count != 0;
+        vm.PowerPlanTestExecutor = mode => { plans.Add(mode); return (true, string.Empty); };
+        var gate = (SemaphoreSlim)typeof(MainViewModel)
+            .GetField("_modeSwitchGate", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(vm)!;
+        for (int i = 0; i < 2; i++)
+        {
+            vm.ApplyPowerProfileForSource(PowerSourceKind.Ac);
+            Assert.IsTrue(await gate.WaitAsync(TimeSpan.FromSeconds(5)));
+            gate.Release();
+        }
+        CollectionAssert.AreEqual(new byte[] { 4 }, plans);
+        Assert.AreEqual(0, writes);
+    }
+
+    [TestMethod]
+    public async Task SupersededSameModeProbe_CannotReapplyTheOldPlan()
+    {
+        var writes = new List<byte>();
+        var plans = new List<byte>();
+        var vm = CreatePlanTest(new ModeHardware { BeforeWrite = writes.Add });
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim();
+        vm.PowerPlanMatchesTestExecutor = _ =>
+        {
+            entered.TrySetResult();
+            if (!release.Wait(TimeSpan.FromSeconds(10))) throw new TimeoutException();
+            return false;
+        };
+        vm.PowerPlanTestExecutor = mode => { plans.Add(mode); return (true, string.Empty); };
+        var old = vm.SetModeAsync(1);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var latest = vm.ApplyExplicitModeSwitchAsync(4);
+        release.Set();
+        await old;
+        Assert.IsTrue((await latest).Applied);
+        CollectionAssert.AreEqual(new byte[] { 4 }, writes);
+        CollectionAssert.AreEqual(writes, plans);
+    }
+
+    [TestMethod]
+    public async Task SameModePlanRepair_RequiresFreshMatchingFirmwareReadback()
+    {
+        int writes = 0, planWrites = 0;
+        var hardware = new ModeHardware { BeforeWrite = _ => writes++ };
+        hardware.SetPowerMode(6);
+        var vm = CreatePlanTest(hardware);
+        vm.PowerPlanMatchesTestExecutor = _ => false;
+        vm.PowerPlanTestExecutor = _ => { planWrites++; return (true, string.Empty); };
+        await vm.SetModeAsync(1);
+        Assert.AreEqual(0, writes);
+        Assert.AreEqual(0, planWrites);
+        Assert.AreEqual((byte)6, hardware.CurrentPowerMode);
+    }
+
+    [TestMethod]
+    public async Task PlanFailure_ReportsActualModeAndAllowsSameTileRetryWithoutAnotherEcWrite()
+    {
+        var events = new List<string>();
+        var hardware = new ModeHardware { BeforeWrite = mode => events.Add($"ec-{mode}") };
+        var vm = CreatePlanTest(hardware);
+        int calls = 0, confirmations = 0;
+        vm.PowerPlanTestExecutor = mode =>
+        {
+            events.Add($"plan-{mode}");
+            return ++calls == 1 ? (false, "plan missing") : (true, string.Empty);
+        };
+        vm.ModeToastPresenter = (_, _) => confirmations++;
+        vm.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(vm.ActivePowerMode)) events.Add($"ui-{vm.ActivePowerMode}");
+        };
+        try
+        {
+            var failed = await vm.ApplyExplicitModeSwitchAsync(0);
+            Assert.IsFalse(failed.Applied);
+            Assert.AreEqual((byte)0, failed.ActiveMode);
+            Assert.Contains("plan missing", failed.Status);
+            Assert.AreEqual(0, confirmations);
+            Assert.AreEqual(ProfileManager.SourceProfileIndex(4), vm.AcPowerModeIndex);
+            CollectionAssert.AreEqual(new[] { "ec-0", "plan-0", "ui-0" }, events);
+
+            await vm.SetModeAsync(0);
+            Assert.AreEqual(1, confirmations);
+            Assert.AreEqual(ProfileManager.SourceProfileIndex(0), vm.AcPowerModeIndex);
+            CollectionAssert.AreEqual(new[] { "ec-0", "plan-0", "ui-0", "plan-0", "ui-0" }, events);
+        }
+        finally { CancelCooldown(vm); }
+    }
+
+    [TestMethod]
+    public async Task CancelledExplicitRequestWaitingForGate_DoesNotTouchFirmwareOrWindows()
+    {
+        int hardwareWrites = 0, planWrites = 0;
+        var vm = CreatePlanTest(new ModeHardware { BeforeWrite = _ => hardwareWrites++ });
+        vm.PowerPlanTestExecutor = _ => { planWrites++; return (true, string.Empty); };
+        var gate = (SemaphoreSlim)typeof(MainViewModel)
+            .GetField("_modeSwitchGate", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(vm)!;
+        using var cancel = new CancellationTokenSource();
+        await gate.WaitAsync();
+        try
+        {
+            var queued = vm.ApplyExplicitModeSwitchAsync(5, cancel.Token);
+            cancel.Cancel();
+            var result = await queued.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.IsFalse(result.Applied);
+            Assert.AreEqual((byte)1, result.ActiveMode);
+            Assert.AreEqual(0, hardwareWrites);
+            Assert.AreEqual(0, planWrites);
+        }
+        finally { gate.Release(); }
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void Restore_UsesPlanOnlyAfterConfirmedFirmwareAndSurfacesWindowsFailure(bool rejectHardware)
+    {
+        var calls = new List<byte>();
+        var vm = CreatePlanTest(new ModeHardware { RejectWrite = rejectHardware });
+        vm.PowerPlanTestExecutor = mode => { calls.Add(mode); return (false, "plan unavailable"); };
+        var apply = typeof(MainViewModel).GetMethod("ApplyPersistedHardwareSettings",
+            BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var result = ((byte Mode, string Warning))apply.Invoke(vm, new object[] { (byte)5 })!;
+        Assert.AreEqual(rejectHardware ? (byte)1 : (byte)5, result.Mode);
+        CollectionAssert.AreEqual(rejectHardware ? Array.Empty<byte>() : new byte[] { 5 }, calls);
+        if (!rejectHardware) Assert.Contains("plan unavailable", result.Warning);
+    }
+
     [TestMethod]
     public void UnknownMode_DoesNotPreventSavingOtherSessionPreferences()
     {
@@ -82,6 +289,8 @@ public sealed class McpPowerModeTests
         var writes = new List<byte>();
         var hardware = new ModeHardware { BeforeWrite = writes.Add };
         var vm = Create(hardware, PowerSourceKind.Ac);
+        var plans = new List<byte>();
+        vm.PowerPlanTestExecutor = mode => { plans.Add(mode); return (true, string.Empty); };
         var gate = (SemaphoreSlim)typeof(MainViewModel)
             .GetField("_modeSwitchGate", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(vm)!;
         var restoring = typeof(MainViewModel).GetField("_isRestoringSession", BindingFlags.Instance | BindingFlags.NonPublic)!;
@@ -110,6 +319,7 @@ public sealed class McpPowerModeTests
             Assert.IsTrue(await gate.WaitAsync(TimeSpan.FromSeconds(15)));
             gate.Release();
             CollectionAssert.AreEqual(duringRestore ? new byte[] { 6 } : Array.Empty<byte>(), writes);
+            CollectionAssert.AreEqual(writes, plans);
             Assert.AreEqual((byte)(duringRestore ? 6 : 4), vm.ActivePowerMode);
         }
         finally { store.Save(original); }
@@ -216,6 +426,8 @@ public sealed class McpPowerModeTests
         var writes = new List<byte>();
         var hardware = new ModeHardware { BeforeWrite = writes.Add };
         var vm = Create(hardware, PowerSourceKind.Ac);
+        var plans = new List<byte>();
+        vm.PowerPlanTestExecutor = mode => { plans.Add(mode); return (true, string.Empty); };
         var gate = (SemaphoreSlim)typeof(MainViewModel)
             .GetField("_modeSwitchGate", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(vm)!;
         try
@@ -231,6 +443,7 @@ public sealed class McpPowerModeTests
             await Task.WhenAll(cancelled, immediate, latest).WaitAsync(TimeSpan.FromSeconds(15));
 
             CollectionAssert.AreEqual(new byte[] { 0, 4 }, writes);
+            CollectionAssert.AreEqual(writes, plans);
             Assert.AreEqual((byte)4, vm.ActivePowerMode);
             Assert.AreEqual((byte)4, store.GetSnapshot().Session.AcPowerMode);
             Assert.IsNull(vm.PendingPowerMode);

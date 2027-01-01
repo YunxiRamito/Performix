@@ -98,6 +98,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Keep the notices referenced by About available in local and packaged releases. -->
+    <Content Include="..\..\LICENSE;..\..\THIRD-PARTY-NOTICES.md" Link="%(Filename)%(Extension)"
+             CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\..\LICENSES\*.txt" Link="LICENSES\%(Filename)%(Extension)"
+             CopyToPublishDirectory="PreserveNewest" />
     <Content Include="Assets\appicon.ico">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
@@ -126,6 +131,8 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
   </ItemGroup>
+
+  <Import Project="..\Performix.XtuBridge\BuildIntelBridge.targets" />
 
   <!-- Do not re-add a hand-written makepri target here. The old Predex.pri generation
        (makepri.exe + staging directory, AfterTargets="Build") was a root cause of startup

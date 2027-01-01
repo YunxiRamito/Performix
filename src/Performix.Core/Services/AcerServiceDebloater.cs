@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Linq;
+using System.Management;
 using System.ServiceProcess;
-using Microsoft.Win32;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using PreySense.Core.Configuration;
 using PreySense.Helpers;
 
 namespace PreySense.Core.Services
@@ -37,23 +39,11 @@ namespace PreySense.Core.Services
             "AcerCentralService"
         };
 
-        private static readonly string[] ExtraProcessNames =
-        {
-            "PredatorSense",
-            "AcerService",
-            "AcerQuickAccess",
-            "AcerAgentService",
-            "AcerCentralService",
-            "AcerHardwareService",
-            "AcerQAAgent",
-            "AcerCCAgent",
-            "AcerDIAgent",
-            "ADESv2Svc",
-            "AcerServiceWrapper",
-            "AcerSystemCentralService",
-            "AICO_svc",
-            "AICO2_svc"
-        };
+        // Discovery is broader than write access. Never infer ownership from executable
+        // paths, process metadata, display names, or a saved configuration alone.
+        private static readonly HashSet<string> WritableNames = new(ManagedServices, StringComparer.OrdinalIgnoreCase);
+        public static bool IsManagedService(string? name) =>
+            name != null && WritableNames.Contains(name) && !ExcludedServiceNames.Contains(name);
 
         private static readonly HashSet<string> ExcludedServiceNames = new(StringComparer.OrdinalIgnoreCase)
         {
@@ -74,7 +64,15 @@ namespace PreySense.Core.Services
         /// Returns all known and dynamically discovered Acer/Predator services on this machine.
         /// </summary>
         public static List<string> GetAllAcerServiceNames()
+            => GetAllAcerServiceNames(out _);
+
+        /// <summary>
+        /// The built-in candidates are still returned if service enumeration fails.
+        /// Readers must not interpret an incomplete scan as proof that no services exist.
+        /// </summary>
+        public static List<string> GetAllAcerServiceNames(out bool enumerationSucceeded)
         {
+            enumerationSucceeded = false;
             var services = new HashSet<string>(ManagedServices, StringComparer.OrdinalIgnoreCase);
             try
             {
@@ -102,6 +100,7 @@ namespace PreySense.Core.Services
                         }
                     }
                 }
+                enumerationSucceeded = true;
             }
             catch (Exception ex)
             {
@@ -143,251 +142,234 @@ namespace PreySense.Core.Services
             return list;
         }
 
-        public static bool AreAllServicesDisabled()
+        private const string RestoreKey = "AcerServiceRestoreV1";
+        private static readonly object Gate = new();
+        public static string? LastError { get; private set; }
+
+        public static bool AreAllServicesDisabled() =>
+            TryGetAllServicesDisabled(out var disabled) && disabled;
+
+        public static bool TryGetAllServicesDisabled(out bool disabled)
         {
-            var allNames = GetAllAcerServiceNames();
-            foreach (var name in allNames)
-            {
-                try
-                {
-                    using var sc = new ServiceController(name);
-                    if (sc.Status == ServiceControllerStatus.Running || sc.StartType != ServiceStartMode.Disabled)
-                    {
-                        return false;
-                    }
-                }
-                catch
-                {
-                    // If service not installed, ignore
-                }
-            }
-            return true;
-        }
-
-        public static bool StopAndDisableAll()
-        {
-            bool allSucceeded = true;
-            var services = GetAllAcerServiceNames();
-            foreach (var name in services)
-            {
-                if (!IsServiceInstalled(name))
-                    continue; // Not present — silent on disable; nothing to stop.
-
-                try
-                {
-                    SetServiceStartMode(name, "disabled");
-                    using var sc = new ServiceController(name);
-                    if (sc.Status == ServiceControllerStatus.Running || sc.Status == ServiceControllerStatus.StartPending)
-                    {
-                        sc.Stop();
-                        try
-                        {
-                            sc.WaitForStatus(ServiceControllerStatus.Stopped, TimeSpan.FromSeconds(3));
-                        }
-                        catch (System.ServiceProcess.TimeoutException)
-                        {
-                        }
-                    }
-                    AppLogger.Log($"AcerServiceDebloater: Stopped and disabled {name}");
-                }
-                catch (Exception ex)
-                {
-                    allSucceeded = false;
-                    AppLogger.Log($"AcerServiceDebloater: Failed to stop/disable {name}: {ex.Message}");
-                }
-            }
-
-            KillRunningAcerProcesses();
-            if (!RemoveAcerScheduledTasks())
-                allSucceeded = false;
-            SaveState(isDebloated: true);
-            return allSucceeded;
-        }
-
-        public static void KillRunningAcerProcesses()
-        {
-            int self = Environment.ProcessId;
-            var managedServices = GetAllAcerServiceNames();
-
-            foreach (Process process in Process.GetProcesses())
-            {
-                using (process)
-                {
-                    string name;
-                    try
-                    {
-                        if (process.Id == self)
-                            continue;
-                        name = process.ProcessName;
-                    }
-                    catch
-                    {
-                        continue;
-                    }
-
-                    if (name.Equals("PreySense", StringComparison.OrdinalIgnoreCase))
-                        continue;
-
-                    bool isManagedService = managedServices.Any(service =>
-                        service.Equals(name, StringComparison.OrdinalIgnoreCase));
-                    bool isAcerProcess = name.StartsWith("Acer", StringComparison.OrdinalIgnoreCase);
-                    bool isExtra = ExtraProcessNames.Any(extra =>
-                        extra.Equals(name, StringComparison.OrdinalIgnoreCase));
-                    bool isAcerOwnedBinary = IsAcerOwnedBinary(process);
-                    if (!isManagedService && !isAcerProcess && !isExtra && !isAcerOwnedBinary)
-                        continue;
-
-                    try
-                    {
-                        process.Kill(entireProcessTree: true);
-                        AppLogger.Log($"AcerServiceDebloater: Killed {name} (PID {process.Id})");
-                    }
-                    catch (Exception ex)
-                    {
-                        AppLogger.Log($"AcerServiceDebloater: Failed to kill {name}: {ex.Message}");
-                    }
-                }
-            }
-        }
-
-        private static bool IsAcerOwnedBinary(Process process)
-        {
+            disabled = false;
             try
             {
-                string path = process.MainModule?.FileName ?? "";
-                if (path.Contains(@"\Acer\", StringComparison.OrdinalIgnoreCase)
-                    || path.Contains(@"\Predator", StringComparison.OrdinalIgnoreCase)
-                    || path.Contains("predatorservice.inf_", StringComparison.OrdinalIgnoreCase))
-                    return true;
-
-                string company = process.MainModule?.FileVersionInfo.CompanyName ?? "";
-                return company.Contains("Acer", StringComparison.OrdinalIgnoreCase);
-            }
-            catch
-            {
-                return false;
-            }
-        }
-
-        private static bool RemoveAcerScheduledTasks()
-        {
-            try
-            {
-                Type? schedulerType = Type.GetTypeFromProgID("Schedule.Service");
-                if (schedulerType == null)
-                    return false;
-
-                dynamic scheduler = Activator.CreateInstance(schedulerType)!;
-                scheduler.Connect();
-                return RemoveAcerScheduledTasksFromFolder(scheduler.GetFolder(@"\"));
+                var states = new WindowsServices().Installed().Select(WindowsServices.ReadState).ToArray();
+                if (states.Length == 0) return false;
+                disabled = states.All(s => s.Mode == ServiceStartMode.Disabled && !s.Running);
+                return true;
             }
             catch (Exception ex)
             {
-                AppLogger.Log($"AcerServiceDebloater: Failed to inspect scheduled tasks: {ex.Message}");
+                AppLogger.Log($"Acer service scan failed: {ex.Message}");
                 return false;
             }
         }
 
-        private static bool RemoveAcerScheduledTasksFromFolder(dynamic folder)
+        public static bool HasPendingRestore()
         {
-            bool allSucceeded = true;
-
-            foreach (dynamic subFolder in folder.GetFolders(0))
+            try { return ConfigurationService.Instance.GetSnapshot().AdditionalSettings?.ContainsKey(RestoreKey) == true; }
+            catch (Exception ex)
             {
-                if (!RemoveAcerScheduledTasksFromFolder(subFolder))
-                    allSucceeded = false;
+                AppLogger.Log($"Acer service restore state unavailable: {ex.Message}");
+                return false;
             }
+        }
 
-            var tasksToDelete = new List<string>();
-            foreach (dynamic task in folder.GetTasks(1))
-            {
-                if (IsAcerScheduledTask(task))
-                    tasksToDelete.Add((string)task.Name);
-            }
+        public static bool StopAndDisableAll() => StopAndDisableAll(null);
+        public static bool StopAndDisableAll(IReadOnlyCollection<string>? confirmedNames) =>
+            Run(batch => batch.Disable(confirmedNames));
 
-            foreach (string taskName in tasksToDelete)
+        public static bool EnableAndStartAll() => Run(batch => batch.Restore());
+
+        private static bool Run(Action<ServiceBatch> operation)
+        {
+            lock (Gate)
             {
+                LastError = null;
                 try
                 {
-                    folder.DeleteTask(taskName, 0);
-                    AppLogger.Log($"AcerServiceDebloater: Removed scheduled task {taskName}");
+                    var config = ConfigurationService.Instance;
+                    operation(new ServiceBatch(new WindowsServices(), () => ReadRestore(config.GetSnapshot()),
+                        pending => config.Update(cfg => SaveRestore(cfg, pending))));
+                    return true;
                 }
                 catch (Exception ex)
                 {
-                    allSucceeded = false;
-                    AppLogger.Log($"AcerServiceDebloater: Failed to remove scheduled task {taskName}: {ex.Message}");
+                    LastError = ex.Message;
+                    AppLogger.Log($"Acer service operation failed: {LastError}");
+                    return false;
                 }
             }
-
-            return allSucceeded;
         }
 
-        private static bool IsAcerScheduledTask(dynamic task)
+        // Extension data survives older builds. No service name from the journal is
+        // trusted until the whole batch passes validation. The old bool alone cannot
+        // reconstruct Manual/Automatic, previous running state, or user-disabled services.
+        internal static State[] ReadRestore(PreySenseConfig config)
         {
-            string identity = $"{task.Name} {task.Path}";
-            try
-            {
-                foreach (dynamic action in task.Definition.Actions)
-                    identity += $" {action.Path} {action.Arguments} {action.WorkingDirectory}";
-            }
-            catch
-            {
-                // Some non-executable action types do not expose executable properties.
-            }
-
-            return identity.Contains("Acer", StringComparison.OrdinalIgnoreCase)
-                || identity.Contains("Predator", StringComparison.OrdinalIgnoreCase)
-                || identity.Contains("CareCenter", StringComparison.OrdinalIgnoreCase)
-                || identity.Contains("QuickAccess", StringComparison.OrdinalIgnoreCase)
-                || identity.Contains("DeviceInfo", StringComparison.OrdinalIgnoreCase);
+            if (config.AdditionalSettings?.TryGetValue(RestoreKey, out var element) != true) return [];
+            return element.Deserialize<State[]>() is { Length: > 0 } states
+                ? states : throw new InvalidDataException("Acer service restore record is invalid.");
         }
 
-        public static bool EnableAndStartAll()
+        internal static void SaveRestore(PreySenseConfig config, State[] pending)
         {
-            bool allSucceeded = true;
-            var services = GetAllAcerServiceNames();
-            foreach (var name in services)
-            {
-                if (!IsServiceInstalled(name))
-                {
-                    allSucceeded = false;
-                    AppLogger.Log($"AcerServiceDebloater: Service not found while enabling: {name}");
-                    continue;
-                }
+            if (pending.Length == 0) config.AdditionalSettings?.Remove(RestoreKey);
+            else (config.AdditionalSettings ??= new())[RestoreKey] = JsonSerializer.SerializeToElement(pending);
+            config.General.AcerServicesDebloated = pending.Length != 0;
+        }
 
-                try
+        internal sealed record State([property: JsonRequired] string Name,
+            [property: JsonRequired] ServiceStartMode Mode, [property: JsonRequired] bool Running);
+
+        internal interface IServiceBackend
+        {
+            IReadOnlyList<string> Installed();
+            State Read(string name);
+            void Stop(string name);
+            void Start(string name);
+            void ChangeMode(string name, ServiceStartMode mode);
+        }
+
+        // A journal entry is committed before touching the corresponding service.
+        // If a batch fails, only entries that could not be restored remain for retry.
+        internal sealed class ServiceBatch(IServiceBackend services, Func<State[]> load, Action<State[]> save)
+        {
+            public void Disable(IReadOnlyCollection<string>? confirmedNames)
+            {
+                if (load().Length != 0)
+                    throw new InvalidOperationException("Restore the pending Acer service changes first.");
+
+                var names = services.Installed().Where(IsManagedService)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .Where(n => confirmedNames == null || confirmedNames.Contains(n, StringComparer.OrdinalIgnoreCase));
+                var plan = names.Select(services.Read).Where(s => s.Mode != ServiceStartMode.Disabled).ToArray();
+                if (plan.Length == 0) throw new InvalidOperationException("No enabled Acer services found.");
+                Validate(plan);
+
+                var pending = new List<State>();
+                foreach (var before in plan)
                 {
-                    SetServiceStartMode(name, "auto");
-                    using var sc = new ServiceController(name);
-                    if (sc.Status != ServiceControllerStatus.Running)
+                    try
                     {
-                        sc.Start();
-                        sc.WaitForStatus(ServiceControllerStatus.Running, TimeSpan.FromSeconds(3));
+                        if (services.Read(before.Name) != before)
+                            throw new InvalidOperationException("Service state changed. Refresh and try again.");
+                        save([.. pending, before]);
+                        pending.Add(before);
+                        if (before.Running) services.Stop(before.Name);
+                        services.ChangeMode(before.Name, ServiceStartMode.Disabled);
+                        if (services.Read(before.Name) != new State(before.Name, ServiceStartMode.Disabled, false))
+                            throw new InvalidOperationException("Stop or startup mode could not be verified.");
                     }
-                    AppLogger.Log($"AcerServiceDebloater: Enabled and started {name}");
-                }
-                catch (Exception ex)
-                {
-                    allSucceeded = false;
-                    AppLogger.Log($"AcerServiceDebloater: Failed to start {name}: {ex.Message}");
+                    catch (Exception ex)
+                    {
+                        var failure = $"Disable {before.Name}: {ex.Message}";
+                        if (pending.Count > 0)
+                        {
+                            try { Restore(); }
+                            catch (Exception undo)
+                            {
+                                throw new InvalidOperationException($"{failure} Restore pending. {undo.Message}", ex);
+                            }
+                        }
+                        throw new InvalidOperationException(failure, ex);
+                    }
                 }
             }
 
-            SaveState(isDebloated: false);
-            return allSucceeded;
+            public void Restore()
+            {
+                var records = load();
+                if (records.Length == 0)
+                    throw new InvalidOperationException("No saved Acer service state to restore.");
+                Validate(records);
+                var pending = records.ToList();
+                var failures = new List<string>();
+                foreach (var before in records.Reverse())
+                {
+                    try
+                    {
+                        var current = services.Read(before.Name);
+                        if (current.Mode == ServiceStartMode.Disabled)
+                        {
+                            services.ChangeMode(before.Name, before.Mode);
+                            current = services.Read(before.Name);
+                            if (current.Mode != before.Mode)
+                                throw new InvalidOperationException("Restored startup mode could not be verified.");
+                        }
+                        else if (current.Mode != before.Mode)
+                            throw new InvalidOperationException("Startup mode was changed outside Performix.");
+                        if (before.Running && !current.Running) services.Start(before.Name);
+                        var after = services.Read(before.Name);
+                        if (after.Mode != before.Mode || (before.Running && !after.Running))
+                            throw new InvalidOperationException("Restore could not be verified.");
+                        pending.Remove(before);
+                    }
+                    catch (Exception ex) { failures.Add($"Restore {before.Name}: {ex.Message}"); }
+                }
+                save(pending.ToArray());
+                if (failures.Count > 0) throw new InvalidOperationException(string.Join(" ", failures));
+            }
+
+            private static void Validate(State[] records)
+            {
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var entry in records)
+                    if (entry == null || !IsManagedService(entry.Name) || !seen.Add(entry.Name) ||
+                        entry.Mode is not (ServiceStartMode.Automatic or ServiceStartMode.Manual))
+                        throw new InvalidDataException("Invalid Acer service name or startup mode.");
+            }
         }
 
-        private static bool IsServiceInstalled(string serviceName)
+        private sealed class WindowsServices : IServiceBackend
         {
-            try
+            public IReadOnlyList<string> Installed()
             {
-                using var key = Registry.LocalMachine.OpenSubKey(
-                    $@"SYSTEM\CurrentControlSet\Services\{serviceName}");
-                return key != null;
+                var all = ServiceController.GetServices();
+                try { return all.Select(sc => sc.ServiceName).Where(IsManagedService).ToArray(); }
+                finally { foreach (var sc in all) sc.Dispose(); }
             }
-            catch
+
+            public State Read(string name) => ReadState(name);
+
+            public static State ReadState(string name)
             {
-                return false;
+                using var sc = new ServiceController { ServiceName = name };
+                if ((sc.ServiceType & (ServiceType.Win32OwnProcess | ServiceType.Win32ShareProcess)) == 0)
+                    throw new InvalidOperationException($"{name} is not a Windows user-mode service.");
+                return sc.Status switch
+                {
+                    ServiceControllerStatus.Running => new(name, sc.StartType, true),
+                    ServiceControllerStatus.Stopped => new(name, sc.StartType, false),
+                    _ => throw new InvalidOperationException($"{name} is paused or changing state.")
+                };
+            }
+
+            public void Stop(string name)
+            {
+                using var sc = new ServiceController { ServiceName = name };
+                // Stop() alone recursively stops dependent services, potentially including PSSvc.
+                sc.Stop(stopDependentServices: false);
+                sc.WaitForStatus(ServiceControllerStatus.Stopped, TimeSpan.FromSeconds(5));
+            }
+
+            public void Start(string name)
+            {
+                using var sc = new ServiceController { ServiceName = name };
+                sc.Start();
+                sc.WaitForStatus(ServiceControllerStatus.Running, TimeSpan.FromSeconds(5));
+            }
+
+            public void ChangeMode(string name, ServiceStartMode mode)
+            {
+                if (!IsManagedService(name)) throw new InvalidOperationException("Service is not managed.");
+                // ChangeStartMode updates the live SCM configuration and reports a Win32_Service
+                // result. Editing the service registry key directly could silently fail or go stale.
+                using var service = new ManagementObject($"Win32_Service.Name='{name}'");
+                object? result = service.InvokeMethod("ChangeStartMode", new object[] { mode.ToString() });
+                if (result is not uint code || code != 0)
+                    throw new InvalidOperationException($"ChangeStartMode({mode}) failed ({result ?? "no result"}).");
             }
         }
 
@@ -417,25 +399,6 @@ namespace PreySense.Core.Services
             {
                 AppLogger.Log($"AcerServiceDebloater: Failed to read configuration state: {ex.Message}");
                 return false;
-            }
-        }
-
-        private static void SetServiceStartMode(string serviceName, string mode)
-        {
-            SetServiceStartModeRegistry(serviceName, mode.Equals("disabled", StringComparison.OrdinalIgnoreCase) ? 4 : 2);
-        }
-
-        private static void SetServiceStartModeRegistry(string serviceName, int startDword)
-        {
-            try
-            {
-                using var key = Registry.LocalMachine.OpenSubKey(
-                    $@"SYSTEM\CurrentControlSet\Services\{serviceName}", writable: true);
-                key?.SetValue("Start", startDword, RegistryValueKind.DWord);
-            }
-            catch
-            {
-                // Non-fatal for services that are not installed.
             }
         }
     }

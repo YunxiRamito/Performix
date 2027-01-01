@@ -13,6 +13,8 @@
 
   <ItemGroup>
     <Using Include="Microsoft.VisualStudio.TestTools.UnitTesting" />
+    <!-- Exercise the controller against an in-memory contract. Never link the SDK loader. -->
+    <Compile Include="..\..\src\Performix.XtuBridge\IntelController.cs" Link="XtuBridge\IntelController.cs" />
   </ItemGroup>
 
   <ItemGroup>
@@ -34,6 +36,7 @@
   -->
   <ItemGroup>
     <Compile Include="..\..\src\Performix.App\Services\UpdateClient.cs" Link="Update\UpdateClient.cs" />
+    <Compile Include="..\..\src\Performix.App\Services\PredatorKeyState.cs" Link="Hotkeys\PredatorKeyState.cs" />
     <Compile Include="..\..\src\Performix.App\Services\Update\SemanticVersion.cs" Link="Update\SemanticVersion.cs" />
     <Compile Include="..\..\src\Performix.App\Services\Update\UpdateManifest.cs" Link="Update\UpdateManifest.cs" />
     <Compile Include="..\..\src\Performix.App\Services\Update\UpdateOptions.cs" Link="Update\UpdateOptions.cs" />
@@ -82,6 +85,7 @@
     <Compile Include="..\..\src\Performix.App\Shell\ShellWindowPlacement.cs" Link="Shell\ShellWindowPlacement.cs" />
     <Compile Include="..\..\src\Performix.App\Shell\BrandMarkTint.cs" Link="Shell\BrandMarkTint.cs" />
     <Compile Include="..\..\src\Performix.App\Services\DeviceChangeRouter.cs" Link="Services\DeviceChangeRouter.cs" />
+    <Compile Include="..\..\src\Performix.App\Services\SettingsCatalog.cs" Link="Services\SettingsCatalog.cs" />
 
     <!--
       Personalisation → Interface: the four home-panel switches. UiPanelState.cs is the whole

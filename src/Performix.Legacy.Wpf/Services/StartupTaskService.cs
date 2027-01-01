@@ -7,6 +7,8 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Xml.Linq;
+using PreySense.Core.Configuration;
+
 namespace PreySense.Frontend.Services
 {
     public static class StartupTaskService
@@ -53,6 +55,7 @@ namespace PreySense.Frontend.Services
         private static long _pendingStartupResolveTickMs;
         private const long StartupResolveReuseWindowMs = 15000;
 
+        public static bool IsAvailable => Registration.IsAvailable;
         public static bool IsStartupEnabled() => Registration.IsEnabled();
 
         public static bool SetStartupEnabled(bool enable)
@@ -244,12 +247,16 @@ namespace PreySense.Frontend.Services
         // All reads/repairs/toggles share a lock, so an in-flight repair cannot recreate a deleted task.
         internal sealed class StartupTaskRegistration(
             Func<string, SchtasksResult> run, Func<string?> executablePath, Func<string?> currentUser,
-            Func<bool?>? readDeclared = null, Action<bool>? writeDeclared = null)
+            Func<bool?>? readDeclared = null, Action<bool>? writeDeclared = null, InstallationProfile? profile = null)
         {
             private readonly object _gate = new();
+            // Even a readback can repair an existing task's executable path. Keep
+            // the entire shared task, including its declared preference, off limits.
+            public bool IsAvailable { get; } = !(profile ?? InstallationProfile.Current).IsPilot;
 
             public bool IsEnabled()
             {
+                if (!IsAvailable) return false;
                 lock (_gate) return TryRead(out string xml) && CanLaunch(xml);
             }
 
@@ -263,6 +270,7 @@ namespace PreySense.Frontend.Services
 
             public bool ResolveStartupPreference()
             {
+                if (!IsAvailable) return false;
                 try
                 {
                     bool? declared = ReadDeclared();
@@ -288,12 +296,14 @@ namespace PreySense.Frontend.Services
             /// <summary>Stores the user's stated intent, even when the task operation failed.</summary>
             public void RecordUserChoice(bool enable)
             {
+                if (!IsAvailable) return;
                 try { WriteDeclared(enable); }
                 catch (Exception ex) { AppLogger.Error($"Startup preference save failed: {ex}"); }
             }
 
             public bool Reconcile(bool allowCreate)
             {
+                if (!IsAvailable) return false;
                 lock (_gate)
                 {
                     // Never re-enable a task or trigger disabled by its owner.
@@ -331,6 +341,7 @@ namespace PreySense.Frontend.Services
 
             public bool SetEnabled(bool enable)
             {
+                if (!IsAvailable) return false;
                 lock (_gate)
                 {
                     if (!enable)

@@ -10,6 +10,8 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Performix.Tests" />
+    <InternalsVisibleTo Include="Performix.RatioCheck" Condition="'$(PerformixLocalRatioCheck)' == 'true'" />
+    <InternalsVisibleTo Include="Performix" />
   </ItemGroup>
 
   <PropertyGroup Condition="'$(Configuration)' == 'Release'">

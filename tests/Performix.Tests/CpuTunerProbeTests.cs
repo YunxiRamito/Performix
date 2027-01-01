@@ -13,8 +13,30 @@ public sealed class CpuTunerProbeTests
     [DataRow("PerfTune", true)]
     [DataRow("xtuui", true)]
     [DataRow("XtuUiLauncher", true)]
+    [DataRow("XTUCLI", true)]
     public void InteractiveClientIsSeparateFromService(string process, bool expected) =>
         Assert.AreEqual(expected, CpuTunerProbe.IsXtuClient(process));
+
+    [TestMethod]
+    public void NamedClientProbeDoesNotTreatDenialAsClearance()
+    {
+        Assert.AreEqual("ThrottleStop", CpuTunerGuard.Check(name => name == "ThrottleStop", () => throw new AssertFailedException()));
+        Assert.AreEqual(CpuTunerGuard.Clear, CpuTunerGuard.Check(name => name == "XtuService", () => CpuTunerGuard.Clear));
+        Assert.AreEqual(CpuTunerGuard.Unknown, CpuTunerGuard.Check(_ => throw new UnauthorizedAccessException(), () => CpuTunerGuard.Clear));
+        Assert.AreEqual("XtuCLI", CpuTunerGuard.Check(name => name == "ThrottleStop"
+            ? throw new UnauthorizedAccessException() : name == "XtuCLI", () => CpuTunerGuard.Clear));
+        Assert.AreEqual("ThrottleStop", CpuTunerGuard.Check(_ => false, () => "ThrottleStop"));
+        Assert.AreEqual(CpuTunerGuard.Unknown, CpuTunerGuard.Check(_ => false, () => throw new System.TimeoutException()));
+        Assert.AreEqual(CpuTunerGuard.Unknown, CpuTunerGuard.Check(_ => false, () => "invalid"));
+    }
+
+    [TestMethod]
+    [DataRow(false, false, "unknown")]
+    [DataRow(true, false, "unknown")]
+    [DataRow(false, true, "unknown")]
+    [DataRow(true, true, "clear")]
+    public void SelfAloneDoesNotProveThatTheHostProcessListIsVisible(bool self, bool service, string expected) =>
+        Assert.AreEqual(expected, CpuTunerGuard.NegativeInventory(self, service));
 
     [TestMethod]
     public void ProcessEnumerationKeepsPositiveEvidenceOnFailure()

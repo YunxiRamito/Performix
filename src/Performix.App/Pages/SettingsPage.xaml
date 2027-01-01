@@ -1,205 +1,156 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!--
-  Settings — the directory page (settings IA v2, compact icon-row layout).
-
-  Six entries, one row each: icon + name + chevron. No subtitle sentence per row and no page
-  subtitle — the design review asked for the weight to sit on the icon and the name, so the
-  only words on this page are the six names plus the version.
-
-    General          Language / Run on Startup / Always on Top / Special Key Wake + Power
-                     Configuration (on battery, on AC, USB power-off charging, battery limit)
-    Personalisation  Theme (appearance mode / window style / material / accent) + Interface
-                     (four panel-row switches)
-    Tuning           fan curves + CPU scheduling + GPU overclocking (Pages\TuningPage)
-    Services         Acer OEM background services (PSSvc is never touched)
-    Update           the real update state machine
-    About            version, build time, architecture, licence, repository link
-
-  ICONS — Segoe Fluent Icons through FontIcon, no hand-drawn bitmaps:
-    General          E713  Setting
-    Personalisation  E790  Color
-    Tuning           E9F5  SpeedHigh / tuning glyph (the same one Home's Tuning tile uses)
-    Services         E90F  Repair
-    Update           E896  Download
-    About            E946  Info
-
-  RULES
-    • only a directory: no setting is duplicated here, every row navigates (SHELL-CONTRACT §2)
-    • one card; row = setup from SettingRowButtonStyle, so hover/pressed match the rest of the app
-    • the version string sits at the top right of the page header — the shell title bar is
-      reserved for the wordmark and the CPU/GPU temperatures (UI-ARCH §2.8)
-    • text is the English source string through Loc.T(); long explanations belong to the page
-      that owns the control, not to this list
--->
 <Page
     x:Class="Predex.WinUI.Pages.SettingsPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
-    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     xmlns:local="using:Predex.WinUI"
-    mc:Ignorable="d"
+    xmlns:pages="using:Predex.WinUI.Pages"
     Background="Transparent"
     IsTabStop="True" UseSystemFocusVisuals="False"
+    KeyboardAcceleratorPlacementMode="Hidden"
     AutomationProperties.AutomationId="PageSettings"
     AutomationProperties.Name="{x:Bind local:Loc.T('Settings')}">
-
+  <Page.KeyboardAccelerators>
+    <KeyboardAccelerator Modifiers="Control" Key="F" Invoked="FocusSearch_Invoked"/>
+  </Page.KeyboardAccelerators>
   <Page.Resources>
-    <!-- One navigation row: icon | name | chevron. 40 DIP is the compact rhythm (36 was too
-         tight against a 16 px icon, 44 wasted a row of the 480 DIP page body). -->
-    <Style x:Key="SettingsEntryRowStyle" TargetType="Grid">
-      <Setter Property="ColumnSpacing" Value="{StaticResource GapGroup}"/>
-      <Setter Property="HorizontalAlignment" Value="Stretch"/>
+    <Style x:Key="DirectoryHeading" TargetType="TextBlock">
+      <Setter Property="FontSize" Value="14"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Foreground" Value="{ThemeResource PageTextPrimaryBrush}"/>
+      <Setter Property="Margin" Value="2,0,0,6"/>
+      <Setter Property="AutomationProperties.HeadingLevel" Value="Level2"/>
     </Style>
-
-    <Style x:Key="SettingsEntryIconStyle" TargetType="FontIcon">
+    <Style x:Key="Shortcut" TargetType="Button">
+      <Setter Property="HorizontalAlignment" Value="Stretch"/>
+      <Setter Property="Padding" Value="6,10"/>
+      <Setter Property="MinHeight" Value="44"/>
+      <Setter Property="CornerRadius" Value="{StaticResource AppOverlayCornerRadius}"/>
+    </Style>
+    <Style x:Key="DirectoryIcon" TargetType="FontIcon">
       <Setter Property="FontFamily" Value="Segoe Fluent Icons"/>
-      <Setter Property="FontSize" Value="{StaticResource FontSizePageTitle}"/>
-      <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}"/>
+      <Setter Property="FontSize" Value="18"/>
       <Setter Property="Width" Value="20"/>
       <Setter Property="VerticalAlignment" Value="Center"/>
       <Setter Property="AutomationProperties.AccessibilityView" Value="Raw"/>
     </Style>
+    <DataTemplate x:Key="DirectoryRow" x:DataType="pages:SettingsRow">
+      <Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+              MinHeight="52" Margin="0,0,0,3" Padding="12,6"
+              CornerRadius="{StaticResource AppControlCornerRadius}"
+              Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+              BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+              Click="Row_Click" AutomationProperties.AutomationId="{x:Bind Id}"
+              AutomationProperties.Name="{x:Bind Title}" AutomationProperties.HelpText="{x:Bind Description}">
+        <Grid ColumnSpacing="12">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto"/>
+            <ColumnDefinition Width="*"/>
+            <ColumnDefinition Width="Auto"/>
+          </Grid.ColumnDefinitions>
+          <FontIcon Glyph="{x:Bind Icon}" Style="{StaticResource DirectoryIcon}"
+                    Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"/>
+          <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+            <TextBlock Text="{x:Bind Title}" FontSize="14" TextWrapping="Wrap"
+                       Foreground="{ThemeResource PageTextPrimaryBrush}"/>
+            <TextBlock Text="{x:Bind Description}" FontSize="12" TextWrapping="Wrap"
+                       AutomationProperties.AutomationId="{x:Bind VersionId}"
+                       Foreground="{ThemeResource PageTextSecondaryBrush}"/>
+          </StackPanel>
+          <FontIcon Grid.Column="2" Glyph="&#xE76C;" FontSize="12" Style="{StaticResource DirectoryIcon}"
+                    Foreground="{ThemeResource PageTextSecondaryBrush}"/>
+        </Grid>
+      </Button>
+    </DataTemplate>
   </Page.Resources>
 
-  <ScrollViewer Padding="12,12,12,12"
-                HorizontalScrollBarVisibility="Disabled"
-                VerticalScrollBarVisibility="Auto">
-    <StackPanel Spacing="8" MaxWidth="640" HorizontalAlignment="Stretch">
-
-      <!-- Version only: the shell title bar already says 设置, and the six names below say what
-           is in here. No explanatory sentence. -->
-      <TextBlock Text="{x:Bind VersionText}"
-                 FontSize="11" Foreground="{StaticResource TextMutedBrush}"
-                 HorizontalAlignment="Right"
-                 ToolTipService.ToolTip="{x:Bind VersionText}"
-                 AutomationProperties.AutomationId="TxtSettingsVersion"/>
-
-      <!-- ═══ SIX ENTRIES ═══ -->
-      <Border Style="{StaticResource CardStyle}">
-        <StackPanel Spacing="0">
-
-          <Button x:Name="BtnSettingsGeneral"
-                  Style="{StaticResource SettingRowButtonStyle}"
-                  Padding="8,0"
-                  MinHeight="40" Click="OpenGeneral_Click"
-                  AutomationProperties.AutomationId="BtnSettingsGeneral"
-                  AutomationProperties.Name="{x:Bind local:Loc.T('General')}">
-            <Grid Style="{StaticResource SettingsEntryRowStyle}">
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto"/>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="Auto"/>
-              </Grid.ColumnDefinitions>
-              <FontIcon Grid.Column="0" Glyph="&#xE713;"
-                        Style="{StaticResource SettingsEntryIconStyle}"/>
-              <TextBlock Grid.Column="1" Text="{x:Bind local:Loc.T('General')}"
-                         Style="{StaticResource SettingLabelStyle}"/>
-              <TextBlock Grid.Column="2" Style="{StaticResource SettingChevronStyle}"/>
-            </Grid>
-          </Button>
-
-          <Button x:Name="BtnSettingsPersonalize"
-                  Style="{StaticResource SettingRowButtonStyle}"
-                  Padding="8,0"
-                  MinHeight="40" Click="OpenPersonalize_Click"
-                  AutomationProperties.AutomationId="BtnSettingsPersonalize"
-                  AutomationProperties.Name="{x:Bind local:Loc.T('Personalisation')}">
-            <Grid Style="{StaticResource SettingsEntryRowStyle}">
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto"/>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="Auto"/>
-              </Grid.ColumnDefinitions>
-              <FontIcon Grid.Column="0" Glyph="&#xE790;"
-                        Style="{StaticResource SettingsEntryIconStyle}"/>
-              <TextBlock Grid.Column="1" Text="{x:Bind local:Loc.T('Personalisation')}"
-                         Style="{StaticResource SettingLabelStyle}"/>
-              <TextBlock Grid.Column="2" Style="{StaticResource SettingChevronStyle}"/>
-            </Grid>
-          </Button>
-
-          <Button x:Name="BtnSettingsTuning"
-                  Style="{StaticResource SettingRowButtonStyle}"
-                  Padding="8,0"
-                  MinHeight="40" Click="OpenTuning_Click"
-                  AutomationProperties.AutomationId="BtnSettingsTuning"
-                  AutomationProperties.Name="{x:Bind local:Loc.T('Tuning')}">
-            <Grid Style="{StaticResource SettingsEntryRowStyle}">
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto"/>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="Auto"/>
-              </Grid.ColumnDefinitions>
-              <FontIcon Grid.Column="0" Glyph="&#xE9F5;"
-                        Style="{StaticResource SettingsEntryIconStyle}"/>
-              <TextBlock Grid.Column="1" Text="{x:Bind local:Loc.T('Tuning')}"
-                         Style="{StaticResource SettingLabelStyle}"/>
-              <TextBlock Grid.Column="2" Style="{StaticResource SettingChevronStyle}"/>
-            </Grid>
-          </Button>
-
-          <Button x:Name="BtnSettingsServices"
-                  Style="{StaticResource SettingRowButtonStyle}"
-                  Padding="8,0"
-                  MinHeight="40" Click="OpenServices_Click"
-                  AutomationProperties.AutomationId="BtnSettingsServices"
-                  AutomationProperties.Name="{x:Bind ServicesLabel, Mode=OneWay}">
-            <Grid Style="{StaticResource SettingsEntryRowStyle}">
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto"/>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="Auto"/>
-              </Grid.ColumnDefinitions>
-              <FontIcon Grid.Column="0" Glyph="&#xE90F;"
-                        Style="{StaticResource SettingsEntryIconStyle}"/>
-              <TextBlock Grid.Column="1" Text="{x:Bind ServicesLabel, Mode=OneWay}"
-                         Style="{StaticResource SettingLabelStyle}"/>
-              <TextBlock Grid.Column="2" Style="{StaticResource SettingChevronStyle}"/>
-            </Grid>
-          </Button>
-
-          <Button x:Name="BtnSettingsUpdate"
-                  Style="{StaticResource SettingRowButtonStyle}"
-                  Padding="8,0"
-                  MinHeight="40" Click="OpenUpdate_Click"
-                  AutomationProperties.AutomationId="BtnSettingsUpdate"
-                  AutomationProperties.Name="{x:Bind local:Loc.T('Update')}">
-            <Grid Style="{StaticResource SettingsEntryRowStyle}">
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto"/>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="Auto"/>
-              </Grid.ColumnDefinitions>
-              <FontIcon Grid.Column="0" Glyph="&#xE896;"
-                        Style="{StaticResource SettingsEntryIconStyle}"/>
-              <TextBlock Grid.Column="1" Text="{x:Bind local:Loc.T('Update')}"
-                         Style="{StaticResource SettingLabelStyle}"/>
-              <TextBlock Grid.Column="2" Style="{StaticResource SettingChevronStyle}"/>
-            </Grid>
-          </Button>
-
-          <Button x:Name="BtnSettingsAbout"
-                  Style="{StaticResource SettingRowButtonStyle}"
-                  Padding="8,0"
-                  MinHeight="40" Click="OpenAbout_Click"
-                  AutomationProperties.AutomationId="BtnSettingsAbout"
-                  AutomationProperties.Name="{x:Bind local:Loc.T('About')}">
-            <Grid Style="{StaticResource SettingsEntryRowStyle}">
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto"/>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="Auto"/>
-              </Grid.ColumnDefinitions>
-              <FontIcon Grid.Column="0" Glyph="&#xE946;"
-                        Style="{StaticResource SettingsEntryIconStyle}"/>
-              <TextBlock Grid.Column="1" Text="{x:Bind local:Loc.T('About')}"
-                         Style="{StaticResource SettingLabelStyle}"/>
-              <TextBlock Grid.Column="2" Style="{StaticResource SettingChevronStyle}"/>
-            </Grid>
-          </Button>
+  <Grid>
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="*"/>
+    </Grid.RowDefinitions>
+    <Grid x:Name="PageHeader" Padding="12,12,12,0">
+      <TextBox x:Name="SearchBox" MaxLength="96" Padding="36,6,8,6" MinHeight="36"
+               PlaceholderText="{x:Bind local:Loc.T('Search settings')}"
+               AutomationProperties.AutomationId="TxtSettingsSearch"
+               AutomationProperties.Name="{x:Bind local:Loc.T('Search settings')}"
+               AutomationProperties.AcceleratorKey="Ctrl+F"
+               TextChanged="SearchBox_TextChanged" KeyDown="SearchBox_KeyDown"/>
+      <FontIcon IsHitTestVisible="False" HorizontalAlignment="Left" Margin="10,0,0,0"
+                Glyph="&#xE721;" Style="{StaticResource DirectoryIcon}" FontSize="15"
+                Foreground="{ThemeResource PageTextSecondaryBrush}"/>
+    </Grid>
+    <ScrollViewer x:Name="PageScroller" Grid.Row="1" Padding="12,10,12,10"
+                  HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+      <Grid VerticalAlignment="Top">
+        <StackPanel x:Name="DirectoryPanel" Spacing="12">
+          <Grid ColumnSpacing="6">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*"/>
+              <ColumnDefinition Width="*"/>
+              <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+            <Button Style="{StaticResource Shortcut}" Tag="Fans" Click="Shortcut_Click"
+                    AutomationProperties.AutomationId="BtnSettingsFans"
+                    AutomationProperties.Name="{x:Bind local:Loc.T('Fans')}">
+              <StackPanel Orientation="Horizontal" Spacing="6">
+                <FontIcon Style="{StaticResource DirectoryIcon}" Glyph="&#xE9D9;"/>
+                <TextBlock Text="{x:Bind local:Loc.T('Fans')}" TextWrapping="Wrap" TextAlignment="Center"/>
+              </StackPanel>
+            </Button>
+            <Button Grid.Column="1" Style="{StaticResource Shortcut}" Tag="Lighting" Click="Shortcut_Click"
+                    AutomationProperties.AutomationId="BtnSettingsLighting"
+                    AutomationProperties.Name="{x:Bind local:Loc.T('Lighting')}">
+              <StackPanel Orientation="Horizontal" Spacing="6">
+                <FontIcon Style="{StaticResource DirectoryIcon}" Glyph="&#xE9A9;"/>
+                <TextBlock Text="{x:Bind local:Loc.T('Lighting')}" TextWrapping="Wrap" TextAlignment="Center"/>
+              </StackPanel>
+            </Button>
+            <Button Grid.Column="2" Style="{StaticResource Shortcut}" Tag="Overlay" Click="Shortcut_Click"
+                    AutomationProperties.AutomationId="BtnSettingsOverlay"
+                    AutomationProperties.Name="{x:Bind local:Loc.T('Overlay')}">
+              <StackPanel Orientation="Horizontal" Spacing="6">
+                <FontIcon Style="{StaticResource DirectoryIcon}" Glyph="&#xE7C4;"/>
+                <TextBlock Text="{x:Bind local:Loc.T('Overlay')}" TextWrapping="Wrap" TextAlignment="Center"/>
+              </StackPanel>
+            </Button>
+          </Grid>
+          <StackPanel>
+            <TextBlock Text="{x:Bind local:Loc.T('Hardware')}" Style="{StaticResource DirectoryHeading}"/>
+            <ItemsControl x:Name="HardwareRows" ItemTemplate="{StaticResource DirectoryRow}"/>
+          </StackPanel>
+          <StackPanel>
+            <TextBlock Text="{x:Bind local:Loc.T('Application')}" Style="{StaticResource DirectoryHeading}"/>
+            <ItemsControl x:Name="AppRows" ItemTemplate="{StaticResource DirectoryRow}"/>
+          </StackPanel>
         </StackPanel>
-      </Border>
-    </StackPanel>
-  </ScrollViewer>
+        <StackPanel x:Name="SearchPanel" Visibility="Collapsed">
+          <TextBlock x:Name="ResultHeading" Text="{x:Bind local:Loc.T('Search results')}"
+                     Style="{StaticResource DirectoryHeading}" AutomationProperties.LiveSetting="Polite"/>
+          <ItemsControl x:Name="ResultsList" ItemTemplate="{StaticResource DirectoryRow}">
+            <ItemsControl.ItemContainerTransitions>
+              <TransitionCollection>
+                <RepositionThemeTransition IsStaggeringEnabled="False"/>
+              </TransitionCollection>
+            </ItemsControl.ItemContainerTransitions>
+          </ItemsControl>
+          <StackPanel x:Name="RelatedPanel" Visibility="Collapsed" Margin="0,12,0,0">
+            <TextBlock Style="{StaticResource DirectoryHeading}" Text="{x:Bind local:Loc.T('Other settings on this page')}"/>
+            <ItemsControl x:Name="RelatedList" ItemTemplate="{StaticResource DirectoryRow}"/>
+          </StackPanel>
+          <StackPanel x:Name="NoResults" Spacing="10" Margin="8,48" Visibility="Collapsed"
+                      HorizontalAlignment="Center">
+            <FontIcon FontFamily="Segoe Fluent Icons" Glyph="&#xE721;" FontSize="28"
+                      Foreground="{ThemeResource PageTextSecondaryBrush}" AutomationProperties.AccessibilityView="Raw"/>
+            <TextBlock Text="{x:Bind local:Loc.T('No settings found')}" Style="{StaticResource BodyStrongTextBlockStyle}"
+                       TextAlignment="Center" TextWrapping="Wrap" AutomationProperties.AutomationId="TxtNoSettingsFound"/>
+            <TextBlock Text="{x:Bind local:Loc.T('Try a shorter term, like USB or CPU.')}"
+                       TextAlignment="Center" TextWrapping="Wrap" Foreground="{ThemeResource PageTextSecondaryBrush}"/>
+            <Button Content="{x:Bind local:Loc.T('Clear search')}" HorizontalAlignment="Center"
+                    Click="Clear_Click" AutomationProperties.AutomationId="BtnClearSettingsSearch"/>
+          </StackPanel>
+        </StackPanel>
+      </Grid>
+    </ScrollViewer>
+  </Grid>
 </Page>

@@ -13,8 +13,11 @@ namespace PreySense.Frontend.ViewModels
 {
     public partial class MainViewModel
     {
-        private readonly Services.LatestBackgroundWorker<bool> _energySaverWorker =
-            new(PowerLimitController.SetEnergySaverOnBattery, (_, latest) => latest);
+        private int _energySaverRevision;
+        private byte? _windowsPlanRetryMode;
+        private int _planCheckVersion;
+        private byte? _checkingPlanForMode;
+        internal Func<byte, bool>? PowerPlanMatchesTestExecutor { get; set; }
         private readonly object _modeSwitchLock = new();
         private readonly SemaphoreSlim _modeSwitchGate = new(1, 1);
         // A single token owns the leading click and every trailing tick until the burst ends.
@@ -28,11 +31,12 @@ namespace PreySense.Frontend.ViewModels
         private byte _lastAppliedHardwareMode = 0xFF;
         internal Action<byte, string>? ModeToastPresenter { get; set; }
 
-        internal void NotifyConfirmedPowerMode(byte mode)
+        internal void NotifyConfirmedPowerMode(byte mode, bool announce = true)
         {
             ActivePowerMode = mode;
             UpdateModeName(mode);
             NotifyModeSelectionsChanged();
+            if (!announce) return;
             if (ModeToastPresenter is { } presenter) presenter(mode, GetModeTitle(mode));
             else ModeToastWindow.ShowConfirmedMode(mode, GetModeTitle(mode));
         }
@@ -78,15 +82,32 @@ namespace PreySense.Frontend.ViewModels
                 _ => 0xFF
             };
             if (_disposed || !ProfileManager.IsSupportedMode(mode)) return;
+            // A plan can be changed outside Performix while the EC stays in the same
+            // mode. A duplicate selection should neither start an EC cooldown nor
+            // overwrite the source preferences when the plan already matches.
+            if (_pendingSelection == null && ActivePowerMode == mode && _windowsPlanRetryMode != mode)
+            {
+                if (_checkingPlanForMode == mode) return;
+                if (_modeSwitchGate.CurrentCount != 0)
+                {
+                    if (!await TryEnterModeSwitchGateAsync()) return;
+                    try
+                    {
+                        if (_pendingSelection == null && _queuedSourceProfile == null && ActivePowerMode == mode)
+                            await CheckCurrentModePlanAsync(mode);
+                    }
+                    finally { ExitModeSwitchGate(); }
+                    return;
+                }
+            }
             bool applyNow;
             CancellationToken token;
             lock (_modeSwitchLock)
             {
                 // An immediate switch may be leaving the current mode. Clicking that
                 // mode again while the gate is held is a valid request to return to it.
-                if (_pendingSelection?.Mode == mode ||
-                    (_pendingSelection == null && ActivePowerMode == mode && _modeSwitchGate.CurrentCount != 0))
-                    return;
+                if (_pendingSelection?.Mode == mode) return;
+                Interlocked.Increment(ref _planCheckVersion);
                 _pendingSelection = new(mode, _currentPowerSource);
                 applyNow = _modeSwitchTrailingCts == null;
                 token = (_modeSwitchTrailingCts ??= new CancellationTokenSource()).Token;
@@ -126,7 +147,7 @@ namespace PreySense.Frontend.ViewModels
 
         private async Task ApplyPendingModeAsync(CancellationToken token, bool trailing)
         {
-            if (token.IsCancellationRequested || !await TryEnterModeSwitchGateAsync()) return;
+            if (token.IsCancellationRequested || !await TryEnterModeSwitchGateAsync(token)) return;
             try
             {
                 ModeSelection selection;
@@ -144,8 +165,10 @@ namespace PreySense.Frontend.ViewModels
                 }
 
                 bool alreadyApplied = trailing && selection.Mode == _lastAppliedHardwareMode &&
-                    selection.Mode == ActivePowerMode;
-                bool applied = alreadyApplied || await ApplyModeSwitchCoreAsync(selection.Mode, persistSession: false);
+                    selection.Mode == ActivePowerMode && _windowsPlanRetryMode != selection.Mode;
+                bool applied = alreadyApplied
+                    ? await CheckCurrentModePlanAsync(selection.Mode, token)
+                    : await ApplyModeSwitchCoreAsync(selection.Mode, persistSession: false);
                 _lastAppliedHardwareMode = applied ? selection.Mode : (byte)0xFF;
                 if (applied && !token.IsCancellationRequested)
                 {
@@ -202,18 +225,24 @@ namespace PreySense.Frontend.ViewModels
 
         // A matching readback can also follow a failed write. Capture this operation's
         // outcome and status before another request can enter the mode-switch gate.
-        internal async Task<(bool Applied, byte ActiveMode, string Status)> ApplyExplicitModeSwitchAsync(byte mode)
+        internal async Task<(bool Applied, byte ActiveMode, string Status)> ApplyExplicitModeSwitchAsync(
+            byte mode, CancellationToken cancellationToken = default)
         {
             if (!ProfileManager.IsSupportedMode(mode))
                 return (false, ActivePowerMode, "Unsupported power mode.");
+            if (cancellationToken.IsCancellationRequested)
+                return (false, ActivePowerMode, "The mode switch was cancelled.");
 
             PowerSourceKind source = _currentPowerSource;
             CancelPendingModeSwitch();
-            if (!await TryEnterModeSwitchGateAsync())
-                return (false, ActivePowerMode, "Performix is shutting down.");
+            if (!await TryEnterModeSwitchGateAsync(cancellationToken))
+                return (false, ActivePowerMode, cancellationToken.IsCancellationRequested
+                    ? "The mode switch was cancelled." : "Performix is shutting down.");
             try
             {
-                bool applied = await ApplyImmediateModeUnderGateAsync(mode, applyCustomLimits: true, persistSession: false);
+                bool applied = ActivePowerMode == mode && _windowsPlanRetryMode != mode
+                    ? await CheckCurrentModePlanAsync(mode, cancellationToken, explicitRequest: true)
+                    : await ApplyImmediateModeUnderGateAsync(mode, applyCustomLimits: true, persistSession: false);
                 if (applied)
                 {
                     RememberSourceProfile(mode, source);
@@ -253,6 +282,7 @@ namespace PreySense.Frontend.ViewModels
 
         private void CancelPendingModeSwitch()
         {
+            Interlocked.Increment(ref _planCheckVersion);
             bool hadPreview;
             lock (_modeSwitchLock)
             {
@@ -267,19 +297,23 @@ namespace PreySense.Frontend.ViewModels
         /// the semaphore was already disposed. Callers must pair a true result with
         /// <see cref="ExitModeSwitchGate"/>.
         /// </summary>
-        private async Task<bool> TryEnterModeSwitchGateAsync()
+        private async Task<bool> TryEnterModeSwitchGateAsync(CancellationToken cancellationToken = default)
         {
             if (_disposed) return false;
             try
             {
-                await _modeSwitchGate.WaitAsync().ConfigureAwait(true);
+                await _modeSwitchGate.WaitAsync(cancellationToken).ConfigureAwait(true);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                return false;
             }
             catch (ObjectDisposedException)
             {
                 return false;
             }
 
-            if (_disposed)
+            if (_disposed || cancellationToken.IsCancellationRequested)
             {
                 ExitModeSwitchGate();
                 return false;
@@ -332,6 +366,15 @@ namespace PreySense.Frontend.ViewModels
 
         private async Task<bool> ApplyModeAndSettingsAsync(byte mode, bool applyCustomLimits, bool persistSession)
         {
+            // A prior attempt may already have changed the EC. Recheck before retrying
+            // only Windows settings, so an external mode change cannot redirect a write.
+            if (_windowsPlanRetryMode == mode && ActivePowerMode == mode)
+            {
+                bool repaired = await CheckCurrentModePlanAsync(mode);
+                if (repaired && persistSession) PersistSessionSettings();
+                return repaired;
+            }
+
             // Hold fan writes on both sides of the switch: firmware re-applies its own fan policy.
             SuspendFanWritesForModeSwitch();
             if (applyCustomLimits && (IsHardwareTuningEnabled || HasSavedGpuClockOffsets(mode)))
@@ -378,18 +421,89 @@ namespace PreySense.Frontend.ViewModels
                 }
                 DiagnosticMessage = $"{GetModeTitle(mode)} mode selected.";
             }
-            NotifyConfirmedPowerMode(mode);
-            // OnPowerModeChanged skips RestoreFanMode while the mode-switch gate is held — load here.
-            // Wait for a fresh shared sample after firmware settles, never replay pre-switch temperatures.
-            SuspendFanWritesForModeSwitch();
-            await Task.Run(RestoreFanMode).ConfigureAwait(true);
+            return await CompleteConfirmedModeAsync(mode, persistSession);
+        }
+
+        // Called only under the mode gate. An intervening request can retire the
+        // asynchronous probe before it reaches the first Windows write.
+        private async Task<bool> CheckCurrentModePlanAsync(byte mode, CancellationToken token = default,
+            bool explicitRequest = false)
+        {
+            int version = Volatile.Read(ref _planCheckVersion);
+            bool Stale() => _disposed || token.IsCancellationRequested || ActivePowerMode != mode ||
+                            version != Volatile.Read(ref _planCheckVersion);
+            _checkingPlanForMode = mode;
+            try
+            {
+                bool matches = _windowsPlanRetryMode != mode && await Task.Run(() =>
+                {
+                    if (PowerPlanMatchesTestExecutor is { } probe) return probe(mode);
+                    if (_hw is not Services.ProductionHardwareService || PowerPlanTestExecutor != null) return true;
+                    return ModePowerPlans.TryResolve(mode, out var target, out _) &&
+                           ModePowerPlans.ActiveScheme() == target;
+                });
+                if (Stale()) return false;
+                if (matches && !explicitRequest) return true;
+                bool confirmed = await Task.Run(() => _hw.TryGetPowerMode(out byte actual) && actual == mode);
+                if (Stale()) return false;
+                if (!confirmed)
+                {
+                    DiagnosticMessage = Services.LocalizationService.Translate("The active power mode changed. Try again.");
+                    return false;
+                }
+                DiagnosticMessage = $"{GetModeTitle(mode)} mode selected.";
+                return matches || await CompleteConfirmedModeAsync(mode, persistSession: false, retryOnly: true);
+            }
+            catch (Exception ex)
+            {
+                if (!Stale()) DiagnosticMessage = ex.Message;
+                return false;
+            }
+            finally { _checkingPlanForMode = null; }
+        }
+
+        // Caller owns the mode gate. The EC has already committed. Even a failed
+        // Windows plan change must leave the UI and fan policy on the actual mode.
+        private async Task<bool> CompleteConfirmedModeAsync(byte mode, bool persistSession, bool retryOnly = false)
+        {
+            if (_disposed) return false;
+            string? error = null;
+            try
+            {
+                if (!await ApplyCpuSchedulingOrBoostForModeAsync(mode))
+                    error = DiagnosticMessage ?? "Windows power settings could not be applied.";
+                else if (!_disposed && IsBatteryEnergySaverEnabled)
+                    error = await Task.Run(() => ApplyEnergySaverToMode(mode, true));
+            }
+            catch (Exception ex) { error = ex.Message; }
+            if (_disposed) return false;
+
+            _windowsPlanRetryMode = error == null ? null : mode;
+            bool sameMode = ActivePowerMode == mode;
+            NotifyConfirmedPowerMode(mode, announce: error == null);
+            if (sameMode) OnPropertyChanged(nameof(ActivePowerMode));
+            if (!retryOnly)
+            {
+                // Firmware reapplies its own fan and lighting policy on a switch.
+                SuspendFanWritesForModeSwitch();
+                await Task.Run(RestoreFanMode).ConfigureAwait(true);
+                ScheduleHotkeyLightingRestoreAfterModeSwitch();
+            }
+            if (error != null)
+            {
+                DiagnosticMessage = PartialModeFailure(mode, error);
+                SetPowerPlanStatus(DiagnosticMessage);
+                if (_hw is Services.ProductionHardwareService)
+                    Services.InfoWindowService.ShowWarning(GetModeTitle(mode), DiagnosticMessage);
+                return false;
+            }
             if (persistSession) PersistSessionSettings();
-            // Firmware paints Mode Key with the operating-mode color; put the user's lighting back.
-            ScheduleHotkeyLightingRestoreAfterModeSwitch();
-            // Per-mode CPU scheduling (powercfg SUB_PROCESSOR AC/DC values) or legacy boost follows the mode.
-            await ApplyCpuSchedulingOrBoostForModeAsync(mode);
             return true;
         }
+
+        private string PartialModeFailure(byte mode, string error) =>
+            Services.LocalizationService.Format("{0} mode is active, but Windows power settings were not fully applied. {1}",
+                GetModeTitle(mode), Services.LocalizationService.Translate(error));
 
         private async Task RefreshModeAfterFailedSwitchAsync()
         {
@@ -415,9 +529,7 @@ namespace PreySense.Frontend.ViewModels
             // A later AC event can arrive while a battery switch is still waiting
             // behind the gate. Retire the waiting switch even when already on AC.
             _queuedSourceProfile = null;
-            if (_pendingSelection?.Mode == mode ||
-                (_pendingSelection == null && ActivePowerMode == mode && _modeSwitchGate.CurrentCount != 0))
-                return;
+            if (_pendingSelection?.Mode == mode) return;
 
             CancelPendingModeSwitch();
             _queuedSourceProfile = new(mode, source);
@@ -431,8 +543,10 @@ namespace PreySense.Frontend.ViewModels
             {
                 if (!ReferenceEquals(request, _queuedSourceProfile)) return;
                 _queuedSourceProfile = null;
-                if (ActivePowerMode != request.Mode)
+                if (ActivePowerMode != request.Mode || _windowsPlanRetryMode == request.Mode)
                     await ApplyImmediateModeUnderGateAsync(request.Mode, applyCustomLimits: true);
+                else
+                    await CheckCurrentModePlanAsync(request.Mode);
             }
             finally { ExitModeSwitchGate(); }
         }
@@ -502,7 +616,39 @@ namespace PreySense.Frontend.ViewModels
                 return;
 
             PersistSessionSettings();
-            _ = _energySaverWorker.Submit(value);
+            _ = ApplyLatestEnergySaverChangeAsync(value, ++_energySaverRevision);
+        }
+
+        private async Task ApplyLatestEnergySaverChangeAsync(bool enabled, int revision)
+        {
+            if (!await TryEnterModeSwitchGateAsync()) return;
+            try
+            {
+                if (revision != _energySaverRevision || enabled != IsBatteryEnergySaverEnabled) return;
+                byte mode = ActivePowerMode;
+                string? error = await Task.Run(() => ApplyEnergySaverToMode(mode, enabled));
+                if (!_disposed && revision == _energySaverRevision && error != null)
+                {
+                    DiagnosticMessage = error;
+                    if (_hw is Services.ProductionHardwareService)
+                        Services.InfoWindowService.ShowWarning(GetModeTitle(mode), error);
+                }
+            }
+            catch (Exception ex)
+            {
+                if (!_disposed && revision == _energySaverRevision) DiagnosticMessage = ex.Message;
+            }
+            finally { ExitModeSwitchGate(); }
+        }
+
+        private string? ApplyEnergySaverToMode(byte mode, bool enabled)
+        {
+            if (_disposed || _hw is not Services.ProductionHardwareService || PowerPlanTestExecutor != null)
+                return null;
+            if (!ModePowerPlans.TryResolve(mode, out var scheme, out string error)) return error;
+            if (PowerLimitController.SetEnergySaverOnBattery(scheme, enabled)) return null;
+            return Services.LocalizationService.Translate(
+                "Battery Energy Saver could not be applied to the current Windows power plan.");
         }
 
         private void NotifyModeSelectionsChanged()

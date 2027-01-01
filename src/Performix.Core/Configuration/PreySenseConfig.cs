@@ -161,7 +161,13 @@ namespace PreySense.Core.Configuration
         /// <summary>Per-mode Windows power-scheme CPU scheduling (AC + DC), keyed by mode name.</summary>
         public Dictionary<string, PreySense.Mode.CpuScheduling.CpuScheduleConfig> CpuSchedules { get; set; } = new();
 
-        /// <summary>Values probed from the active scheme when the user first opened the CPU page.</summary>
+        // Values only. Consent to write hardware never survives a process restart.
+        public Dictionary<string, Hardware.CpuTuningPreset> IntelCpuPresets { get; set; } = new();
+
+        /// <summary>AC/DC snapshot taken before the first custom schedule writes to each Windows plan.</summary>
+        public Dictionary<Guid, PreySense.Mode.CpuScheduling.CpuScheduleConfig> CpuScheduleBaselines { get; set; } = new();
+
+        /// <summary>Older builds stored untagged baselines. Never apply these across different schemes.</summary>
         public Dictionary<string, int>? CpuScheduleBaselineAc { get; set; }
         public Dictionary<string, int>? CpuScheduleBaselineDc { get; set; }
 

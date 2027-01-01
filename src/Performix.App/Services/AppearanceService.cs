@@ -799,10 +799,8 @@ namespace Predex.WinUI.Services
         private static void SetColorIn(ResourceDictionary dictionary, string key, Color color) =>
             dictionary[key] = color;
 
-        // ── Persistence (%LOCALAPPDATA%\Predex\appearance.json, not preysense.json) ─
-        private static string StatePath => Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "Predex", "appearance.json");
+        // Theme and panel state always belong to the same installation as the shell settings.
+        private static string StatePath => Path.Combine(ShellUiState.DirectoryPath, "appearance.json");
 
         private static void LoadPersisted()
         {

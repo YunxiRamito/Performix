@@ -12,6 +12,32 @@ public sealed record CpuMsrReading
     public CpuActivity? Activity { get; init; }
     public string Status { get; init; } = "unavailable";
     public int[] TurboRatios { get; init; } = [];
+    internal ulong? RawTurboTable()
+    {
+        if (TurboRatios.Length != 8) return null;
+        ulong table = 0;
+        for (int i = 0; i < 8; i++)
+        {
+            if (TurboRatios[i] is < 1 or > 254) return null;
+            table |= (ulong)TurboRatios[i] << (8 * i);
+        }
+        return table;
+    }
+
+    // Compare two independently sampled tables. An absent value cannot confirm a match.
+    internal bool? MatchesXtuRatios(string[] xtu)
+    {
+        if (TurboRatios.Length != 8 || xtu.Length != 8) return null;
+        bool equal = true;
+        for (int i = 0; i < 8; i++)
+        {
+            if (!int.TryParse(xtu[i], System.Globalization.NumberStyles.None,
+                    System.Globalization.CultureInfo.InvariantCulture, out var ratio) ||
+                ratio is < 1 or >= 255 || TurboRatios[i] is < 1 or >= 255) return null;
+            equal &= ratio == TurboRatios[i];
+        }
+        return equal;
+    }
     public double? Pl1Watts { get; init; }
     public double? Pl2Watts { get; init; }
     public double? PackageWatts { get; init; }

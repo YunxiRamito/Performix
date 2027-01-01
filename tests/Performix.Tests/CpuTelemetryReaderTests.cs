@@ -325,7 +325,9 @@ public class CpuTelemetryReaderTests
         mock.MsrRegisters[CpuTelemetryReader.MSR_IA32_MPERF] = 1000UL;
         mock.MsrRegisters[CpuTelemetryReader.MSR_IA32_TIME_STAMP_COUNTER] = 2000UL;
 
-        using var reader = new CpuTelemetryReader(mock);
+        // Keep this test about unpinned sampling. A real CPUID leaf 0x16 takes
+        // precedence over the mocked PLATFORM_INFO on hosts such as the 11900H.
+        using var reader = new CpuTelemetryReader(mock, explicitReferenceClockMhz: 2400);
         // Calling SampleFrequency with null processor index targets unpinned/package context
         var first = reader.SampleFrequency(null);
         Assert.IsNull(first); // first establishes baseline

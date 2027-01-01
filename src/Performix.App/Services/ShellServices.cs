@@ -6,9 +6,8 @@
 // something with a longer life than a single visibility cycle. The shell window reacts to
 // events; it does not own the native plumbing.
 //
-// VK codes come from the WPF build (red line: don't "fix" them):
-//   VK_PREDATOR = 0xCC  (Fn+Home / Predator key)
-//   VK_MODE_KEY = 0xC3  (Fn-assignable mode cycle key)
+// The physical Predator key uses E0 75. The test VK 0xCC is kept for automation.
+// The chassis Turbo button is handled separately from the keyboard.
 
 using Microsoft.UI.Dispatching;
 using PreySense.Frontend.Services;
@@ -28,8 +27,10 @@ namespace Predex.WinUI.Services
         public bool KeyboardHookInstalled => _hook?.IsInstalled == true;
         public bool HidWatcherCreated => _hid is not null;
 
-        /// <summary>Tray menu "Predex" picked (open the window).</summary>
+        /// <summary>Open the Performix window from the tray.</summary>
         public event Action? OpenRequested;
+        /// <summary>Show an existing shell page without invoking any hardware action.</summary>
+        public event Action<string>? PageRequested;
         /// <summary>Tray icon left-clicked: show the window, or hide it when it is visible.</summary>
         public event Action? TrayToggleRequested;
         public event Action? DisplayMetricsChanged;
@@ -57,6 +58,7 @@ namespace Predex.WinUI.Services
                     onOpen: () => OpenRequested?.Invoke(),
                     onQuit: () => QuitRequested?.Invoke(),
                     onLeftClick: () => TrayToggleRequested?.Invoke());
+                _tray.PageRequested += tag => PageRequested?.Invoke(tag);
                 _tray.DisplayMetricsChanged += () => DisplayMetricsChanged?.Invoke();
             }
             catch (Exception ex) { ShellLog.Write("tray", $"init failed: {ex.Message}"); }

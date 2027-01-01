@@ -1,31 +1,11 @@
-// Personalisation page code-behind (settings IA v2; grew out of the old Theme page).
-//
-// Card 1 · Theme is a thin view over Predex.WinUI.Services.AppearanceService: every selection is
-// applied immediately (no Apply button), logged to shell.log by the service, and persisted to
-// %LOCALAPPDATA%\Predex\appearance.json. Nothing here touches hardware or preysense.json.
-//
-// Card 2 · Interface owns the four panel-row switches, plus the four fields of the status bar.
-// They are stored by the same service (AppearanceService.SetUiPanel → the "UiPanels" object of
-// appearance.json) so no new config file appears; HomePage subscribes to
-// AppearanceService.UiPanelsChanged, hides its row or re-renders its fields.
-//
-// State → UI is pulled on Loaded and after every change (SyncFromState + Bindings.Update),
-// because the tile colours are x:Bind *style* bindings over page properties:
-//   Style = Converters.BoolToStyle(IsDarkSelected, 'ModeTileButtonSelectedStyle', 'ModeTileButtonStyle')
-// The styles carry the colours as {ThemeResource} setters, so they resolve in the element's
-// own dark / light / high-contrast scope (a brush-returning converter could not do that).
-//
-// The material entries that the OS cannot draw are disabled, never removed (requirement:
-// grey out + explain why). This box supports both Mica and acrylic, so the disabled path is
-// only exercised on older builds / blocked drivers.
-//
-// Custom accent = Microsoft.UI.Xaml.Controls.Primitives.ColorSpectrum (160 DIP ring) + a hex
-// TextBox + eight preset swatches. The ColorPicker *control* is the one to avoid here: its
-// template pins the inner spectrum to 256 DIP, so 160 would clip the ring.
-
+// AppearanceService owns persisted preferences. A colour drag is previewed live,
+// then written once when the flyout closes.
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Media;
 using Predex.WinUI.Services;
 using PreySense.Frontend.Services;
 using System;
@@ -36,10 +16,12 @@ namespace Predex.WinUI.Pages
     public sealed partial class PersonalizePage : Page
     {
         private bool _syncing;
+        private bool _accentPending;
 
         public PersonalizePage()
         {
             InitializeComponent();
+            CreatePresetSwatches();
             Loaded += OnLoaded;
             Loc.TrackPage(this, OnLanguageChanged);
         }
@@ -50,6 +32,10 @@ namespace Predex.WinUI.Pages
         public bool IsSystemThemeSelected => AppearanceService.Theme == AppearanceTheme.System;
         public bool IsWin11StyleSelected => AppearanceService.WindowStyle == WindowStyleKind.Windows11;
         public bool IsWin10StyleSelected => AppearanceService.WindowStyle == WindowStyleKind.Windows10;
+
+        public double SelectionOpacity(bool selected) => selected ? 1 : 0;
+
+        public string SelectionText(bool selected) => selected ? Loc.T("Selected") : string.Empty;
 
         public Style? StyleFor(bool selected, string selectedKey, string idleKey)
             => Resources.TryGetValue(selected ? selectedKey : idleKey, out object? value) && value is Style style
@@ -65,7 +51,6 @@ namespace Predex.WinUI.Pages
         private void OnLanguageChanged(object? sender, EventArgs e)
         {
             SyncFromState();
-            Bindings.Update();   // OneTime text and tooltips
         }
 
         // ── Interface: the four panel-row switches ───────────────────────────────
@@ -99,6 +84,7 @@ namespace Predex.WinUI.Pages
             bool on = box.IsChecked == true;
             if (on == AppearanceService.IsUiPanelVisible(field)) return;
             AppearanceService.SetUiPanel(field, on);
+            UpdateStatusFieldAvailability();
         }
 
         /// <summary>
@@ -143,6 +129,13 @@ namespace Predex.WinUI.Pages
             if (ChkStatusUsage is not null) ChkStatusUsage.IsEnabled = enabled;
             if (ChkStatusFrequency is not null) ChkStatusFrequency.IsEnabled = enabled;
             if (ChkStatusFan is not null) ChkStatusFan.IsEnabled = enabled;
+            if (EmptyStatusHint is null) return;
+            var hint = enabled && !AppearanceService.UiPanels.AnyStatusFieldVisible
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+            if (EmptyStatusHint.Visibility == hint) return;
+            EmptyStatusHint.Visibility = hint;
+            if (IsLoaded) App.CurrentShell?.RefitCurrentPageHeight();
         }
 
         // ── Appearance mode ──────────────────────────────────────────────────────
@@ -192,9 +185,6 @@ namespace Predex.WinUI.Pages
             AppearanceService.SetAccent(mode, AppearanceService.AccentColor);
             SyncFromState();
 
-            // UX review item 6: picking "Custom" opens the palette by itself. The 28 DIP swatch
-            // next to the combo is the shortcut, not the only way in — a first-time user should
-            // not have to discover it.
             if (mode == AccentMode.Custom) OpenAccentFlyout();
         }
 
@@ -211,7 +201,34 @@ namespace Predex.WinUI.Pages
             }
         }
 
-        /// <summary>Preset swatches are shortcuts for the same custom colour the ring edits.</summary>
+        private void CreatePresetSwatches()
+        {
+            foreach (var child in AccentPresets.Children)
+            {
+                if (child is not Button button || button.Tag is not string hex || !TryParseHex(hex, out Color colour)) continue;
+                // The check uses the foreground of a light or dark theme for contrast.
+                var check = new FontIcon
+                {
+                    Style = (Style)Resources["SwatchMark"],
+                    Opacity = 0,
+                    OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(140) },
+                };
+                AutomationProperties.SetAccessibilityView(check, AccessibilityView.Raw);
+                AutomationProperties.SetHelpText(button, hex);
+                button.Content = new Border
+                {
+                    Width = 24,
+                    Height = 24,
+                    CornerRadius = new CornerRadius(12),
+                    RequestedTheme = 299 * colour.R + 587 * colour.G + 114 * colour.B > 150000
+                        ? ElementTheme.Light
+                        : ElementTheme.Dark,
+                    Background = new SolidColorBrush(colour),
+                    Child = check,
+                };
+            }
+        }
+
         private void PresetAccent_Click(object sender, RoutedEventArgs e)
         {
             if (sender is not Button button || button.Tag is not string hex) return;
@@ -229,6 +246,8 @@ namespace Predex.WinUI.Pages
         {
             if (_syncing) return;
 
+            if (args.NewColor.Equals(AppearanceService.AccentColor)) return;
+            _accentPending = true;
             AppearanceService.SetAccent(AccentMode.Custom, args.NewColor, persist: false);
 
             _syncing = true;
@@ -252,6 +271,9 @@ namespace Predex.WinUI.Pages
             if (!text.StartsWith('#')) text = "#" + text;
             if (!TryParseHex(text, out Color color)) return;
 
+            // TextChanged may be raised after a programmatic text assignment.
+            if (color.Equals(AppearanceService.AccentColor)) return;
+            _accentPending = true;
             AppearanceService.SetAccent(AccentMode.Custom, color, persist: false);
 
             _syncing = true;
@@ -269,7 +291,11 @@ namespace Predex.WinUI.Pages
         private void AccentHexBox_LostFocus(object sender, RoutedEventArgs e) => SyncFromState();
 
         private void AccentFlyout_Closed(object? sender, object e)
-            => AppearanceService.SetAccent(AccentMode.Custom, AppearanceService.AccentColor);
+        {
+            if (!_accentPending) return;
+            _accentPending = false;
+            AppearanceService.SetAccent(AccentMode.Custom, AppearanceService.AccentColor);
+        }
 
         // ── State → UI ───────────────────────────────────────────────────────────
         private void SyncFromState()
@@ -279,6 +305,8 @@ namespace Predex.WinUI.Pages
             _syncing = true;
             try
             {
+                RoundedCorners.IsChecked = IsWin11StyleSelected;
+                SquareCorners.IsChecked = IsWin10StyleSelected;
                 CmbMaterial.SelectedIndex = (int)AppearanceService.Material;
                 CmbAccent.SelectedIndex = (int)AppearanceService.AccentMode;
                 UpdateMaterialAvailability();
@@ -329,7 +357,7 @@ namespace Predex.WinUI.Pages
             try
             {
                 if (TxtAccentPickerTitle is not null)
-                    TxtAccentPickerTitle.Text = $"{Loc.T("Pick an accent colour.")}  {hex}";
+                    TxtAccentPickerTitle.Text = Loc.T("Pick an accent colour.");
                 if (AccentSpectrum is not null) AccentSpectrum.Color = color;
                 if (AccentHexBox is not null && !string.Equals(AccentHexBox.Text, hex, StringComparison.OrdinalIgnoreCase))
                     AccentHexBox.Text = hex;
@@ -346,8 +374,15 @@ namespace Predex.WinUI.Pages
         private void UpdateAccentSwatch(string hex)
         {
             if (AccentSwatchFill is null) return;
-            AccentSwatchFill.Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(
-                TryParseHex(hex, out Color color) ? color : AppearanceService.AccentColor);
+            AccentSwatchFill.Background = new SolidColorBrush(AppearanceService.AccentColor);
+            AutomationProperties.SetItemStatus(BtnAccentSwatch, hex);
+            foreach (var child in AccentPresets.Children)
+            {
+                if (child is not Button { Content: Border { Child: FontIcon check }, Tag: string preset } button) continue;
+                bool selected = string.Equals(hex, preset, StringComparison.OrdinalIgnoreCase);
+                check.Opacity = selected ? 1 : 0;
+                AutomationProperties.SetItemStatus(button, SelectionText(selected));
+            }
         }
 
         private static string ToHex(Color color) => $"#{color.R:X2}{color.G:X2}{color.B:X2}";

@@ -6,7 +6,9 @@ See the accompanying COPYING file for the license and warranty disclaimer.
 Performix embeds the unmodified, signed IntelMSR.bin from the
 [PawnIO.Modules 0.2.12 release](https://github.com/namazso/PawnIO.Modules/releases/tag/0.2.12).
 The installed PawnIO driver and PawnIOLib.dll are separate prerequisites and are not bundled.
-The upstream module supports writes. Performix calls only its read operation.
+Telemetry only calls the read operation. The PH317-55 ratio controller separately
+permits only complete 42×, 44× and 46× tables on the i9-11900H. It has no
+general-purpose register writer. See PawnIntelSession.Turbo.cs.
 
 | File | SHA-256 |
 | --- | --- |

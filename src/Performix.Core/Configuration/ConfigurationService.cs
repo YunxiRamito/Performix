@@ -33,11 +33,12 @@ namespace PreySense.Core.Configuration
 
         public string ConfigPath => _configFilePath;
 
-        /// <summary>Directory that holds the default <c>preysense.json</c> (app base, not process CWD).</summary>
+        /// <summary>Executable-relative storage, isolated under PilotData for a marked build.</summary>
         public static string DefaultConfigDirectory
         {
             get
             {
+                if (InstallationProfile.Current.PilotDataDirectory is { } pilot) return pilot;
                 string? baseDir = AppContext.BaseDirectory;
                 if (string.IsNullOrWhiteSpace(baseDir))
                     baseDir = Path.GetDirectoryName(Environment.ProcessPath);

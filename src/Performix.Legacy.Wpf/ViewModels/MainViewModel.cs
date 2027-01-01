@@ -107,12 +107,25 @@ namespace PreySense.Frontend.ViewModels
             });
         }
 
+        internal bool ShouldApplySourceEvent(bool onAc) =>
+            !_pilot || (!_firstPilotRun && !_readingPilotState && _lastAcState.HasValue && _lastAcState != onAc);
+
         private void ApplyPowerSourceTransition(PowerSourceKind source)
         {
             bool onAc = UpdatePowerSourceState(source);
             if (source == PowerSourceKind.Unknown)
             {
                 _lastAcState = null;
+                return;
+            }
+
+            if (!ShouldApplySourceEvent(onAc))
+            {
+                // The first AC notification is also sent at startup. Only a real
+                // plug/unplug in a later session should activate a saved profile.
+                if (_readingPilotState) _sourceDuringRestore = source;
+                _lastAcState = onAc;
+                NotifyModeSelectionsChanged();
                 return;
             }
 
@@ -162,8 +175,6 @@ namespace PreySense.Frontend.ViewModels
                 // No-driver fork: hardware tuning can never be armed, even if an old config says so.
                 _isHardwareTuningEnabled = false;
 #endif
-                _cpuScheduleManagedByApp = snapshot.Tuning.CpuSchedules.Count > 0;
-
                 var boostProfile = snapshot.Session.ActivePowerMode switch
                 {
                     0 => snapshot.Tuning.Quiet,
@@ -176,29 +187,6 @@ namespace PreySense.Frontend.ViewModels
                 CpuBoostMode = boostProfile.EffectiveCpuBoostMode ?? 1;
                 CpuBoostModeName = GetCpuBoostModeName(CpuBoostMode);
 
-                // JSON preference paints the UI immediately; reconcile against live
-                // SCM state so a default `false` does not hide an already-debloated machine.
-                IsAcerServicesDebloated = snapshot.General.AcerServicesDebloated;
-                DebloaterStatusText = IsAcerServicesDebloated
-                    ? "Acer OEM Services: Stopped & Disabled (~400MB Saved)"
-                    : "Acer OEM Services: Active";
-                _ = Task.Run(() =>
-                {
-                    bool acerDisabled = AcerServiceDebloater.AreAllServicesDisabled();
-                    _dispatcher.InvokeAsync(() =>
-                    {
-                        if (_disposed)
-                            return;
-                        if (IsAcerServicesDebloated != acerDisabled)
-                        {
-                            IsAcerServicesDebloated = acerDisabled;
-                            DebloaterStatusText = acerDisabled
-                                ? "Acer OEM Services: Stopped & Disabled (~400MB Saved)"
-                                : "Acer OEM Services: Active";
-                            try { AcerServiceDebloater.SaveState(acerDisabled); } catch (Exception ex) { AppLogger.Error($"Acer debloat state save failed: {ex.Message}"); }
-                        }
-                    });
-                });
             }
             catch
             {
@@ -214,13 +202,14 @@ namespace PreySense.Frontend.ViewModels
             LoadRgbSettings(snapshot);
             LoadTuningProfilesFromJson(snapshot);
             LoadSessionPreferences(snapshot);
+            RefreshAcerServiceState();
             UpdateModeName(ActivePowerMode);
 
             NotifyModeSelectionsChanged();
             NotifyGpuSelectionsChanged();
             NotifyRefreshRateChanged();
             // Lighting is loaded from JSON and applied once at session start — do not rewrite it here.
-            if (snapshot is null || SessionSettingsDiffer(snapshot))
+            if (!_pilot && (snapshot is null || SessionSettingsDiffer(snapshot)))
                 PersistSessionSettings(includeLighting: false);
 
             int startupPl1 = ActivePowerMode switch
@@ -321,26 +310,31 @@ namespace PreySense.Frontend.ViewModels
         {
             App.Current?.Dispatcher?.InvokeAsync(async () =>
             {
-                if (_disposed) return;
+                if (_disposed || !ProfileManager.IsSupportedMode(mode)) return;
                 if (IsBusy || _isRestoringSession || _modeSwitchGate.CurrentCount == 0) return;
-                bool confirmed = await Task.Run(() => _hw.TryGetPowerMode(out byte actual) && actual == mode);
-                if (!confirmed || _disposed || IsBusy || _isRestoringSession || _modeSwitchGate.CurrentCount == 0) return;
-                // PreySense owns the chassis Mode / Turbo key. Ignore OEM firmware
-                // echoes while a local cycle is pending or just queued.
-                if (IsModeSelectionPending()
-                    || (DateTime.UtcNow - _lastPhysicalModeKeyUtc).TotalMilliseconds < AcerOperatingModeTiming.TransitionMilliseconds
-                    || ActivePowerMode == mode)
-                    return;
-                if (IsHardwareTuningEnabled)
+                if (!await TryEnterModeSwitchGateAsync()) return;
+                try
                 {
-                    // ApplyModeSwitchCoreAsync already calls RestoreFanMode after the switch.
-                    await ApplyModeSwitchAsync(mode);
-                    return;
+                    // Ignore firmware echoes while a local switch owns the request.
+                    bool confirmed = await Task.Run(() => _hw.TryGetPowerMode(out byte actual) && actual == mode);
+                    if (!confirmed || _disposed || IsBusy || _isRestoringSession || IsModeSelectionPending()
+                        || (DateTime.UtcNow - _lastPhysicalModeKeyUtc).TotalMilliseconds < AcerOperatingModeTiming.TransitionMilliseconds
+                        || ActivePowerMode == mode)
+                        return;
+                    if (_pilot)
+                    {
+                        // A firmware report is not a request to take over the
+                        // Windows plan, lighting, fans or tuning. Explicit mode
+                        // commands and the hardware mode key have their own path.
+                        ObservePilotMode(mode, preservePreference: true);
+                        return;
+                    }
+                    if (IsHardwareTuningEnabled)
+                        await ApplyImmediateModeUnderGateAsync(mode, applyCustomLimits: true);
+                    else
+                        await CompleteConfirmedModeAsync(mode, persistSession: true);
                 }
-                NotifyConfirmedPowerMode(mode);
-                await ApplyCpuSchedulingOrBoostForModeAsync(mode);
-                await Task.Run(RestoreFanMode);
-                PersistSessionSettings();
+                finally { ExitModeSwitchGate(); }
             });
         }
 
@@ -395,7 +389,6 @@ namespace PreySense.Frontend.ViewModels
             _turboKeyWatcher.Dispose();
             _hidModeKeyWatcher.Dispose();
             _lightingDebouncer.Dispose();
-            WaitForShutdown(_energySaverWorker.StopAsync(), "energy saver");
             if (_coverSyncFrameHooked && _hw is ProductionHardwareService hooked)
             {
                 hooked.LightingEngine.FrameUpdated -= OnLightingEngineFrameUpdated;

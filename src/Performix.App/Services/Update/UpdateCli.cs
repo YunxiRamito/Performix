@@ -133,9 +133,7 @@ namespace Predex.WinUI.Services.Update
             // the console handles were not inherited.
             try { Console.Out.Write(text); Console.Out.Flush(); } catch { }
 
-            string logPath = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "Performix", "logs", "update-check.log");
+            string logPath = Path.Combine(UpdateInstaller.LogDirectory, "update-check.log");
             try
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(logPath)!);

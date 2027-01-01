@@ -22,14 +22,7 @@ namespace PreySense.Frontend.Services
         // measured 5/5 on this machine (docs\predator-key-capture.txt:22-26). Match the
         // scan code, never a virtual key: 0xFF is not a VK Windows ever assigns, and the
         // old VK_PREDATOR = 0xCC could only match synthetic keybd_event injection.
-        private const uint ScanPredator = 0x75;
         private const uint LLKHF_EXTENDED = 0x01;
-
-        /// <summary>
-        /// Synthetic virtual key that no hardware sends; kept only so docs\s1-verify.ps1 and
-        /// UI automation can still drive "Predator key pressed" through keybd_event(0xCC).
-        /// </summary>
-        private const uint VkPredatorInjected = 0xCC;
 
         // REMOVED as dead code (this machine, PH317-55):
         //   VK_MODE_KEY = 0xC3  (this fork) and SC_MODE_KEY = 0x85 (the WPF fork) are PHN16
@@ -63,11 +56,9 @@ namespace PreySense.Frontend.Services
         private IntPtr _hookHandle = IntPtr.Zero;
         private bool _disposed;
 
-        private const long PredatorHoldTimeoutMs = 3000;
         private const long BrightnessHoldTimeoutMs = 500;
 
-        private bool _predatorDown;  // tracks whether the Predator key is held
-        private long _predatorDownTick;
+        private readonly PredatorKeyState _predator = new();
         private bool _brightnessKeyDown;
         private long _brightnessKeyDownTick;
 
@@ -104,14 +95,6 @@ namespace PreySense.Frontend.Services
         internal bool IsInstalled => _hookHandle != IntPtr.Zero;
 
         /// <summary>
-        /// Scan-code match for the Predator key. The injected VK is the second branch so the
-        /// automation path keeps working without weakening the hardware match.
-        /// </summary>
-        private static bool IsPredatorKey(KBDLLHOOKSTRUCT kb) =>
-            (kb.scanCode == ScanPredator && (kb.flags & LLKHF_EXTENDED) != 0)
-            || kb.vkCode == VkPredatorInjected;
-
-        /// <summary>
         /// Matches Acer Predator keyboard-backlight hotkeys arriving through WH_KEYBOARD_LL
         /// (Fn+F9/F10 on PH317-55 and Fn+F11/F12 or HID illumination usages on newer models).
         /// Only matches vendor/unmapped virtual keys (0xFF/0x00) so normal F9–F12 stay untouched.
@@ -143,7 +126,8 @@ namespace PreySense.Frontend.Services
                 {
                     // Shutdown may already have taken down the shell dispatcher. Never
                     // unwind through user32, and fail open so other applications get the key.
-                    _predatorDown = _brightnessKeyDown = false;
+                    _predator.Reset();
+                    _brightnessKeyDown = false;
                 }
             }
             return CallNextHookEx(_hookHandle, nCode, wParam, lParam);
@@ -155,12 +139,10 @@ namespace PreySense.Frontend.Services
             int message = (int)wParam;
             bool down = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
             bool up = message == WM_KEYUP || message == WM_SYSKEYUP;
-            bool isPredator = IsPredatorKey(kb);
-
-            // If a key-up was missed (UAC desktop, lock screen, hook drop), never leave
-            // _predatorDown stuck true and swallowing global 1–5 / R keys.
-            if (_predatorDown && Environment.TickCount64 - _predatorDownTick > PredatorHoldTimeoutMs)
-                _predatorDown = false;
+            var action = _predator.Handle(kb.scanCode, (kb.flags & LLKHF_EXTENDED) != 0,
+                kb.vkCode, down, up, Environment.TickCount64);
+            if (action == PredatorKeyAction.Toggle) _onPredatorSensePressed();
+            if (action != PredatorKeyAction.Pass) return true;
             if (_brightnessKeyDown && Environment.TickCount64 - _brightnessKeyDownTick > BrightnessHoldTimeoutMs)
                 _brightnessKeyDown = false;
 
@@ -181,18 +163,7 @@ namespace PreySense.Frontend.Services
                 // Fall through to CallNextHookEx so firmware/other listeners aren't blocked.
             }
 
-            if (down && isPredator)
-            {
-                _predatorDownTick = Environment.TickCount64;
-                if (!_predatorDown)
-                {
-                    _predatorDown = true;
-                    _onPredatorSensePressed?.Invoke();
-                }
-                return true; // consume
-            }
-
-            if (down && _predatorDown)
+            if (down && _predator.Held)
             {
                 // Predator + 1–5 → mode shortcut
                 if (kb.vkCode >= (uint)'1' && kb.vkCode <= (uint)'5')
@@ -208,8 +179,6 @@ namespace PreySense.Frontend.Services
                 }
             }
 
-            // Clear the held state on either key-up message (E0 75 reports both).
-            if (up && isPredator) _predatorDown = false;
             return false;
         }
 

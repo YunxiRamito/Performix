@@ -338,6 +338,7 @@ if ($SkipPublish) {
 # ------------------------------------------------------------------ 2. hard gates
 $exePath = Join-Path $OutputDir 'Performix.exe'
 $mcpExePath = Join-Path $OutputDir 'PerformixMcp.exe'
+$bridgePath = Join-Path $OutputDir 'Performix.XtuBridge.exe'
 $priPath = Join-Path $OutputDir 'resources.pri'
 $packagedUpdateScript = Join-Path $OutputDir 'scripts\invoke-update.ps1'
 $stalePri = Join-Path $OutputDir 'Performix.pri'
@@ -347,6 +348,14 @@ if (-not (Test-Path -LiteralPath $exePath -PathType Leaf)) {
 }
 if (-not (Test-Path -LiteralPath $mcpExePath -PathType Leaf)) {
     Stop-WithMessage ('PerformixMcp.exe is missing from the publish output: ' + $mcpExePath)
+}
+if (-not (Test-Path -LiteralPath $bridgePath -PathType Leaf) -or (Get-Item -LiteralPath $bridgePath).Length -eq 0) {
+    Stop-WithMessage 'Performix.XtuBridge.exe is missing or empty.'
+}
+foreach ($localFile in @('Performix.pilot', 'PilotData', 'preysense.json', 'Performix.RatioCheck.exe', 'ratio-recovery.json', 'cpu-recovery-*.json')) {
+    if (Test-Path -Path (Join-Path $OutputDir $localFile)) {
+        Stop-WithMessage ('Local test or settings file in release directory: ' + $localFile)
+    }
 }
 if (-not (Test-Path -LiteralPath $priPath -PathType Leaf)) {
     Stop-WithMessage ('resources.pri is missing from the publish output: ' + $priPath + '. ' +
@@ -453,6 +462,12 @@ try {
     $archive.Dispose()
 }
 $rootExe = @($entries | Where-Object { $_ -eq 'Performix.exe' -or $_ -eq '.\Performix.exe' })
+if (@($entries | Where-Object { $_ -eq 'Performix.XtuBridge.exe' }).Count -ne 1) {
+    Stop-WithMessage 'Expected exactly one Performix.XtuBridge.exe at the zip root.'
+}
+if ($entries -match '(^|[/\\])(Performix\.pilot|PilotData|preysense\.json|Performix\.RatioCheck\.exe|ratio-recovery\.json|cpu-recovery-[^/\\]*\.json)([/\\]|$)') {
+    Stop-WithMessage 'Unexpected local-only file inside the release archive.'
+}
 $rootMcpExe = @($entries | Where-Object { $_ -eq 'PerformixMcp.exe' -or $_ -eq '.\PerformixMcp.exe' })
 $rootUpdateScript = @($entries | Where-Object { $_ -match '^\.?[\\/]?scripts[\\/]invoke-update\.ps1$' })
 if ($rootExe.Count -eq 0) {

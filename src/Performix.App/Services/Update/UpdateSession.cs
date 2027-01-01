@@ -486,9 +486,25 @@ namespace Predex.WinUI.Services.Update
                 ShellLog.Write("update", "auto install confirmed: starting the replacement script");
             }
 
-            UpdateInstallStart start = UpdateInstaller.Start(download.FilePath, asset, machine);
+            var tuning = CpuTuningService.Instance;
+            if (!tuning.TryBeginUpdate())
+            {
+                machine.Fail(UpdateFailureStage.Install, LocalizationService.IsChinese
+                    ? "请等 CPU 操作完成，并停用已接管的档位后再安装更新。"
+                    : "Finish CPU tuning and disable active presets before installing the update.");
+                RaiseChanged();
+                return;
+            }
+            UpdateInstallStart start;
+            try { start = UpdateInstaller.Start(download.FilePath, asset, machine); }
+            catch
+            {
+                tuning.CancelUpdate();
+                throw;
+            }
             if (!start.Ok)
             {
+                tuning.CancelUpdate();
                 machine.Fail(UpdateFailureStage.Install, start.Reason ?? "The replacement script could not be started.",
                     start.Detail);
                 ShellLog.Write("update", $"install failed: {start.Reason} ({start.Detail})");

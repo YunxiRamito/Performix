@@ -1,7 +1,7 @@
 // Update — settings sub-page code-behind (split out of "Updates and About").
 //
-// The update card is unchanged: the state machine lives in Services\Update\UpdateSession (not
-// here) because the shell destroys the page tree when the window hides to the tray while an
+// The state machine lives in Services\Update\UpdateSession because the shell
+// destroys the page tree when the window hides to the tray while an
 // update download may still be running (S6-REPORT §3). This page attaches/detaches its Changed
 // subscription and re-renders; it never owns the transfer and never invents progress:
 //
@@ -60,6 +60,7 @@ namespace Predex.WinUI.Pages
         /// (that would turn a read into a write on every session change).
         /// </summary>
         private bool _renderingAutoUpdate;
+        private bool _refitPending;
 
         public UpdatePage()
         {
@@ -85,14 +86,11 @@ namespace Predex.WinUI.Pages
         }
 
         /// <summary>The folder the {@code --check-update} switch and this page log to.</summary>
-        private static string UpdateLogFolder => Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "Performix", "logs");
+        private static string UpdateLogFolder => UpdateInstaller.LogDirectory;
 
         // ── Lifetime ─────────────────────────────────────────────────────────────
         private void OnLoaded(object sender, RoutedEventArgs e)
         {
-
             UpdateSession.Changed -= OnSessionChanged;
             UpdateSession.Changed += OnSessionChanged;
 
@@ -111,8 +109,10 @@ namespace Predex.WinUI.Pages
         }
 
         /// <summary>Session events arrive on a worker thread; render on the UI thread.</summary>
-        private void OnSessionChanged(object? sender, EventArgs e)
-            => _queue?.TryEnqueue(RenderUpdateState);
+        private void OnSessionChanged(object? sender, EventArgs e) => _queue?.TryEnqueue(() =>
+        {
+            if (IsLoaded) RenderUpdateState();
+        });
 
         // ── Actions ──────────────────────────────────────────────────────────────
         private async void UpdatePrimary_Click(object sender, RoutedEventArgs e)
@@ -176,13 +176,16 @@ namespace Predex.WinUI.Pages
         /// </summary>
         private void AutoUpdate_Toggled(object sender, RoutedEventArgs e)
         {
-            if (_renderingAutoUpdate) return;
+            if (_renderingAutoUpdate || !IsLoaded || !UpdatePreferences.IsAvailable) return;
 
             bool wanted = ChkAutoUpdate.IsOn;
             bool stored = UpdatePreferences.SetAutoUpdate(wanted);
 
             // A failed write leaves the old answer: show what the file says, not the click.
-            if (stored != wanted) SetAutoUpdateSwitch(stored);
+            SetAutoUpdateSwitch(stored);
+            AutoUpdateSaveError.Visibility = stored == wanted ? Visibility.Collapsed : Visibility.Visible;
+            Refit();
+            if (stored != wanted) return;
 
             if (!stored)
             {
@@ -201,10 +204,19 @@ namespace Predex.WinUI.Pages
             _renderingAutoUpdate = true;
             try { ChkAutoUpdate.IsOn = on; }
             finally { _renderingAutoUpdate = false; }
+            ChkAutoUpdate.IsEnabled = UpdatePreferences.IsAvailable;
+            string hint = Loc.T(!UpdatePreferences.IsAvailable
+                ? "This test build does not download or install updates."
+                : on
+                ? "Check and download after startup. Performix restarts to install updates when you are idle."
+                : "Only check for updates when you select Check for updates.");
+            TxtAutoUpdateHint.Text = hint;
+            AutomationProperties.SetHelpText(ChkAutoUpdate, hint);
         }
 
         /// <summary>Failure-only shortcut: the folder that holds update-check.log / update.log.</summary>
-        private void OpenUpdateLogs_Click(object sender, RoutedEventArgs e)        {
+        private void OpenUpdateLogs_Click(object sender, RoutedEventArgs e)
+        {
             try
             {
                 Directory.CreateDirectory(UpdateLogFolder);
@@ -234,31 +246,43 @@ namespace Predex.WinUI.Pages
 
             UpdateStateMachine machine = UpdateSession.Machine;
 
-            TxtUpdateState.Text = Loc.T(StateTextKey(machine));
+            TxtUpdateState.Text = Loc.T(UpdatePreferences.IsAvailable
+                ? StateTextKey(machine) : "Test build · updates disabled");
             // A real fault gets the danger colour; "no release yet" stays a normal state.
             TxtUpdateState.Style = StyleOrDefault(
                 machine.HasFailure && !machine.IsNoRelease ? "MetaStateDangerStyle" : "MetaStateStyle");
+            bool checking = machine.State == UpdatePageState.Checking;
+            CheckingRing.IsActive = checking;
+            CheckingRing.Visibility = checking ? Visibility.Visible : Visibility.Collapsed;
+            UpdateStateIcon.Visibility = checking ? Visibility.Collapsed : Visibility.Visible;
+            UpdateStateIcon.Glyph = machine.State switch
+            {
+                UpdatePageState.UpToDate or UpdatePageState.ReadyToInstall => "\uE73E",
+                UpdatePageState.Downloading or UpdatePageState.Available => "\uE896",
+                UpdatePageState.Failed when !machine.IsNoRelease => "\uE7BA",
+                _ => "\uE946"
+            };
 
             TxtUpdateVersion.Text = machine.CurrentVersionText;
-            TxtUpdateChannel.Text = machine.Channel;
+            TxtUpdateChannel.Text = !UpdatePreferences.IsAvailable ? Loc.T("Local test build") : machine.Channel switch
+            {
+                "stable" => Loc.T("Stable release"),
+                "alpha" => Loc.T("Alpha release"),
+                "beta" => Loc.T("Beta release"),
+                _ => machine.Channel
+            };
 
             // The stored answer, never the in-memory one: the switch shows the file.
             SetAutoUpdateSwitch(UpdatePreferences.PersistedAutoUpdate);
 
-            // UX review item 9: a dash in the "Update source" / "publish time" rows could mean
-            // "not checked", "no data" or "not supported". Before the first check both rows say
-            // "Not checked" — the same word the status line at the top right uses. Once a check
-            // HAS run, a value that is still missing stays a dash: it is genuinely unknown, and
-            // an unknown value must look unknown (UI-DESIGN-RULES §5).
-            string missing = machine.State == UpdatePageState.Idle ? Loc.T("Not checked") : "—";
-
-            TxtUpdateSource.Text = machine.Source is null ? missing : Loc.T(machine.Source.Label);
+            UpdateSourceRow.Visibility = machine.Source is null ? Visibility.Collapsed : Visibility.Visible;
+            TxtUpdateSource.Text = machine.Source is null ? string.Empty : Loc.T(machine.Source.Label);
             ToolTipService.SetToolTip(TxtUpdateSource,
                 machine.Source is null ? null : machine.Check?.DescribeAttempts());
 
-            TxtUpdatePublished.Text = machine.Manifest is null
-                ? missing
-                : machine.Manifest.PublishedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.CurrentCulture);
+            UpdatePublishedRow.Visibility = machine.Manifest is null ? Visibility.Collapsed : Visibility.Visible;
+            TxtUpdatePublished.Text = machine.Manifest is null ? string.Empty
+                : machine.Manifest.PublishedAt.ToLocalTime().ToString("g", CultureInfo.CurrentUICulture);
 
             RenderTarget(machine);
             RenderNotes(machine);
@@ -271,7 +295,17 @@ namespace Predex.WinUI.Pages
             // The shell measured this page once on navigation, so ask it to re-fit after the
             // layout pass that applies the visibilities above: otherwise the primary button of
             // the "update available" state can sit below the fold of an idle-sized window.
-            DispatcherQueue?.TryEnqueue(() => App.CurrentShell?.RefitCurrentPageHeight());
+            Refit();
+        }
+
+        private void Refit()
+        {
+            if (_refitPending || _queue is null) return;
+            _refitPending = _queue.TryEnqueue(() =>
+            {
+                _refitPending = false;
+                if (IsLoaded) App.CurrentShell?.RefitCurrentPageHeight();
+            });
         }
 
         private static string StateTextKey(UpdateStateMachine machine) => machine.State switch
@@ -287,7 +321,7 @@ namespace Predex.WinUI.Pages
             UpdatePageState.ReadyToInstall => "Ready to install",
             UpdatePageState.Failed when machine.IsNoRelease => "No release yet",
             UpdatePageState.Failed => "Update failed",
-            _ => "Not checked",
+            _ => "No update check yet",
         };
 
         /// <summary>"新版本 v0.1.0-alpha.2 · 34.5 MB" — the target and what it costs.</summary>
@@ -339,14 +373,15 @@ namespace Predex.WinUI.Pages
 
             if (machine.State == UpdatePageState.Verifying)
             {
-                // Hashing a package has no meaningful percentage here; an indeterminate bar plus
-                // one sentence is the honest presentation.
                 PrgUpdate.IsIndeterminate = true;
                 TxtUpdatePercent.Visibility = Visibility.Collapsed;
-                TxtUpdateProgress.Text = Loc.T("Verifying the update package…");
+                // The status line already identifies verification.
+                TxtUpdateProgress.Visibility = Visibility.Collapsed;
+                TxtUpdateProgress.Text = string.Empty;
                 return;
             }
 
+            TxtUpdateProgress.Visibility = Visibility.Visible;
             UpdateDownloadProgress progress = machine.Progress;
             PrgUpdate.IsIndeterminate = !progress.IsTotalKnown;
             PrgUpdate.Value = progress.IsTotalKnown ? progress.Percent : 0;
@@ -515,7 +550,7 @@ namespace Predex.WinUI.Pages
                     primaryEnabled = true;
                     break;
                 case UpdatePageState.Checking:
-                    primaryText = Loc.T("Checking…");
+                    primaryText = Loc.T("Check for updates");
                     break;
                 case UpdatePageState.UpToDate:
                     primaryText = Loc.T("Check again");
@@ -535,7 +570,7 @@ namespace Predex.WinUI.Pages
                     secondaryKey = "Cancel";
                     break;
                 case UpdatePageState.Verifying:
-                    primaryText = Loc.T("Verifying…");
+                    primaryText = Loc.T("Download and install");
                     break;
                 case UpdatePageState.ReadyToInstall:
                     primaryText = Loc.T("Preparing to install…");
@@ -552,12 +587,13 @@ namespace Predex.WinUI.Pages
             BtnUpdatePrimary.Visibility = showPrimary ? Visibility.Visible : Visibility.Collapsed;
             if (showPrimary)
             {
-                BtnUpdatePrimary.Content = primaryText;
-                BtnUpdatePrimary.IsEnabled = primaryEnabled;
+                UpdatePrimaryLabel.Text = primaryText!;
+                BtnUpdatePrimary.IsEnabled = primaryEnabled && UpdatePreferences.IsAvailable;
                 AutomationProperties.SetName(BtnUpdatePrimary, primaryText!);
                 // An inert button still has to say why: the reason line above is the visible
                 // answer, the same sentence rides along as tooltip / UIA help text.
-                string? blockReason = machine.RequiresManualInstall ? TxtUpdateBlockReason.Text : null;
+                string? blockReason = !UpdatePreferences.IsAvailable ? TxtAutoUpdateHint.Text
+                    : machine.RequiresManualInstall ? TxtUpdateBlockReason.Text : null;
                 ToolTipService.SetToolTip(BtnUpdatePrimary, blockReason);
                 AutomationProperties.SetHelpText(BtnUpdatePrimary, blockReason ?? string.Empty);
             }
@@ -566,8 +602,8 @@ namespace Predex.WinUI.Pages
             BtnUpdateSecondary.Visibility = showSecondary ? Visibility.Visible : Visibility.Collapsed;
             if (showSecondary)
             {
-                BtnUpdateSecondary.Content = Loc.T(secondaryKey!);
-                AutomationProperties.SetName(BtnUpdateSecondary, Loc.T(secondaryKey!));
+                UpdateSecondaryLabel.Text = Loc.T(secondaryKey!);
+                AutomationProperties.SetName(BtnUpdateSecondary, UpdateSecondaryLabel.Text);
             }
         }
 

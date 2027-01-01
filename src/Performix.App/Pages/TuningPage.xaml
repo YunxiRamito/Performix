@@ -1,8 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!--
-  Tuning page (S3) — performance mode selector, CPU scheduling (incl. PROCFREQMAX ceiling),
-  NVAPI GPU overclocking, fan policy entry, and driver-gated Advanced expander.
--->
+<!-- Mode selection stays available while switching tuning sections. -->
 <Page
     x:Class="Predex.WinUI.Pages.TuningPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
@@ -14,7 +11,7 @@
     xmlns:controls="using:Predex.WinUI.Controls"
     mc:Ignorable="d"
     Background="Transparent"
-    IsTabStop="True" UseSystemFocusVisuals="False"
+    IsTabStop="False"
     AutomationProperties.AutomationId="PageTuning"
     AutomationProperties.Name="{x:Bind local:Loc.T('Tuning')}">
 
@@ -29,9 +26,9 @@
     </Style>
 
     <Style x:Key="TuningStatusTextStyle" TargetType="TextBlock">
-      <Setter Property="FontSize" Value="11"/>
+      <Setter Property="FontSize" Value="12"/>
       <Setter Property="TextWrapping" Value="Wrap"/>
-      <Setter Property="Foreground" Value="{ThemeResource TileTextMutedBrush}"/>
+      <Setter Property="Foreground" Value="{ThemeResource PageTextSecondaryBrush}"/>
     </Style>
 
     <!-- ═══ ROW CONTROLS ═══ -->
@@ -56,14 +53,22 @@
     </Style>
 
     <Style x:Key="TuningComboStyle" TargetType="ComboBox">
-      <Setter Property="UseSystemFocusVisuals" Value="False"/>
-      <Setter Property="FocusVisualPrimaryThickness" Value="0"/>
-      <Setter Property="FocusVisualSecondaryThickness" Value="0"/>
       <Setter Property="Height" Value="30"/>
       <Setter Property="CornerRadius" Value="{ThemeResource AppControlCornerRadius}"/>
-      <Setter Property="FontSize" Value="11"/>
+      <Setter Property="FontSize" Value="12"/>
       <Setter Property="HorizontalAlignment" Value="Stretch"/>
       <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+
+    <Style x:Key="TuningLabelStyle" TargetType="TextBlock">
+      <Setter Property="FontSize" Value="14"/>
+      <Setter Property="Foreground" Value="{ThemeResource PageTextPrimaryBrush}"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+      <Setter Property="TextWrapping" Value="Wrap"/>
+    </Style>
+
+    <Style x:Key="TuningHeadingStyle" TargetType="TextBlock" BasedOn="{StaticResource TuningLabelStyle}">
+      <Setter Property="FontWeight" Value="SemiBold"/>
     </Style>
 
     <Style x:Key="TuningDividerStyle" TargetType="Border">
@@ -74,842 +79,969 @@
 
   </Page.Resources>
 
-  <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto"
-                Padding="12,12,12,12">
-    <StackPanel Spacing="12" MaxWidth="640" HorizontalAlignment="Stretch">
+  <Grid>
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="*"/>
+    </Grid.RowDefinitions>
 
-      <!-- ══════════════════════════════════════════════════════════════
-           EXTERNAL TUNER CONFLICT BANNER (hidden until ThrottleStop/XTU detected)
-           ══════════════════════════════════════════════════════════════ -->
-      <InfoBar x:Name="ExternalTunerInfoBar"
-               Severity="Informational"
-               IsClosable="True"
-               IsOpen="False"
-               Visibility="Collapsed"
-               Title="{x:Bind local:Loc.T('ThrottleStop or XTU detected')}"
-               Message="{x:Bind local:Loc.T('External CPU tuning tool is active and may compete with Performix CPU scheduling.')}"
-               Closed="ExternalTunerInfoBar_Closed"
-               AutomationProperties.AutomationId="InfoExternalTunerConflict"/>
+    <StackPanel x:Name="PageHeader" Padding="12,10,12,4" Spacing="6">
+      <Grid ColumnSpacing="4">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="Auto"/>
+          <ColumnDefinition Width="Auto"/>
+          <ColumnDefinition Width="*"/>
+        </Grid.ColumnDefinitions>
+        <TextBlock Grid.Column="0" Text="{x:Bind local:Loc.T('Performance Mode')}"
+                   Style="{StaticResource TuningHeadingStyle}"/>
+        <FontIcon Grid.Column="1"
+                  Style="{StaticResource SettingHelpGlyphStyle}"
+                  ToolTipService.ToolTip="{x:Bind ModeSwitchTooltip}"
+                  AutomationProperties.AutomationId="HintPerformanceMode"/>
+        <TextBlock Grid.Column="2" Text="{x:Bind local:Loc.T('Switches immediately')}"
+                   Style="{StaticResource TuningStatusTextStyle}" TextAlignment="Right" VerticalAlignment="Center"/>
+      </Grid>
 
-      <!-- ══════════════════════════════════════════════════════════════
-           1. LIVE STATUS BAR (read only, pipe telemetry)
-           ══════════════════════════════════════════════════════════════ -->
-      <Border Style="{StaticResource CardStyle}"
-              AutomationProperties.AutomationId="TuningStatusBar">
-        <Grid ColumnSpacing="8" RowSpacing="8">
-          <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="*"/>
-            <ColumnDefinition Width="*"/>
-          </Grid.ColumnDefinitions>
-          <Grid.RowDefinitions>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
-          </Grid.RowDefinitions>
+      <Grid ColumnSpacing="{StaticResource GapTight}">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="*"/>
+          <ColumnDefinition Width="*"/>
+          <ColumnDefinition Width="*"/>
+          <ColumnDefinition Width="*"/>
+          <ColumnDefinition Width="*"/>
+        </Grid.ColumnDefinitions>
 
-          <!-- CPU temperature -->
-          <StackPanel Grid.Row="0" Grid.Column="0" Spacing="2">
-            <TextBlock Text="{x:Bind local:Loc.T('CPU')}" Style="{StaticResource CaptionTextStyle}"/>
-            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-              <TextBlock Text="{x:Bind controls:TelemetryText.Value(Vm.CpuTemperatureText), Mode=OneWay}"
-                         Style="{StaticResource TuningHeroValueStyle}"
-                         AutomationProperties.AutomationId="StatusCpuTemp"
-                         AutomationProperties.Name="{x:Bind local:Loc.T('CPU temperature')}"/>
-              <TextBlock Text="{x:Bind controls:TelemetryText.Unit(Vm.CpuTemperatureText), Mode=OneWay}"
-                         Style="{StaticResource UnitTextStyle}"/>
-            </StackPanel>
+        <Button Grid.Column="0" Style="{x:Bind local:Converters.BoolToStyle(Vm.IsEcoActive, 'ModeTileButtonSelectedStyle', 'ModeTileButtonStyle'), Mode=OneWay}"
+                Command="{x:Bind Vm.SetModeCommand}" CommandParameter="6"
+                AutomationProperties.AutomationId="BtnModeEco"
+                AutomationProperties.Name="{x:Bind local:Loc.T('Eco')}"
+                ToolTipService.ToolTip="{x:Bind local:Loc.T('Eco')}">
+          <StackPanel Style="{StaticResource ModeTileStackStyle}">
+            <FontIcon Style="{x:Bind local:Converters.BoolToStyle(Vm.IsEcoActive, 'ModeTileIconSelectedStyle', 'ModeTileIconStyle'), Mode=OneWay}" Glyph="&#xE8BE;"/>
+            <TextBlock Text="{x:Bind local:Loc.T('Eco')}" Style="{x:Bind local:Converters.BoolToStyle(Vm.IsEcoActive, 'ModeTileLabelSelectedStyle', 'ModeTileLabelStyle'), Mode=OneWay}"/>
+          </StackPanel>
+        </Button>
+
+        <Button Grid.Column="1" Style="{x:Bind local:Converters.BoolToStyle(Vm.IsQuietActive, 'ModeTileButtonSelectedStyle', 'ModeTileButtonStyle'), Mode=OneWay}"
+                Command="{x:Bind Vm.SetModeCommand}" CommandParameter="0"
+                AutomationProperties.AutomationId="BtnModeQuiet"
+                AutomationProperties.Name="{x:Bind local:Loc.T('Quiet')}"
+                ToolTipService.ToolTip="{x:Bind local:Loc.T('Quiet')}">
+          <StackPanel Style="{StaticResource ModeTileStackStyle}">
+            <FontIcon Style="{x:Bind local:Converters.BoolToStyle(Vm.IsQuietActive, 'ModeTileIconSelectedStyle', 'ModeTileIconStyle'), Mode=OneWay}" Glyph="&#xE708;"/>
+            <TextBlock Text="{x:Bind local:Loc.T('Quiet')}" Style="{x:Bind local:Converters.BoolToStyle(Vm.IsQuietActive, 'ModeTileLabelSelectedStyle', 'ModeTileLabelStyle'), Mode=OneWay}"/>
+          </StackPanel>
+        </Button>
+
+        <Button Grid.Column="2" Style="{x:Bind local:Converters.BoolToStyle(Vm.IsBalancedActive, 'ModeTileButtonSelectedStyle', 'ModeTileButtonStyle'), Mode=OneWay}"
+                Command="{x:Bind Vm.SetModeCommand}" CommandParameter="1"
+                AutomationProperties.AutomationId="BtnModeBalanced"
+                AutomationProperties.Name="{x:Bind local:Loc.T('Balanced')}"
+                ToolTipService.ToolTip="{x:Bind local:Loc.T('Balanced')}">
+          <StackPanel Style="{StaticResource ModeTileStackStyle}">
+            <FontIcon Style="{x:Bind local:Converters.BoolToStyle(Vm.IsBalancedActive, 'ModeTileIconSelectedStyle', 'ModeTileIconStyle'), Mode=OneWay}" Glyph="&#xE9E9;"/>
+            <TextBlock Text="{x:Bind local:Loc.T('Bal')}" Style="{x:Bind local:Converters.BoolToStyle(Vm.IsBalancedActive, 'ModeTileLabelSelectedStyle', 'ModeTileLabelStyle'), Mode=OneWay}"/>
+          </StackPanel>
+        </Button>
+
+        <Button Grid.Column="3" Style="{x:Bind local:Converters.BoolToStyle(Vm.IsPerformActive, 'ModeTileButtonSelectedStyle', 'ModeTileButtonStyle'), Mode=OneWay}"
+                Command="{x:Bind Vm.SetModeCommand}" CommandParameter="4"
+                AutomationProperties.AutomationId="BtnModePerformance"
+                AutomationProperties.Name="{x:Bind local:Loc.T('Performance')}"
+                ToolTipService.ToolTip="{x:Bind local:Loc.T('Performance')}">
+          <StackPanel Style="{StaticResource ModeTileStackStyle}">
+            <FontIcon Style="{x:Bind local:Converters.BoolToStyle(Vm.IsPerformActive, 'ModeTileIconSelectedStyle', 'ModeTileIconStyle'), Mode=OneWay}" Glyph="&#xEC4A;"/>
+            <TextBlock Text="{x:Bind local:Loc.T('Perf')}" Style="{x:Bind local:Converters.BoolToStyle(Vm.IsPerformActive, 'ModeTileLabelSelectedStyle', 'ModeTileLabelStyle'), Mode=OneWay}"/>
+          </StackPanel>
+        </Button>
+
+        <Button Grid.Column="4" Style="{x:Bind local:Converters.BoolToStyle(Vm.IsTurboActive, 'ModeTileButtonSelectedStyle', 'ModeTileButtonStyle'), Mode=OneWay}"
+                Command="{x:Bind Vm.SetModeCommand}" CommandParameter="5"
+                AutomationProperties.AutomationId="BtnModeTurbo"
+                AutomationProperties.Name="{x:Bind local:Loc.T('Beast')}"
+                ToolTipService.ToolTip="{x:Bind local:Loc.T('Beast')}">
+          <StackPanel Style="{StaticResource ModeTileStackStyle}">
+            <FontIcon Style="{x:Bind local:Converters.BoolToStyle(Vm.IsTurboActive, 'ModeTileIconSelectedStyle', 'ModeTileIconStyle'), Mode=OneWay}" Glyph="&#xE945;"/>
+            <TextBlock Text="{x:Bind local:Loc.T('Beast')}" Style="{x:Bind local:Converters.BoolToStyle(Vm.IsTurboActive, 'ModeTileLabelSelectedStyle', 'ModeTileLabelStyle'), Mode=OneWay}"/>
+          </StackPanel>
+        </Button>
+      </Grid>
+
+      <TextBlock Text="{x:Bind Vm.WindowsPowerPlanStatus, Mode=OneWay}"
+                 AutomationProperties.AutomationId="TxtPowerPlanWarning" AutomationProperties.LiveSetting="Polite"
+                 Foreground="{ThemeResource DangerTextBrush}" Style="{StaticResource TuningStatusTextStyle}"
+                 Visibility="{x:Bind PlanWarningVisibility(Vm.WindowsPowerPlanStatus), Mode=OneWay}"/>
+      <SelectorBar x:Name="TuningSections"
+                   SelectionChanged="TuningSection_SelectionChanged"
+                   AutomationProperties.AutomationId="TuningSections"
+                   AutomationProperties.Name="{x:Bind local:Loc.T('Tuning')}">
+        <SelectorBarItem x:Name="TabCpu" Text="CPU" Padding="10,8,10,6" IsSelected="True"
+                         AutomationProperties.AutomationId="TabCpu"
+                         AutomationProperties.Name="{x:Bind local:Loc.T('CPU Scheduling')}"/>
+        <SelectorBarItem x:Name="TabVoltage" Text="{x:Bind local:Loc.T('Power and voltage')}" Padding="10,8,10,6"
+                         AutomationProperties.AutomationId="TabVoltage"
+                         AutomationProperties.Name="{x:Bind local:Loc.T('CPU power and undervolting')}"
+                         ToolTipService.ToolTip="{x:Bind local:Loc.T('CPU power and undervolting')}"/>
+        <SelectorBarItem x:Name="TabGpu" Text="GPU" Padding="10,8,10,6"
+                         AutomationProperties.AutomationId="TabGpu"
+                         AutomationProperties.Name="{x:Bind local:Loc.T('Edit GPU offsets')}"/>
+        <SelectorBarItem x:Name="TabDiagnostics" Text="{x:Bind local:Loc.T('Monitor')}" Padding="10,8,10,6"
+                         AutomationProperties.AutomationId="TabDiagnostics"
+                         AutomationProperties.Name="{x:Bind local:Loc.T('CPU diagnostics')}"/>
+        <SelectorBarItem x:Name="TabAdvanced" Text="{x:Bind local:Loc.T('More')}" Padding="10,8,10,6"
+                         AutomationProperties.AutomationId="TabAdvanced"
+                         ToolTipService.ToolTip="{x:Bind local:Loc.T('Fans and advanced settings')}"/>
+      </SelectorBar>
+    </StackPanel>
+
+    <ScrollViewer x:Name="PageScroller" Grid.Row="1" Padding="12,4,12,12"
+                  HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+      <StackPanel Spacing="8" SizeChanged="SectionsSizeChanged">
+        <!-- The voltage editor gives its own, more specific save-only explanation. -->
+        <InfoBar x:Name="ExternalTunerInfoBar"
+                 Severity="Informational"
+                 IsClosable="True"
+                 IsOpen="False"
+                 Visibility="Collapsed"
+                 Title="{x:Bind local:Loc.T('ThrottleStop or XTU detected')}"
+                 Message="{x:Bind local:Loc.T('External CPU tuning tool is active and may compete with Performix CPU scheduling.')}"
+                 Closed="ExternalTunerInfoBar_Closed"
+                 AutomationProperties.AutomationId="InfoExternalTunerConflict"/>
+        <Grid>
+          <StackPanel x:Name="CpuSection" Spacing="8">
+            <Border Style="{StaticResource CardStyle}">
+              <StackPanel Spacing="8">
+                <Grid ColumnSpacing="8">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="136"/>
+                  </Grid.ColumnDefinitions>
+                  <Grid HorizontalAlignment="Left" ColumnSpacing="4" VerticalAlignment="Center">
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="*"/>
+                      <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="{x:Bind local:Loc.T('CPU Scheduling')}"
+                               Style="{StaticResource TuningHeadingStyle}"/>
+                    <FontIcon Grid.Column="1"
+                              Style="{StaticResource SettingHelpGlyphStyle}"
+                              ToolTipService.ToolTip="{x:Bind CpuSchedulingTooltip}"
+                              AutomationProperties.AutomationId="HintCpuScheduling"/>
+                  </Grid>
+                  <ComboBox x:Name="CpuSourcePicker" Grid.Column="1" Style="{StaticResource TuningComboStyle}"
+                            SelectedIndex="{x:Bind CpuPowerSourceIndex, Mode=TwoWay}"
+                            AutomationProperties.AutomationId="CmbCpuPowerSource"
+                            AutomationProperties.Name="{x:Bind local:Loc.T('Power source')}">
+                    <ComboBoxItem Content="{x:Bind local:Loc.T('Plugged in')}"/>
+                    <ComboBoxItem Content="{x:Bind local:Loc.T('On battery')}"/>
+                  </ComboBox>
+                </Grid>
+                <ContentControl x:Name="CpuScheduleEditor" HorizontalContentAlignment="Stretch">
+                  <StackPanel Spacing="6">
+                    <!-- Max processor state (%) -->
+                    <StackPanel Spacing="0">
+                      <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                          <ColumnDefinition Width="*"/>
+                          <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Grid.Column="0" Text="{x:Bind local:Loc.T('Max processor state (%)')}"
+                                   Style="{StaticResource TuningLabelStyle}"/>
+                        <NumberBox x:Name="ProcessorStateBox" Grid.Column="1" Style="{StaticResource TuningValueBoxStyle}"
+                                   Minimum="0" Maximum="100" SmallChange="1" LargeChange="5"
+                                   Value="{x:Bind CpuMaxState, Mode=TwoWay}"
+                                   AutomationProperties.AutomationId="TxtCpuMaxState"
+                                   AutomationProperties.Name="{x:Bind local:Loc.T('Max processor state value')}"/>
+                      </Grid>
+                      <TextBlock x:Name="ProcessorStateHint" Visibility="Collapsed" Margin="0,3,0,2"
+                                 AutomationProperties.AutomationId="TxtProcessorStateHint"
+                                 Style="{StaticResource TuningStatusTextStyle}"
+                                 Text="{x:Bind local:Loc.T('Ultimate performance uses a 100% minimum on AC.')}"/>
+                      <Slider x:Name="ProcessorStateSlider" Style="{StaticResource TuningSliderStyle}"
+                              Minimum="0" Maximum="100" StepFrequency="1"
+                              Value="{x:Bind CpuMaxState, Mode=TwoWay}"
+                              AutomationProperties.AutomationId="SldCpuMaxState"
+                              AutomationProperties.Name="{x:Bind local:Loc.T('Max processor state')}"/>
+                    </StackPanel>
+
+                    <!-- Max frequency (MHz) / PROCFREQMAX -->
+                    <StackPanel Spacing="0">
+                      <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                          <ColumnDefinition Width="*"/>
+                          <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <Grid Grid.Column="0" ColumnSpacing="4" HorizontalAlignment="Left" VerticalAlignment="Center">
+                          <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                          </Grid.ColumnDefinitions>
+                          <TextBlock Grid.Column="0" Text="{x:Bind local:Loc.T('Max frequency (MHz)')}"
+                                     Style="{StaticResource TuningLabelStyle}"/>
+                          <FontIcon Grid.Column="1"
+                                    Style="{StaticResource SettingHelpGlyphStyle}"
+                                    ToolTipService.ToolTip="{x:Bind local:Loc.T('0 = unlimited. Sets a hard Windows MHz ceiling (PROCFREQMAX) without a kernel driver.')}"
+                                    AutomationProperties.AutomationId="HintCpuMaxFreq"/>
+                        </Grid>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                          <TextBlock Text="{x:Bind local:Loc.T('Unlimited')}"
+                                     FontSize="12"
+                                     Foreground="{ThemeResource PageTextSecondaryBrush}"
+                                     VerticalAlignment="Center"
+                                     Visibility="{x:Bind CpuMaxFreqUnlimitedVisibility, Mode=OneWay}"/>
+                          <NumberBox Style="{StaticResource TuningValueBoxStyle}"
+                                     Minimum="0" Maximum="8000" SmallChange="100" LargeChange="500"
+                                     Value="{x:Bind CpuMaxFreqMhz, Mode=TwoWay}"
+                                     AutomationProperties.AutomationId="TxtCpuMaxFreq"
+                                     AutomationProperties.Name="{x:Bind local:Loc.T('Max frequency (MHz)')}"/>
+                        </StackPanel>
+                      </Grid>
+                      <Slider Style="{StaticResource TuningSliderStyle}"
+                              Minimum="0" Maximum="8000" StepFrequency="100"
+                              Value="{x:Bind CpuMaxFreqMhz, Mode=TwoWay}"
+                              AutomationProperties.AutomationId="SldCpuMaxFreq"
+                              AutomationProperties.Name="{x:Bind local:Loc.T('Max frequency (MHz)')}"/>
+                    </StackPanel>
+
+                    <!-- Boost mode (PERFBOOSTMODE 0..6) -->
+                    <Grid ColumnSpacing="8">
+                      <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="196"/>
+                      </Grid.ColumnDefinitions>
+                      <TextBlock Grid.Column="0" Text="{x:Bind local:Loc.T('Boost Mode')}"
+                                 Style="{StaticResource TuningLabelStyle}"/>
+                      <ComboBox Grid.Column="1" Style="{StaticResource TuningComboStyle}"
+                                ItemsSource="{x:Bind BoostModeNames, Mode=OneWay}"
+                                SelectedIndex="{x:Bind CpuBoostIndex, Mode=TwoWay}"
+                                AutomationProperties.AutomationId="CmbBoostMode"
+                                AutomationProperties.Name="{x:Bind local:Loc.T('Boost Mode')}"/>
+                    </Grid>
+
+                    <!-- EPP preference -->
+                    <StackPanel Spacing="0">
+                      <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                          <ColumnDefinition Width="*"/>
+                          <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <Grid Grid.Column="0" ColumnSpacing="4" HorizontalAlignment="Left" VerticalAlignment="Center">
+                          <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                          </Grid.ColumnDefinitions>
+                          <TextBlock Grid.Column="0" Text="{x:Bind local:Loc.T('EPP · 0 performance – 100 efficiency')}"
+                                     Style="{StaticResource TuningLabelStyle}"
+                                     AutomationProperties.AutomationId="LblCpuEpp"
+                                     AutomationProperties.HelpText="{x:Bind local:Loc.T('Energy Performance Preference: 0 leans towards performance, 100 towards power saving. Windows scales between the two.')}"/>
+                          <FontIcon Grid.Column="1"
+                                    Style="{StaticResource SettingHelpGlyphStyle}"
+                                    ToolTipService.ToolTip="{x:Bind local:Loc.T('Energy Performance Preference: 0 leans towards performance, 100 towards power saving. Windows scales between the two.')}"
+                                    AutomationProperties.AutomationId="HintCpuEpp"/>
+                        </Grid>
+                        <NumberBox Grid.Column="1" Style="{StaticResource TuningValueBoxStyle}"
+                                   Minimum="0" Maximum="100" SmallChange="1" LargeChange="5"
+                                   Value="{x:Bind CpuEpp, Mode=TwoWay}"
+                                   AutomationProperties.AutomationId="TxtCpuEpp"
+                                   AutomationProperties.Name="{x:Bind local:Loc.T('EPP preference value')}"/>
+                      </Grid>
+                      <Slider Style="{StaticResource TuningSliderStyle}"
+                              Minimum="0" Maximum="100" StepFrequency="1"
+                              Value="{x:Bind CpuEpp, Mode=TwoWay}"
+                              AutomationProperties.AutomationId="SldCpuEpp"
+                              AutomationProperties.Name="{x:Bind local:Loc.T('EPP preference')}"/>
+                    </StackPanel>
+
+                    <Expander x:Name="CoreParkingExpander" Header="{x:Bind local:Loc.T('Active CPU cores')}"
+                              HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                              AutomationProperties.AutomationId="ExpCoreParking">
+                      <StackPanel Spacing="6">
+                        <!-- Core parking min -->
+                        <StackPanel Spacing="0">
+                          <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                              <ColumnDefinition Width="*"/>
+                              <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <Grid Grid.Column="0" ColumnSpacing="4" HorizontalAlignment="Left" VerticalAlignment="Center">
+                              <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                              </Grid.ColumnDefinitions>
+                              <TextBlock Grid.Column="0" Text="{x:Bind local:Loc.T('Minimum active cores (%)')}"
+                                         Style="{StaticResource TuningLabelStyle}"
+                                         AutomationProperties.AutomationId="LblCpuCoreParkMin"
+                                         AutomationProperties.HelpText="{x:Bind local:Loc.T('Windows keeps at least this share of cores awake. Lower values let more cores sleep: less power, less performance headroom.')}"/>
+                              <FontIcon Grid.Column="1"
+                                        Style="{StaticResource SettingHelpGlyphStyle}"
+                                        ToolTipService.ToolTip="{x:Bind local:Loc.T('Windows keeps at least this share of cores awake. Lower values let more cores sleep: less power, less performance headroom.')}"
+                                        AutomationProperties.AutomationId="HintCpuCoreParkMin"/>
+                            </Grid>
+                            <NumberBox Grid.Column="1" Style="{StaticResource TuningValueBoxStyle}"
+                                       Minimum="0" Maximum="100" SmallChange="1" LargeChange="5"
+                                       Value="{x:Bind CpuCoreParkMin, Mode=TwoWay}"
+                                       AutomationProperties.AutomationId="TxtCpuCoreMin"
+                                       AutomationProperties.Name="{x:Bind local:Loc.T('Minimum active cores (%)')}"/>
+                          </Grid>
+                          <Slider Style="{StaticResource TuningSliderStyle}"
+                                  Minimum="0" Maximum="100" StepFrequency="1"
+                                  Value="{x:Bind CpuCoreParkMin, Mode=TwoWay}"
+                                  AutomationProperties.AutomationId="SldCpuCoreMin"
+                                  AutomationProperties.Name="{x:Bind local:Loc.T('Minimum active cores (%)')}"/>
+                        </StackPanel>
+
+                        <!-- Core parking max -->
+                        <StackPanel Spacing="0">
+                          <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                              <ColumnDefinition Width="*"/>
+                              <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <Grid Grid.Column="0" ColumnSpacing="4" HorizontalAlignment="Left" VerticalAlignment="Center">
+                              <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                              </Grid.ColumnDefinitions>
+                              <TextBlock Grid.Column="0" Text="{x:Bind local:Loc.T('Maximum active cores (%)')}"
+                                         Style="{StaticResource TuningLabelStyle}"
+                                         AutomationProperties.AutomationId="LblCpuCoreParkMax"
+                                         AutomationProperties.HelpText="{x:Bind local:Loc.T('Limits the share of cores that can stay active. At 100%, Windows can use all cores.')}"/>
+                              <FontIcon Grid.Column="1"
+                                        Style="{StaticResource SettingHelpGlyphStyle}"
+                                        ToolTipService.ToolTip="{x:Bind local:Loc.T('Limits the share of cores that can stay active. At 100%, Windows can use all cores.')}"
+                                        AutomationProperties.AutomationId="HintCpuCoreParkMax"/>
+                            </Grid>
+                            <NumberBox x:Name="CpuCoreMaxBox" Grid.Column="1" Style="{StaticResource TuningValueBoxStyle}"
+                                       Minimum="0" Maximum="100" SmallChange="1" LargeChange="5"
+                                       Value="{x:Bind CpuCoreParkMax, Mode=TwoWay}"
+                                       AutomationProperties.AutomationId="TxtCpuCoreMax"
+                                       AutomationProperties.Name="{x:Bind local:Loc.T('Maximum active cores (%)')}"/>
+                          </Grid>
+                          <Slider Style="{StaticResource TuningSliderStyle}"
+                                  Minimum="0" Maximum="100" StepFrequency="1"
+                                  Value="{x:Bind CpuCoreParkMax, Mode=TwoWay}"
+                                  AutomationProperties.AutomationId="SldCpuCoreMax"
+                                  AutomationProperties.Name="{x:Bind local:Loc.T('Maximum active cores (%)')}"/>
+                        </StackPanel>
+                      </StackPanel>
+                    </Expander>
+                  </StackPanel>
+                </ContentControl>
+                <Grid ColumnSpacing="8" Margin="0,2,0,0">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="*"/>
+                  </Grid.ColumnDefinitions>
+                  <Button Grid.Column="0" Style="{StaticResource PrimaryButtonStyle}"
+                          x:Name="CpuApplyButton" Click="ApplyCpuSchedule_Click"
+                          AutomationProperties.AutomationId="BtnApplyCpuSchedule"
+                          AutomationProperties.Name="{x:Bind local:Loc.T('Apply to Current Mode')}"
+                          Content="{x:Bind local:Loc.T('Apply')}"/>
+                  <Button Grid.Column="1" Style="{StaticResource SecondaryButtonStyle}"
+                          x:Name="CpuResetButton" Click="ResetCpuSchedule_Click"
+                          AutomationProperties.AutomationId="BtnResetCpuSchedule"
+                          AutomationProperties.Name="{x:Bind local:Loc.T('Reset all modes')}"
+                          Content="{x:Bind local:Loc.T('Reset all modes')}"/>
+                </Grid>
+                <TextBlock x:Name="StatusText" Visibility="Collapsed" Style="{StaticResource TuningStatusTextStyle}"
+                           AutomationProperties.AutomationId="TuningStatusText"
+                           AutomationProperties.LiveSetting="Polite"/>
+              </StackPanel>
+            </Border>
           </StackPanel>
 
-          <!-- GPU temperature -->
-          <StackPanel Grid.Row="0" Grid.Column="1" Spacing="2">
-            <TextBlock Text="{x:Bind local:Loc.T('GPU')}" Style="{StaticResource CaptionTextStyle}"/>
-            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-              <TextBlock Text="{x:Bind controls:TelemetryText.Value(Vm.GpuTemperatureText), Mode=OneWay}"
-                         Style="{StaticResource TuningHeroValueStyle}"
-                         AutomationProperties.AutomationId="StatusGpuTemp"
-                         AutomationProperties.Name="{x:Bind local:Loc.T('GPU temperature')}"/>
-              <TextBlock Text="{x:Bind controls:TelemetryText.Unit(Vm.GpuTemperatureText), Mode=OneWay}"
-                         Style="{StaticResource UnitTextStyle}"/>
-            </StackPanel>
+          <StackPanel x:Name="VoltageSection" Spacing="8" Visibility="Collapsed">
+            <Border Style="{StaticResource CardStyle}" AutomationProperties.AutomationId="ExpCpuPreset">
+              <StackPanel Spacing="8">
+                <TextBlock Text="{x:Bind local:Loc.T('CPU power and undervolting')}"
+                           Style="{StaticResource TuningHeadingStyle}"/>
+                <TextBlock x:Name="CpuPresetMode" TextWrapping="Wrap"
+                           Style="{StaticResource TuningStatusTextStyle}"/>
+                <TextBlock x:Name="CpuPresetConflict" TextWrapping="Wrap" Visibility="Collapsed"
+                           AutomationProperties.AutomationId="CpuPresetConflict"
+                           Style="{StaticResource TuningStatusTextStyle}"/>
+                <Button x:Name="CpuPresetRead" Style="{StaticResource SecondaryButtonStyle}" Click="ReadCpuPreset_Click"
+                        AutomationProperties.AutomationId="BtnReadCpuPreset"
+                        Content="{x:Bind local:Loc.T('Read Intel XTU and hardware ratios')}"/>
+                <TextBlock x:Name="CpuPresetStatus" Visibility="Collapsed" Style="{StaticResource TuningStatusTextStyle}" TextWrapping="Wrap"
+                           IsTextSelectionEnabled="True"
+                           AutomationProperties.LiveSetting="Polite" AutomationProperties.AutomationId="CpuPresetStatus"/>
+                <Button x:Name="CpuRecoveryRetry" Style="{StaticResource SecondaryButtonStyle}" Visibility="Collapsed"
+                        AutomationProperties.AutomationId="BtnRetryCpuRecovery" Click="RetryCpuRecovery_Click"
+                        Content="{x:Bind local:Loc.T('Retry CPU restore')}"/>
+                <StackPanel x:Name="CpuRatioPanel" Visibility="Collapsed" Spacing="6">
+                  <TextBlock x:Name="CpuRatioHint" Style="{StaticResource TuningStatusTextStyle}"
+                             AutomationProperties.LiveSetting="Polite" AutomationProperties.AutomationId="CpuRatioHint"/>
+                  <Button x:Name="CpuRatioButton" Style="{StaticResource SecondaryButtonStyle}"
+                          AutomationProperties.AutomationId="BtnCpuRatioOnly" Click="CpuRatio_Click"/>
+                </StackPanel>
+                <ContentControl x:Name="CpuPresetEditor" Visibility="Collapsed" HorizontalContentAlignment="Stretch">
+                  <ContentControl.Transitions>
+                    <TransitionCollection><EntranceThemeTransition FromVerticalOffset="8"/></TransitionCollection>
+                  </ContentControl.Transitions>
+                  <StackPanel Spacing="8">
+                  <Border x:Name="CpuRatioDivider" Style="{StaticResource TuningDividerStyle}" Visibility="Collapsed"/>
+                  <TextBlock Style="{StaticResource TuningStatusTextStyle}"
+                             Text="{x:Bind local:Loc.T('Settings are saved for this mode. Apply again each time Performix starts.')}"/>
+                  <Grid ColumnSpacing="8" RowSpacing="6">
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="*"/>
+                      <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                      <RowDefinition Height="Auto"/>
+                      <RowDefinition Height="Auto"/>
+                      <RowDefinition Height="Auto"/>
+                      <RowDefinition Height="Auto"/>
+                      <RowDefinition Height="Auto"/>
+                      <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <TextBlock Grid.Row="0" Text="{x:Bind local:Loc.T('Long power limit (W) · PL1')}"
+                               TextWrapping="Wrap" Style="{StaticResource TuningLabelStyle}"/>
+                    <NumberBox Grid.Row="0" Grid.Column="1" x:Name="PresetPowerLong"
+                               Style="{StaticResource TuningValueBoxStyle}" Width="128"
+                               ValidationMode="Disabled" SpinButtonPlacementMode="Compact"
+                               Minimum="15" Maximum="115" SmallChange="1" LargeChange="5"
+                               AutomationProperties.AutomationId="TxtPresetPowerLong"
+                               AutomationProperties.Name="{x:Bind local:Loc.T('Long power limit (W) · PL1')}"/>
+                    <TextBlock Grid.Row="1" Text="{x:Bind local:Loc.T('Short power limit (W) · PL2')}"
+                               TextWrapping="Wrap" Style="{StaticResource TuningLabelStyle}"/>
+                    <NumberBox Grid.Row="1" Grid.Column="1" x:Name="PresetPowerShort"
+                               Style="{StaticResource TuningValueBoxStyle}" Width="128"
+                               ValidationMode="Disabled" SpinButtonPlacementMode="Compact"
+                               Minimum="15" Maximum="115" SmallChange="1" LargeChange="5"
+                               AutomationProperties.AutomationId="TxtPresetPowerShort"
+                               AutomationProperties.Name="{x:Bind local:Loc.T('Short power limit (W) · PL2')}"/>
+                    <TextBlock Grid.Row="2" Text="{x:Bind local:Loc.T('Turbo ratio (1–8 cores)')}"
+                               TextWrapping="Wrap" Style="{StaticResource TuningLabelStyle}"/>
+                    <NumberBox Grid.Row="2" Grid.Column="1" x:Name="PresetRatio"
+                               Style="{StaticResource TuningValueBoxStyle}" Width="128"
+                               ValidationMode="Disabled" SpinButtonPlacementMode="Compact"
+                               Minimum="25" Maximum="46" SmallChange="1" LargeChange="5"
+                               AutomationProperties.AutomationId="TxtPresetRatio"
+                               AutomationProperties.Name="{x:Bind local:Loc.T('Turbo ratio (1–8 cores)')}"/>
+                    <TextBlock Grid.Row="3" Text="{x:Bind local:Loc.T('CPU core offset (mV)')}"
+                               TextWrapping="Wrap" Style="{StaticResource TuningLabelStyle}"/>
+                    <NumberBox Grid.Row="3" Grid.Column="1" x:Name="PresetCore"
+                               Style="{StaticResource TuningValueBoxStyle}" Width="128"
+                               ValidationMode="Disabled" SpinButtonPlacementMode="Compact"
+                               Minimum="-79.1015625" Maximum="0" SmallChange="0.9765625" LargeChange="4.8828125"
+                               AutomationProperties.AutomationId="TxtPresetCore"
+                               AutomationProperties.Name="{x:Bind local:Loc.T('CPU core offset (mV)')}"/>
+                    <TextBlock Grid.Row="4" Text="{x:Bind local:Loc.T('CPU cache offset (mV)')}"
+                               TextWrapping="Wrap" Style="{StaticResource TuningLabelStyle}"/>
+                    <NumberBox Grid.Row="4" Grid.Column="1" x:Name="PresetCache"
+                               Style="{StaticResource TuningValueBoxStyle}" Width="128"
+                               ValidationMode="Disabled" SpinButtonPlacementMode="Compact"
+                               Minimum="-79.1015625" Maximum="0" SmallChange="0.9765625" LargeChange="4.8828125"
+                               AutomationProperties.AutomationId="TxtPresetCache"
+                               AutomationProperties.Name="{x:Bind local:Loc.T('CPU cache offset (mV)')}"/>
+                    <TextBlock Grid.Row="5" Text="{x:Bind local:Loc.T('Intel GPU offset (mV)')}"
+                               TextWrapping="Wrap" Style="{StaticResource TuningLabelStyle}"/>
+                    <NumberBox Grid.Row="5" Grid.Column="1" x:Name="PresetGpu"
+                               Style="{StaticResource TuningValueBoxStyle}" Width="128"
+                               ValidationMode="Disabled" SpinButtonPlacementMode="Compact"
+                               Minimum="-79.1015625" Maximum="0" SmallChange="0.9765625" LargeChange="4.8828125"
+                               AutomationProperties.AutomationId="TxtPresetGpu"
+                               AutomationProperties.Name="{x:Bind local:Loc.T('Intel GPU offset (mV)')}"/>
+                  </Grid>
+                  <TextBlock x:Name="CpuPresetSafety" Style="{StaticResource TuningStatusTextStyle}"
+                             Text="{x:Bind local:Loc.T('Connect AC power and close ThrottleStop and XTU. Undervolting can cause crashes. Save your work before applying.')}"/>
+                  <Grid ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="*"/>
+                      <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <Button x:Name="CpuPresetApply" Style="{StaticResource PrimaryButtonStyle}" Click="ApplyCpuPreset_Click"
+                            AutomationProperties.AutomationId="BtnApplyCpuPreset"
+                            Content="{x:Bind local:Loc.T('Save and apply')}"/>
+                    <Button Grid.Column="1" Style="{StaticResource SecondaryButtonStyle}" Click="DisableCpuPreset_Click"
+                            x:Name="CpuPresetRestore" AutomationProperties.AutomationId="BtnRestoreCpuPreset"
+                            Content="{x:Bind local:Loc.T('Stop and restore')}"/>
+                  </Grid>
+                  <Button x:Name="CpuPresetApplyAll" Style="{StaticResource SecondaryButtonStyle}" Visibility="Collapsed"
+                          AutomationProperties.AutomationId="BtnApplyAllXtu" Click="ApplyAllXtu_Click"
+                          Content="{x:Bind local:Loc.T('Apply all settings via XTU')}"/>
+                  </StackPanel>
+                </ContentControl>
+              </StackPanel>
+            </Border>
           </StackPanel>
 
-          <!-- CPU fan -->
-          <StackPanel Grid.Row="1" Grid.Column="0" Spacing="2">
-            <TextBlock Text="{x:Bind local:Loc.T('CPU Fan')}" Style="{StaticResource CaptionTextStyle}"/>
-            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-              <TextBlock Text="{x:Bind controls:TelemetryText.Value(Vm.CpuFanText), Mode=OneWay}"
-                         Style="{StaticResource TuningHeroValueStyle}"
-                         AutomationProperties.AutomationId="StatusCpuFan"
-                         AutomationProperties.Name="{x:Bind local:Loc.T('CPU fan speed')}"/>
-              <TextBlock Text="{x:Bind controls:TelemetryText.Unit(Vm.CpuFanText), Mode=OneWay}"
-                         Style="{StaticResource UnitTextStyle}"/>
-            </StackPanel>
+          <StackPanel x:Name="GpuSection" Spacing="8" Visibility="Collapsed">
+            <Border Style="{StaticResource CardStyle}">
+              <StackPanel Spacing="8">
+
+                <Grid ColumnSpacing="6">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                  </Grid.ColumnDefinitions>
+                  <Grid Grid.Column="0" ColumnSpacing="4" HorizontalAlignment="Left" VerticalAlignment="Center">
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="*"/>
+                      <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="{x:Bind local:Loc.T('Edit GPU offsets')}"
+                               Style="{StaticResource TuningHeadingStyle}"/>
+                    <FontIcon Grid.Column="1"
+                              Style="{StaticResource SettingHelpGlyphStyle}"
+                              ToolTipService.ToolTip="{x:Bind GpuOverclockTooltip}"
+                              AutomationProperties.AutomationId="HintGpuOverclocking"/>
+                  </Grid>
+                  <ToggleSwitch Grid.Column="1"
+                                Style="{StaticResource SettingSwitchStyle}"
+                                OnContent="{x:Bind local:Loc.T('On')}"
+                                OffContent="{x:Bind local:Loc.T('Off')}"
+                                IsOn="{x:Bind GpuOverclockEnabled, Mode=TwoWay}"
+                                IsEnabled="{x:Bind CanRestoreGpu, Mode=OneWay}"
+                                AutomationProperties.AutomationId="ChkEnableGpuOverclocking"
+                                AutomationProperties.Name="{x:Bind local:Loc.T('Edit GPU offsets')}"
+                                AutomationProperties.HelpText="{x:Bind GpuOverclockTooltip}"
+                                ToolTipService.ToolTip="{x:Bind GpuOverclockTooltip}"/>
+                </Grid>
+
+                <TextBlock Text="{x:Bind GpuLiveOffsets, Mode=OneWay}"
+                           Style="{StaticResource TuningStatusTextStyle}" TextWrapping="Wrap"
+                           Visibility="{x:Bind local:Converters.BoolToVis(Vm.IsGpuClockTuningAvailable), Mode=OneWay}"
+                           AutomationProperties.AutomationId="TxtGpuLiveOffsets"/>
+
+                <!-- Unsupported GPU / driver: the block stays visible and says why -->
+                <TextBlock Text="{x:Bind Vm.GpuClockTuningUnavailableReason, Mode=OneWay}"
+                           Style="{StaticResource TuningStatusTextStyle}"
+                           Visibility="{x:Bind local:Converters.InvertBoolToVis(Vm.IsGpuClockTuningAvailable), Mode=OneWay}"
+                           AutomationProperties.AutomationId="TxtGpuClockUnavailable"/>
+
+                <ContentControl IsEnabled="{x:Bind GpuChildrenEnabled, Mode=OneWay}"
+                                Visibility="{x:Bind local:Converters.BoolToVis(Vm.IsGpuClockTuningAvailable), Mode=OneWay}"
+                                HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
+                  <StackPanel Spacing="8">
+
+                    <!-- Core clock offset -->
+                    <StackPanel Spacing="0">
+                      <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                          <ColumnDefinition Width="*"/>
+                          <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Grid.Column="0" Text="{x:Bind local:Loc.T('Core clock offset (MHz)')}"
+                                   Style="{StaticResource TuningLabelStyle}"/>
+                        <NumberBox Grid.Column="1" x:Name="BoxGpuCore" Style="{StaticResource TuningValueBoxStyle}"
+                                   Minimum="0" Maximum="500" SmallChange="5" LargeChange="5"
+                                   Value="{x:Bind GpuCoreOffset, Mode=TwoWay}"
+                                   AutomationProperties.AutomationId="TxtGpuCoreClockOffset"
+                                   AutomationProperties.Name="{x:Bind local:Loc.T('Core clock offset value')}"/>
+                      </Grid>
+                      <Slider x:Name="SldGpuCore" Style="{StaticResource TuningSliderStyle}"
+                              Minimum="0" Maximum="500" StepFrequency="5"
+                              Value="{x:Bind GpuCoreOffset, Mode=TwoWay}"
+                              AutomationProperties.AutomationId="GpuCoreClockOffset"
+                              AutomationProperties.Name="{x:Bind local:Loc.T('Core clock offset')}"/>
+                    </StackPanel>
+
+                    <!-- Memory clock offset -->
+                    <StackPanel Spacing="0">
+                      <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                          <ColumnDefinition Width="*"/>
+                          <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Grid.Column="0" Text="{x:Bind local:Loc.T('Memory clock offset (MHz)')}"
+                                   Style="{StaticResource TuningLabelStyle}"/>
+                        <NumberBox Grid.Column="1" x:Name="BoxGpuMemory" Style="{StaticResource TuningValueBoxStyle}"
+                                   Minimum="0" Maximum="1000" SmallChange="100" LargeChange="100"
+                                   Value="{x:Bind GpuMemoryOffset, Mode=TwoWay}"
+                                   AutomationProperties.AutomationId="TxtGpuMemoryClockOffset"
+                                   AutomationProperties.Name="{x:Bind local:Loc.T('Memory clock offset value')}"/>
+                      </Grid>
+                      <Slider x:Name="SldGpuMemory" Style="{StaticResource TuningSliderStyle}"
+                              Minimum="0" Maximum="1000" StepFrequency="100"
+                              Value="{x:Bind GpuMemoryOffset, Mode=TwoWay}"
+                              AutomationProperties.AutomationId="GpuMemoryClockOffset"
+                              AutomationProperties.Name="{x:Bind local:Loc.T('Memory clock offset')}"/>
+                    </StackPanel>
+                  </StackPanel>
+                </ContentControl>
+
+                <Grid ColumnSpacing="8" Margin="0,2,0,0"
+                      Visibility="{x:Bind local:Converters.BoolToVis(Vm.IsGpuClockTuningAvailable), Mode=OneWay}">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="*"/>
+                  </Grid.ColumnDefinitions>
+                  <Button Grid.Column="0" Style="{StaticResource PrimaryButtonStyle}"
+                          IsEnabled="{x:Bind GpuChildrenEnabled, Mode=OneWay}"
+                          Click="ApplyGpuClock_Click"
+                          AutomationProperties.AutomationId="BtnApplyGpuClock"
+                          AutomationProperties.Name="{x:Bind local:Loc.T('Apply GPU clock offsets')}"
+                          Content="{x:Bind local:Loc.T('Apply')}"/>
+                  <Button Grid.Column="1" Style="{StaticResource SecondaryButtonStyle}"
+                          IsEnabled="{x:Bind CanRestoreGpu, Mode=OneWay}"
+                          Click="ResetGpuClock_Click"
+                          AutomationProperties.AutomationId="BtnResetGpuClockOffsets"
+                          AutomationProperties.Name="{x:Bind local:Loc.T('Restore this mode')}"
+                          AutomationProperties.HelpText="{x:Bind GpuOverclockTooltip}"
+                          ToolTipService.ToolTip="{x:Bind GpuOverclockTooltip}"
+                          Content="{x:Bind local:Loc.T('Restore this mode')}"/>
+                </Grid>
+                <TextBlock x:Name="GpuStatusText" Visibility="Collapsed" Style="{StaticResource TuningStatusTextStyle}"
+                           AutomationProperties.AutomationId="GpuTuningStatusText" AutomationProperties.LiveSetting="Polite"/>
+              </StackPanel>
+            </Border>
           </StackPanel>
 
-          <!-- GPU fan -->
-          <StackPanel Grid.Row="1" Grid.Column="1" Spacing="2">
-            <TextBlock Text="{x:Bind local:Loc.T('GPU Fan')}" Style="{StaticResource CaptionTextStyle}"/>
-            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-              <TextBlock Text="{x:Bind controls:TelemetryText.Value(Vm.GpuFanText), Mode=OneWay}"
-                         Style="{StaticResource TuningHeroValueStyle}"
-                         AutomationProperties.AutomationId="StatusGpuFan"
-                         AutomationProperties.Name="{x:Bind local:Loc.T('GPU fan speed')}"/>
-              <TextBlock Text="{x:Bind controls:TelemetryText.Unit(Vm.GpuFanText), Mode=OneWay}"
-                         Style="{StaticResource UnitTextStyle}"/>
-            </StackPanel>
+          <StackPanel x:Name="DiagnosticsSection" Spacing="8" Visibility="Collapsed">
+            <Border Style="{StaticResource CardStyle}"
+                    AutomationProperties.AutomationId="TuningStatusBar">
+              <Grid ColumnSpacing="8" RowSpacing="8">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="*"/>
+                  <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                  <RowDefinition Height="Auto"/>
+                  <RowDefinition Height="Auto"/>
+                  <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+
+                <!-- CPU temperature -->
+                <StackPanel Grid.Row="0" Grid.Column="0" Spacing="2">
+                  <TextBlock Text="{x:Bind local:Loc.T('CPU')}" Style="{StaticResource CaptionTextStyle}"/>
+                  <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                    <TextBlock Text="{x:Bind controls:TelemetryText.Value(Vm.CpuTemperatureText), Mode=OneWay}"
+                               Style="{StaticResource TuningHeroValueStyle}"
+                               AutomationProperties.AutomationId="StatusCpuTemp"
+                               AutomationProperties.Name="{x:Bind local:Loc.T('CPU temperature')}"/>
+                    <TextBlock Text="{x:Bind controls:TelemetryText.Unit(Vm.CpuTemperatureText), Mode=OneWay}"
+                               Style="{StaticResource UnitTextStyle}"/>
+                  </StackPanel>
+                </StackPanel>
+
+                <!-- GPU temperature -->
+                <StackPanel Grid.Row="0" Grid.Column="1" Spacing="2">
+                  <TextBlock Text="{x:Bind local:Loc.T('GPU')}" Style="{StaticResource CaptionTextStyle}"/>
+                  <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                    <TextBlock Text="{x:Bind controls:TelemetryText.Value(Vm.GpuTemperatureText), Mode=OneWay}"
+                               Style="{StaticResource TuningHeroValueStyle}"
+                               AutomationProperties.AutomationId="StatusGpuTemp"
+                               AutomationProperties.Name="{x:Bind local:Loc.T('GPU temperature')}"/>
+                    <TextBlock Text="{x:Bind controls:TelemetryText.Unit(Vm.GpuTemperatureText), Mode=OneWay}"
+                               Style="{StaticResource UnitTextStyle}"/>
+                  </StackPanel>
+                </StackPanel>
+
+                <!-- CPU fan -->
+                <StackPanel Grid.Row="1" Grid.Column="0" Spacing="2">
+                  <TextBlock Text="{x:Bind local:Loc.T('CPU Fan')}" Style="{StaticResource CaptionTextStyle}"/>
+                  <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                    <TextBlock Text="{x:Bind controls:TelemetryText.Value(Vm.CpuFanText), Mode=OneWay}"
+                               Style="{StaticResource TuningHeroValueStyle}"
+                               AutomationProperties.AutomationId="StatusCpuFan"
+                               AutomationProperties.Name="{x:Bind local:Loc.T('CPU fan speed')}"/>
+                    <TextBlock Text="{x:Bind controls:TelemetryText.Unit(Vm.CpuFanText), Mode=OneWay}"
+                               Style="{StaticResource UnitTextStyle}"/>
+                  </StackPanel>
+                </StackPanel>
+
+                <!-- GPU fan -->
+                <StackPanel Grid.Row="1" Grid.Column="1" Spacing="2">
+                  <TextBlock Text="{x:Bind local:Loc.T('GPU Fan')}" Style="{StaticResource CaptionTextStyle}"/>
+                  <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                    <TextBlock Text="{x:Bind controls:TelemetryText.Value(Vm.GpuFanText), Mode=OneWay}"
+                               Style="{StaticResource TuningHeroValueStyle}"
+                               AutomationProperties.AutomationId="StatusGpuFan"
+                               AutomationProperties.Name="{x:Bind local:Loc.T('GPU fan speed')}"/>
+                    <TextBlock Text="{x:Bind controls:TelemetryText.Unit(Vm.GpuFanText), Mode=OneWay}"
+                               Style="{StaticResource UnitTextStyle}"/>
+                  </StackPanel>
+                </StackPanel>
+
+                <TextBlock x:Name="TxtLiveStamp" Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="2"
+                           FontSize="12"
+                           TextWrapping="Wrap"
+                           Foreground="{ThemeResource TileTextMutedBrush}"
+                           Margin="0,2,0,0"
+                           AutomationProperties.AutomationId="TxtLiveStamp"
+                           AutomationProperties.LiveSetting="Polite"/>
+              </Grid>
+            </Border>
+            <pages:CpuDiagnosticsPanel/>
           </StackPanel>
 
-          <TextBlock x:Name="TxtLiveStamp" Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="2"
-                     FontSize="11"
-                     TextWrapping="Wrap"
-                     Foreground="{ThemeResource TileTextMutedBrush}"
-                     Margin="0,2,0,0"
-                     AutomationProperties.AutomationId="TxtLiveStamp"
-                     AutomationProperties.LiveSetting="Polite"/>
-        </Grid>
-      </Border>
+          <StackPanel x:Name="AdvancedSection" Spacing="8" Visibility="Collapsed">
+            <Border Style="{StaticResource CardStyle}">
+              <StackPanel Spacing="8">
 
-      <!-- ══════════════════════════════════════════════════════════════
-           2. PERFORMANCE MODE (same control as Home)
-           ══════════════════════════════════════════════════════════════ -->
-      <StackPanel Spacing="6">
-        <Grid ColumnSpacing="4">
-          <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="Auto"/>
-            <ColumnDefinition Width="*"/>
-          </Grid.ColumnDefinitions>
-          <TextBlock Grid.Column="0" Text="{x:Bind local:Loc.T('Performance Mode')}"
-                     Style="{StaticResource SectionTitleStyle}"/>
-          <FontIcon Grid.Column="1"
-                    Style="{StaticResource SettingHelpGlyphStyle}"
-                    ToolTipService.ToolTip="{x:Bind ModeSwitchTooltip}"
-                    AutomationProperties.AutomationId="HintPerformanceMode"/>
-        </Grid>
+                <Grid ColumnSpacing="4">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                  </Grid.ColumnDefinitions>
+                  <TextBlock Grid.Column="0" Text="{x:Bind local:Loc.T('Fans')}"
+                             Style="{StaticResource TuningHeadingStyle}"/>
+                  <FontIcon Grid.Column="1"
+                            Style="{StaticResource SettingHelpGlyphStyle}"
+                            ToolTipService.ToolTip="{x:Bind FanPolicyTooltip}"
+                            AutomationProperties.AutomationId="HintFanPolicy"/>
+                </Grid>
 
-        <Grid ColumnSpacing="{StaticResource GapTight}">
-          <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="*"/>
-            <ColumnDefinition Width="*"/>
-            <ColumnDefinition Width="*"/>
-            <ColumnDefinition Width="*"/>
-            <ColumnDefinition Width="*"/>
-          </Grid.ColumnDefinitions>
+                <Grid ColumnSpacing="8">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                  </Grid.ColumnDefinitions>
+                  <TextBlock Grid.Column="0" Text="{x:Bind local:Loc.T('Fan Policy')}"
+                             Style="{StaticResource TuningLabelStyle}"/>
+                  <TextBlock Grid.Column="1" Text="{x:Bind FanPolicyText, Mode=OneWay}"
+                             Style="{StaticResource MetaValueStyle}"
+                             HorizontalAlignment="Right" TextAlignment="Right"
+                             AutomationProperties.AutomationId="TxtFanPolicy"/>
+                </Grid>
 
-          <Button Grid.Column="0" Style="{x:Bind local:Converters.BoolToStyle(Vm.IsEcoActive, 'ModeTileButtonSelectedStyle', 'ModeTileButtonStyle'), Mode=OneWay}"
-                  Command="{x:Bind Vm.SetModeCommand}" CommandParameter="6"
-                  AutomationProperties.AutomationId="BtnModeEco"
-                  AutomationProperties.Name="{x:Bind local:Loc.T('Eco')}"
-                  ToolTipService.ToolTip="{x:Bind local:Loc.T('Eco')}">
-            <StackPanel Style="{StaticResource ModeTileStackStyle}">
-              <FontIcon Style="{x:Bind local:Converters.BoolToStyle(Vm.IsEcoActive, 'ModeTileIconSelectedStyle', 'ModeTileIconStyle'), Mode=OneWay}" Glyph="&#xE8BE;"/>
-              <TextBlock Text="{x:Bind local:Loc.T('Eco')}" Style="{x:Bind local:Converters.BoolToStyle(Vm.IsEcoActive, 'ModeTileLabelSelectedStyle', 'ModeTileLabelStyle'), Mode=OneWay}"/>
-            </StackPanel>
-          </Button>
+                <Button Style="{StaticResource SecondaryButtonStyle}" Margin="0,2,0,0"
+                        Click="OpenFanEditor_Click"
+                        AutomationProperties.AutomationId="BtnOpenFanCurve"
+                        AutomationProperties.Name="{x:Bind local:Loc.T('Open Curve Editor')}"
+                        Content="{x:Bind local:Loc.T('Open Curve Editor')}"/>
+              </StackPanel>
+            </Border>
+            <pages:CompilePriorityPanel/>
+            <Expander x:Name="AdvancedExpander" IsExpanded="False"
+                      HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                      Header="{x:Bind local:Loc.T('Legacy driver controls')}"
+                      AutomationProperties.AutomationId="ExpAdvanced">
+              <StackPanel Spacing="10" Padding="0,8,0,0">
 
-          <Button Grid.Column="1" Style="{x:Bind local:Converters.BoolToStyle(Vm.IsQuietActive, 'ModeTileButtonSelectedStyle', 'ModeTileButtonStyle'), Mode=OneWay}"
-                  Command="{x:Bind Vm.SetModeCommand}" CommandParameter="0"
-                  AutomationProperties.AutomationId="BtnModeQuiet"
-                  AutomationProperties.Name="{x:Bind local:Loc.T('Quiet')}"
-                  ToolTipService.ToolTip="{x:Bind local:Loc.T('Quiet')}">
-            <StackPanel Style="{StaticResource ModeTileStackStyle}">
-              <FontIcon Style="{x:Bind local:Converters.BoolToStyle(Vm.IsQuietActive, 'ModeTileIconSelectedStyle', 'ModeTileIconStyle'), Mode=OneWay}" Glyph="&#xE708;"/>
-              <TextBlock Text="{x:Bind local:Loc.T('Quiet')}" Style="{x:Bind local:Converters.BoolToStyle(Vm.IsQuietActive, 'ModeTileLabelSelectedStyle', 'ModeTileLabelStyle'), Mode=OneWay}"/>
-            </StackPanel>
-          </Button>
+                <InfoBar Severity="Informational" IsClosable="False"
+                         IsOpen="True"
+                         Title="{x:Bind local:Loc.T('Kernel driver required')}"
+                         Message="{x:Bind DriverNoticeText}"
+                         AutomationProperties.AutomationId="InfoAdvancedDriverNotice"/>
 
-          <Button Grid.Column="2" Style="{x:Bind local:Converters.BoolToStyle(Vm.IsBalancedActive, 'ModeTileButtonSelectedStyle', 'ModeTileButtonStyle'), Mode=OneWay}"
-                  Command="{x:Bind Vm.SetModeCommand}" CommandParameter="1"
-                  AutomationProperties.AutomationId="BtnModeBalanced"
-                  AutomationProperties.Name="{x:Bind local:Loc.T('Balanced')}"
-                  ToolTipService.ToolTip="{x:Bind local:Loc.T('Balanced')}">
-            <StackPanel Style="{StaticResource ModeTileStackStyle}">
-              <FontIcon Style="{x:Bind local:Converters.BoolToStyle(Vm.IsBalancedActive, 'ModeTileIconSelectedStyle', 'ModeTileIconStyle'), Mode=OneWay}" Glyph="&#xE9E9;"/>
-              <TextBlock Text="{x:Bind local:Loc.T('Bal')}" Style="{x:Bind local:Converters.BoolToStyle(Vm.IsBalancedActive, 'ModeTileLabelSelectedStyle', 'ModeTileLabelStyle'), Mode=OneWay}"/>
-            </StackPanel>
-          </Button>
+                <!-- Enable tuning (the driver switch that gates everything else) -->
+                <Grid ColumnSpacing="6" ToolTipService.ToolTip="{x:Bind HardwareTuningTooltip}">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                  </Grid.ColumnDefinitions>
+                  <TextBlock Grid.Column="0" Text="{x:Bind local:Loc.T('Enable tuning')}"
+                             Style="{StaticResource TuningLabelStyle}"/>
+                  <ToggleSwitch Grid.Column="1"
+                                Style="{StaticResource SettingSwitchStyle}"
+                                OnContent="{x:Bind local:Loc.T('On')}"
+                                OffContent="{x:Bind local:Loc.T('Off')}"
+                                IsOn="{x:Bind Vm.IsHardwareTuningEnabled, Mode=TwoWay}"
+                                IsEnabled="{x:Bind Vm.IsKernelDriverSupported, Mode=OneWay}"
+                                AutomationProperties.AutomationId="ChkEnableTuning"
+                                AutomationProperties.Name="{x:Bind local:Loc.T('Enable tuning')}"/>
+                </Grid>
 
-          <Button Grid.Column="3" Style="{x:Bind local:Converters.BoolToStyle(Vm.IsPerformActive, 'ModeTileButtonSelectedStyle', 'ModeTileButtonStyle'), Mode=OneWay}"
-                  Command="{x:Bind Vm.SetModeCommand}" CommandParameter="4"
-                  AutomationProperties.AutomationId="BtnModePerformance"
-                  AutomationProperties.Name="{x:Bind local:Loc.T('Performance')}"
-                  ToolTipService.ToolTip="{x:Bind local:Loc.T('Performance')}">
-            <StackPanel Style="{StaticResource ModeTileStackStyle}">
-              <FontIcon Style="{x:Bind local:Converters.BoolToStyle(Vm.IsPerformActive, 'ModeTileIconSelectedStyle', 'ModeTileIconStyle'), Mode=OneWay}" Glyph="&#xEC4A;"/>
-              <TextBlock Text="{x:Bind local:Loc.T('Perf')}" Style="{x:Bind local:Converters.BoolToStyle(Vm.IsPerformActive, 'ModeTileLabelSelectedStyle', 'ModeTileLabelStyle'), Mode=OneWay}"/>
-            </StackPanel>
-          </Button>
+                <Border Style="{StaticResource TuningDividerStyle}"/>
 
-          <Button Grid.Column="4" Style="{x:Bind local:Converters.BoolToStyle(Vm.IsTurboActive, 'ModeTileButtonSelectedStyle', 'ModeTileButtonStyle'), Mode=OneWay}"
-                  Command="{x:Bind Vm.SetModeCommand}" CommandParameter="5"
-                  AutomationProperties.AutomationId="BtnModeTurbo"
-                  AutomationProperties.Name="{x:Bind local:Loc.T('Beast')}"
-                  ToolTipService.ToolTip="{x:Bind local:Loc.T('Beast')}">
-            <StackPanel Style="{StaticResource ModeTileStackStyle}">
-              <FontIcon Style="{x:Bind local:Converters.BoolToStyle(Vm.IsTurboActive, 'ModeTileIconSelectedStyle', 'ModeTileIconStyle'), Mode=OneWay}" Glyph="&#xE945;"/>
-              <TextBlock Text="{x:Bind local:Loc.T('Beast')}" Style="{x:Bind local:Converters.BoolToStyle(Vm.IsTurboActive, 'ModeTileLabelSelectedStyle', 'ModeTileLabelStyle'), Mode=OneWay}"/>
-            </StackPanel>
-          </Button>
+                <!-- CPU boost mode (driver) -->
+                <StackPanel Spacing="4" ToolTipService.ToolTip="{x:Bind DriverLockedTooltip}">
+                  <TextBlock Text="{x:Bind local:Loc.T('CPU boost (driver)')}" Style="{StaticResource TuningHeadingStyle}"/>
+                  <ComboBox Style="{StaticResource TuningComboStyle}"
+                            IsEnabled="False"
+                            ItemsSource="{x:Bind BoostModeNames, Mode=OneWay}"
+                            SelectedIndex="{x:Bind Vm.CpuBoostMode, Mode=OneWay}"
+                            AutomationProperties.AutomationId="CmbTuningCpuBoost"
+                            AutomationProperties.Name="{x:Bind local:Loc.T('CPU boost mode')}"/>
+                </StackPanel>
+
+                <!-- CPU power limits: PL1 / PL2 / Tau -->
+                <StackPanel Spacing="8" ToolTipService.ToolTip="{x:Bind DriverLockedTooltip}">
+                  <TextBlock Text="{x:Bind local:Loc.T('CPU power limits')}" Style="{StaticResource TuningHeadingStyle}"/>
+                  <ContentControl IsEnabled="False"
+                                  HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
+                    <StackPanel Spacing="10">
+                      <StackPanel Spacing="4">
+                        <Grid ColumnSpacing="8">
+                          <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                          </Grid.ColumnDefinitions>
+                          <TextBlock Grid.Column="0" Text="{x:Bind local:Loc.T('Sustained PL1 (W)')}"
+                                     Style="{StaticResource TuningLabelStyle}"/>
+                          <NumberBox Grid.Column="1" Style="{StaticResource TuningValueBoxStyle}"
+                                     Minimum="5" Maximum="300" SmallChange="5" LargeChange="5"
+                                     Value="{x:Bind Pl1Value, Mode=TwoWay}"
+                                     AutomationProperties.AutomationId="TxtPl1"
+                                     AutomationProperties.Name="{x:Bind local:Loc.T('Sustained long power PL1')}"/>
+                        </Grid>
+                        <Slider Style="{StaticResource TuningSliderStyle}"
+                                Minimum="5" Maximum="300" StepFrequency="5"
+                                Value="{x:Bind Pl1Value, Mode=TwoWay}"
+                                AutomationProperties.AutomationId="SldPl1"/>
+                      </StackPanel>
+
+                      <StackPanel Spacing="4">
+                        <Grid ColumnSpacing="8">
+                          <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                          </Grid.ColumnDefinitions>
+                          <TextBlock Grid.Column="0" Text="{x:Bind local:Loc.T('Burst PL2 (W)')}"
+                                     Style="{StaticResource TuningLabelStyle}"/>
+                          <NumberBox Grid.Column="1" Style="{StaticResource TuningValueBoxStyle}"
+                                     Minimum="5" Maximum="300" SmallChange="5" LargeChange="5"
+                                     Value="{x:Bind Pl2Value, Mode=TwoWay}"
+                                     AutomationProperties.AutomationId="TxtPl2"
+                                     AutomationProperties.Name="{x:Bind local:Loc.T('Burst peak power PL2')}"/>
+                        </Grid>
+                        <Slider Style="{StaticResource TuningSliderStyle}"
+                                Minimum="5" Maximum="300" StepFrequency="5"
+                                Value="{x:Bind Pl2Value, Mode=TwoWay}"
+                                AutomationProperties.AutomationId="SldPl2"/>
+                      </StackPanel>
+
+                      <StackPanel Spacing="4">
+                        <Grid ColumnSpacing="8">
+                          <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                          </Grid.ColumnDefinitions>
+                          <TextBlock Grid.Column="0" Text="{x:Bind local:Loc.T('Turbo time limit Tau (s)')}"
+                                     Style="{StaticResource TuningLabelStyle}"/>
+                          <NumberBox Grid.Column="1" Style="{StaticResource TuningValueBoxStyle}"
+                                     Minimum="0" Maximum="11" SmallChange="1" LargeChange="1"
+                                     Value="{x:Bind TauValue, Mode=TwoWay}"
+                                     AutomationProperties.AutomationId="TxtTau"
+                                     AutomationProperties.Name="{x:Bind local:Loc.T('Turbo time limit')}"/>
+                        </Grid>
+                        <Slider Style="{StaticResource TuningSliderStyle}"
+                                Minimum="0" Maximum="11" StepFrequency="1"
+                                Value="{x:Bind TauValue, Mode=TwoWay}"
+                                AutomationProperties.AutomationId="SldTau"/>
+                      </StackPanel>
+                    </StackPanel>
+                  </ContentControl>
+                </StackPanel>
+
+                <!-- PROCHOT offset -->
+                <StackPanel Spacing="6" ToolTipService.ToolTip="{x:Bind DriverLockedTooltip}">
+                  <Grid ColumnSpacing="6">
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="*"/>
+                      <ColumnDefinition Width="Auto"/>
+                      <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="{x:Bind local:Loc.T('PROCHOT offset (C)')}"
+                               Style="{StaticResource TuningLabelStyle}"/>
+                    <TextBlock Grid.Column="1" Text="{x:Bind Vm.ProchotActivationLabel, Mode=OneWay}"
+                               Style="{StaticResource StatusTextStyle}"
+                               AutomationProperties.AutomationId="TxtProchotActivation"/>
+                    <ToggleSwitch Grid.Column="2"
+                                  Style="{StaticResource SettingSwitchStyle}"
+                                  OnContent="{x:Bind local:Loc.T('On')}"
+                                  OffContent="{x:Bind local:Loc.T('Off')}"
+                                  IsOn="{x:Bind Vm.IsProchotOffsetEnabled, Mode=TwoWay}"
+                                  IsEnabled="{x:Bind Vm.CanToggleProchotOffset, Mode=OneWay}"
+                                  AutomationProperties.AutomationId="ChkEnableGlobalProchotOffset"
+                                  AutomationProperties.Name="{x:Bind local:Loc.T('PROCHOT offset')}"/>
+                  </Grid>
+                  <Grid ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="*"/>
+                      <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <Slider Grid.Column="0" Style="{StaticResource TuningSliderStyle}"
+                            Minimum="0" Maximum="63" StepFrequency="1"
+                            Value="{x:Bind ProchotOffsetValue, Mode=TwoWay}"
+                            IsEnabled="{x:Bind Vm.CanEditProchotOffset, Mode=OneWay}"
+                            AutomationProperties.AutomationId="SldProchotOffset"/>
+                    <NumberBox Grid.Column="1" Style="{StaticResource TuningValueBoxStyle}"
+                               Minimum="0" Maximum="63" SmallChange="1" LargeChange="1"
+                               Value="{x:Bind ProchotOffsetValue, Mode=TwoWay}"
+                               IsEnabled="{x:Bind Vm.CanEditProchotOffset, Mode=OneWay}"
+                               AutomationProperties.AutomationId="TxtProchotOffset"
+                               AutomationProperties.Name="{x:Bind local:Loc.T('CPU PROCHOT offset')}"/>
+                  </Grid>
+                </StackPanel>
+
+                <!-- GPU power limits (ERM4 offsets) -->
+                <StackPanel Spacing="8" ToolTipService.ToolTip="{x:Bind DriverLockedTooltip}">
+                  <TextBlock Text="{x:Bind local:Loc.T('GPU power limits')}" Style="{StaticResource TuningHeadingStyle}"/>
+                  <ContentControl IsEnabled="False"
+                                  HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
+                    <StackPanel Spacing="10">
+                      <StackPanel Spacing="4">
+                        <Grid ColumnSpacing="8">
+                          <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                          </Grid.ColumnDefinitions>
+                          <TextBlock Grid.Column="0" Text="{x:Bind local:Loc.T('Power limit (W)')}"
+                                     Style="{StaticResource TuningLabelStyle}"/>
+                          <NumberBox Grid.Column="1" Style="{StaticResource TuningValueBoxStyle}"
+                                     Minimum="0" Maximum="255" SmallChange="5" LargeChange="5"
+                                     Value="{x:Bind GpuDeltaValue, Mode=TwoWay}"
+                                     AutomationProperties.AutomationId="TxtGpuPowerLimit"
+                                     AutomationProperties.Name="{x:Bind local:Loc.T('GPU power limit')}"/>
+                        </Grid>
+                        <Slider Style="{StaticResource TuningSliderStyle}"
+                                Minimum="0" Maximum="255" StepFrequency="5"
+                                Value="{x:Bind GpuDeltaValue, Mode=TwoWay}"
+                                AutomationProperties.AutomationId="SldGpuDelta"/>
+                      </StackPanel>
+
+                      <StackPanel Spacing="4">
+                        <Grid ColumnSpacing="8">
+                          <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                          </Grid.ColumnDefinitions>
+                          <TextBlock Grid.Column="0" Text="{x:Bind local:Loc.T('Dynamic Boost (W)')}"
+                                     Style="{StaticResource TuningLabelStyle}"/>
+                          <NumberBox Grid.Column="1" Style="{StaticResource TuningValueBoxStyle}"
+                                     Minimum="0" Maximum="25" SmallChange="5" LargeChange="5"
+                                     Value="{x:Bind GpuDynamicBoostValue, Mode=TwoWay}"
+                                     AutomationProperties.AutomationId="TxtGpuDynamicBoost"
+                                     AutomationProperties.Name="{x:Bind local:Loc.T('GPU dynamic boost')}"/>
+                        </Grid>
+                        <Slider Style="{StaticResource TuningSliderStyle}"
+                                Minimum="0" Maximum="25" StepFrequency="5"
+                                Value="{x:Bind GpuDynamicBoostValue, Mode=TwoWay}"
+                                AutomationProperties.AutomationId="SldGpuDynamicBoost"/>
+                      </StackPanel>
+
+                      <StackPanel Spacing="4">
+                        <Grid ColumnSpacing="8">
+                          <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                          </Grid.ColumnDefinitions>
+                          <TextBlock Grid.Column="0" Text="{x:Bind local:Loc.T('Platform offset (W)')}"
+                                     Style="{StaticResource TuningLabelStyle}"/>
+                          <NumberBox Grid.Column="1" Style="{StaticResource TuningValueBoxStyle}"
+                                     Minimum="0" Maximum="100" SmallChange="5" LargeChange="5"
+                                     Value="{x:Bind GpuPlatformOffsetValue, Mode=TwoWay}"
+                                     AutomationProperties.AutomationId="TxtPlatformPowerOffset"
+                                     AutomationProperties.Name="{x:Bind local:Loc.T('Platform power limit offset')}"/>
+                        </Grid>
+                        <Slider Style="{StaticResource TuningSliderStyle}"
+                                Minimum="0" Maximum="100" StepFrequency="5"
+                                Value="{x:Bind GpuPlatformOffsetValue, Mode=TwoWay}"
+                                AutomationProperties.AutomationId="SldPlatformPowerOffset"/>
+                      </StackPanel>
+                    </StackPanel>
+                  </ContentControl>
+                </StackPanel>
+
+                <Button Style="{StaticResource PrimaryButtonStyle}" Margin="0,2,0,0"
+                        IsEnabled="{x:Bind Vm.IsKernelDriverSupported, Mode=OneWay}"
+                        Click="ApplyAdvanced_Click"
+                        ToolTipService.ToolTip="{x:Bind DriverLockedTooltip}"
+                        AutomationProperties.AutomationId="BtnApplyAdvancedTuning"
+                        AutomationProperties.Name="{x:Bind local:Loc.T('Apply driver tuning')}"
+                        Content="{x:Bind local:Loc.T('Apply driver tuning')}"/>
+                <TextBlock x:Name="AdvancedStatusText" Visibility="Collapsed" Style="{StaticResource TuningStatusTextStyle}"
+                           AutomationProperties.AutomationId="AdvancedTuningStatusText" AutomationProperties.LiveSetting="Polite"/>
+              </StackPanel>
+            </Expander>
+          </StackPanel>
         </Grid>
       </StackPanel>
-
-      <pages:CpuDiagnosticsPanel/>
-      <pages:CompilePriorityPanel/>
-
-      <!-- ══════════════════════════════════════════════════════════════
-           3. CPU SCHEDULING (Windows power scheme / SUB_PROCESSOR, no driver needed)
-           ══════════════════════════════════════════════════════════════ -->
-      <Border Style="{StaticResource CardStyle}">
-        <StackPanel Spacing="10">
-
-          <Grid ColumnSpacing="4">
-            <Grid.ColumnDefinitions>
-              <ColumnDefinition Width="Auto"/>
-              <ColumnDefinition Width="*"/>
-            </Grid.ColumnDefinitions>
-            <TextBlock Grid.Column="0" Text="{x:Bind local:Loc.T('CPU Scheduling')}"
-                       Style="{StaticResource SectionTitleStyle}"/>
-            <FontIcon Grid.Column="1"
-                      Style="{StaticResource SettingHelpGlyphStyle}"
-                      ToolTipService.ToolTip="{x:Bind CpuSchedulingTooltip}"
-                      AutomationProperties.AutomationId="HintCpuScheduling"/>
-          </Grid>
-
-          <!-- Power source -->
-          <Grid ColumnSpacing="8">
-            <Grid.ColumnDefinitions>
-              <ColumnDefinition Width="*"/>
-              <ColumnDefinition Width="132"/>
-            </Grid.ColumnDefinitions>
-            <TextBlock Grid.Column="0" Text="{x:Bind local:Loc.T('Power source')}"
-                       Style="{StaticResource SettingLabelStyle}"/>
-            <ComboBox Grid.Column="1" Style="{StaticResource TuningComboStyle}"
-                      SelectedIndex="{x:Bind CpuPowerSourceIndex, Mode=TwoWay}"
-                      AutomationProperties.AutomationId="CmbCpuPowerSource"
-                      AutomationProperties.Name="{x:Bind local:Loc.T('Power source')}">
-              <ComboBoxItem Content="{x:Bind local:Loc.T('AC')}"/>
-              <ComboBoxItem Content="{x:Bind local:Loc.T('DC')}"/>
-            </ComboBox>
-          </Grid>
-
-          <!-- Max processor state (%) -->
-          <StackPanel Spacing="4">
-            <Grid ColumnSpacing="8">
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="Auto"/>
-              </Grid.ColumnDefinitions>
-              <TextBlock Grid.Column="0" Text="{x:Bind local:Loc.T('Max processor state (%)')}"
-                         Style="{StaticResource SettingLabelStyle}"/>
-              <NumberBox Grid.Column="1" Style="{StaticResource TuningValueBoxStyle}"
-                         Minimum="0" Maximum="100" SmallChange="1" LargeChange="5"
-                         Value="{x:Bind CpuMaxState, Mode=TwoWay}"
-                         AutomationProperties.AutomationId="TxtCpuMaxState"
-                         AutomationProperties.Name="{x:Bind local:Loc.T('Max processor state value')}"/>
-            </Grid>
-            <Slider Style="{StaticResource TuningSliderStyle}"
-                    Minimum="0" Maximum="100" StepFrequency="1"
-                    Value="{x:Bind CpuMaxState, Mode=TwoWay}"
-                    AutomationProperties.AutomationId="SldCpuMaxState"
-                    AutomationProperties.Name="{x:Bind local:Loc.T('Max processor state')}"/>
-          </StackPanel>
-
-          <!-- Max frequency (MHz) / PROCFREQMAX -->
-          <StackPanel Spacing="4">
-            <Grid ColumnSpacing="8">
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="Auto"/>
-              </Grid.ColumnDefinitions>
-              <Grid Grid.Column="0" ColumnSpacing="4" HorizontalAlignment="Left" VerticalAlignment="Center">
-                <Grid.ColumnDefinitions>
-                  <ColumnDefinition Width="*"/>
-                  <ColumnDefinition Width="Auto"/>
-                </Grid.ColumnDefinitions>
-                <TextBlock Grid.Column="0" Text="{x:Bind local:Loc.T('Max frequency (MHz)')}"
-                           Style="{StaticResource SettingLabelStyle}"/>
-                <FontIcon Grid.Column="1"
-                          Style="{StaticResource SettingHelpGlyphStyle}"
-                          ToolTipService.ToolTip="{x:Bind local:Loc.T('0 = unlimited. Sets a hard Windows MHz ceiling (PROCFREQMAX) without a kernel driver.')}"
-                          AutomationProperties.AutomationId="HintCpuMaxFreq"/>
-              </Grid>
-              <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                <TextBlock Text="{x:Bind local:Loc.T('Unlimited')}"
-                           FontSize="11"
-                           Foreground="{ThemeResource PageTextSecondaryBrush}"
-                           VerticalAlignment="Center"
-                           Visibility="{x:Bind CpuMaxFreqUnlimitedVisibility, Mode=OneWay}"/>
-                <NumberBox Style="{StaticResource TuningValueBoxStyle}"
-                           Minimum="0" Maximum="8000" SmallChange="100" LargeChange="500"
-                           Value="{x:Bind CpuMaxFreqMhz, Mode=TwoWay}"
-                           AutomationProperties.AutomationId="TxtCpuMaxFreq"
-                           AutomationProperties.Name="{x:Bind local:Loc.T('Max frequency (MHz)')}"/>
-              </StackPanel>
-            </Grid>
-            <Slider Style="{StaticResource TuningSliderStyle}"
-                    Minimum="0" Maximum="8000" StepFrequency="100"
-                    Value="{x:Bind CpuMaxFreqMhz, Mode=TwoWay}"
-                    AutomationProperties.AutomationId="SldCpuMaxFreq"
-                    AutomationProperties.Name="{x:Bind local:Loc.T('Max frequency (MHz)')}"/>
-          </StackPanel>
-
-          <!-- Boost mode (PERFBOOSTMODE 0..6) -->
-          <Grid ColumnSpacing="8">
-            <Grid.ColumnDefinitions>
-              <ColumnDefinition Width="*"/>
-              <ColumnDefinition Width="132"/>
-            </Grid.ColumnDefinitions>
-            <TextBlock Grid.Column="0" Text="{x:Bind local:Loc.T('Boost Mode')}"
-                       Style="{StaticResource SettingLabelStyle}"/>
-            <ComboBox Grid.Column="1" Style="{StaticResource TuningComboStyle}"
-                      ItemsSource="{x:Bind BoostModeNames, Mode=OneWay}"
-                      SelectedIndex="{x:Bind CpuBoostIndex, Mode=TwoWay}"
-                      AutomationProperties.AutomationId="CmbBoostMode"
-                      AutomationProperties.Name="{x:Bind local:Loc.T('Boost Mode')}"/>
-          </Grid>
-
-          <!-- EPP preference -->
-          <StackPanel Spacing="4">
-            <Grid ColumnSpacing="8">
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="Auto"/>
-              </Grid.ColumnDefinitions>
-              <Grid Grid.Column="0" ColumnSpacing="4" HorizontalAlignment="Left" VerticalAlignment="Center">
-                <Grid.ColumnDefinitions>
-                  <ColumnDefinition Width="*"/>
-                  <ColumnDefinition Width="Auto"/>
-                </Grid.ColumnDefinitions>
-                <TextBlock Grid.Column="0" Text="{x:Bind local:Loc.T('EPP preference')}"
-                           Style="{StaticResource SettingLabelStyle}"
-                           AutomationProperties.AutomationId="LblCpuEpp"
-                           AutomationProperties.HelpText="{x:Bind local:Loc.T('Energy Performance Preference: 0 leans towards performance, 100 towards power saving. Windows scales between the two.')}"/>
-                <FontIcon Grid.Column="1"
-                          Style="{StaticResource SettingHelpGlyphStyle}"
-                          ToolTipService.ToolTip="{x:Bind local:Loc.T('Energy Performance Preference: 0 leans towards performance, 100 towards power saving. Windows scales between the two.')}"
-                          AutomationProperties.AutomationId="HintCpuEpp"/>
-              </Grid>
-              <NumberBox Grid.Column="1" Style="{StaticResource TuningValueBoxStyle}"
-                         Minimum="0" Maximum="100" SmallChange="1" LargeChange="5"
-                         Value="{x:Bind CpuEpp, Mode=TwoWay}"
-                         AutomationProperties.AutomationId="TxtCpuEpp"
-                         AutomationProperties.Name="{x:Bind local:Loc.T('EPP preference value')}"/>
-            </Grid>
-            <Slider Style="{StaticResource TuningSliderStyle}"
-                    Minimum="0" Maximum="100" StepFrequency="1"
-                    Value="{x:Bind CpuEpp, Mode=TwoWay}"
-                    AutomationProperties.AutomationId="SldCpuEpp"
-                    AutomationProperties.Name="{x:Bind local:Loc.T('EPP preference')}"/>
-          </StackPanel>
-
-          <!-- Core parking min -->
-          <StackPanel Spacing="4">
-            <Grid ColumnSpacing="8">
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="Auto"/>
-              </Grid.ColumnDefinitions>
-              <Grid Grid.Column="0" ColumnSpacing="4" HorizontalAlignment="Left" VerticalAlignment="Center">
-                <Grid.ColumnDefinitions>
-                  <ColumnDefinition Width="*"/>
-                  <ColumnDefinition Width="Auto"/>
-                </Grid.ColumnDefinitions>
-                <TextBlock Grid.Column="0" Text="{x:Bind local:Loc.T('Core parking min (%)')}"
-                           Style="{StaticResource SettingLabelStyle}"
-                           AutomationProperties.AutomationId="LblCpuCoreParkMin"
-                           AutomationProperties.HelpText="{x:Bind local:Loc.T('Windows keeps at least this share of cores awake. Lower values let more cores sleep: less power, less performance headroom.')}"/>
-                <FontIcon Grid.Column="1"
-                          Style="{StaticResource SettingHelpGlyphStyle}"
-                          ToolTipService.ToolTip="{x:Bind local:Loc.T('Windows keeps at least this share of cores awake. Lower values let more cores sleep: less power, less performance headroom.')}"
-                          AutomationProperties.AutomationId="HintCpuCoreParkMin"/>
-              </Grid>
-              <NumberBox Grid.Column="1" Style="{StaticResource TuningValueBoxStyle}"
-                         Minimum="0" Maximum="100" SmallChange="1" LargeChange="5"
-                         Value="{x:Bind CpuCoreParkMin, Mode=TwoWay}"
-                         AutomationProperties.AutomationId="TxtCpuCoreMin"
-                         AutomationProperties.Name="{x:Bind local:Loc.T('Core parking minimum value')}"/>
-            </Grid>
-            <Slider Style="{StaticResource TuningSliderStyle}"
-                    Minimum="0" Maximum="100" StepFrequency="1"
-                    Value="{x:Bind CpuCoreParkMin, Mode=TwoWay}"
-                    AutomationProperties.AutomationId="SldCpuCoreMin"
-                    AutomationProperties.Name="{x:Bind local:Loc.T('Core parking minimum')}"/>
-          </StackPanel>
-
-          <!-- Core parking max -->
-          <StackPanel Spacing="4">
-            <Grid ColumnSpacing="8">
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="Auto"/>
-              </Grid.ColumnDefinitions>
-              <Grid Grid.Column="0" ColumnSpacing="4" HorizontalAlignment="Left" VerticalAlignment="Center">
-                <Grid.ColumnDefinitions>
-                  <ColumnDefinition Width="*"/>
-                  <ColumnDefinition Width="Auto"/>
-                </Grid.ColumnDefinitions>
-                <TextBlock Grid.Column="0" Text="{x:Bind local:Loc.T('Core parking max (%)')}"
-                           Style="{StaticResource SettingLabelStyle}"
-                           AutomationProperties.AutomationId="LblCpuCoreParkMax"
-                           AutomationProperties.HelpText="{x:Bind local:Loc.T('The most cores Windows may park. 100 % keeps every core available; lower it only when you want a hard cap on parked cores.')}"/>
-                <FontIcon Grid.Column="1"
-                          Style="{StaticResource SettingHelpGlyphStyle}"
-                          ToolTipService.ToolTip="{x:Bind local:Loc.T('The most cores Windows may park. 100 % keeps every core available; lower it only when you want a hard cap on parked cores.')}"
-                          AutomationProperties.AutomationId="HintCpuCoreParkMax"/>
-              </Grid>
-              <NumberBox Grid.Column="1" Style="{StaticResource TuningValueBoxStyle}"
-                         Minimum="0" Maximum="100" SmallChange="1" LargeChange="5"
-                         Value="{x:Bind CpuCoreParkMax, Mode=TwoWay}"
-                         AutomationProperties.AutomationId="TxtCpuCoreMax"
-                         AutomationProperties.Name="{x:Bind local:Loc.T('Core parking maximum value')}"/>
-            </Grid>
-            <Slider Style="{StaticResource TuningSliderStyle}"
-                    Minimum="0" Maximum="100" StepFrequency="1"
-                    Value="{x:Bind CpuCoreParkMax, Mode=TwoWay}"
-                    AutomationProperties.AutomationId="SldCpuCoreMax"
-                    AutomationProperties.Name="{x:Bind local:Loc.T('Core parking maximum')}"/>
-          </StackPanel>
-
-          <Grid ColumnSpacing="8" Margin="0,2,0,0">
-            <Grid.ColumnDefinitions>
-              <ColumnDefinition Width="*"/>
-              <ColumnDefinition Width="*"/>
-            </Grid.ColumnDefinitions>
-            <Button Grid.Column="0" Style="{StaticResource PrimaryButtonStyle}"
-                    x:Name="CpuApplyButton" Click="ApplyCpuSchedule_Click"
-                    AutomationProperties.AutomationId="BtnApplyCpuSchedule"
-                    AutomationProperties.Name="{x:Bind local:Loc.T('Apply to Current Mode')}"
-                    Content="{x:Bind local:Loc.T('Apply to Current Mode')}"/>
-            <Button Grid.Column="1" Style="{StaticResource SecondaryButtonStyle}"
-                    x:Name="CpuResetButton" Click="ResetCpuSchedule_Click"
-                    AutomationProperties.AutomationId="BtnResetCpuSchedule"
-                    AutomationProperties.Name="{x:Bind local:Loc.T('Reset CPU schedules')}"
-                    Content="{x:Bind local:Loc.T('Reset CPU schedules')}"/>
-          </Grid>
-        </StackPanel>
-      </Border>
-
-      <!-- ══════════════════════════════════════════════════════════════
-           4. GPU OVERCLOCKING (NVAPI clock offsets - works without the driver)
-           ══════════════════════════════════════════════════════════════ -->
-      <Border Style="{StaticResource CardStyle}">
-        <StackPanel Spacing="10">
-
-          <Grid ColumnSpacing="6">
-            <Grid.ColumnDefinitions>
-              <ColumnDefinition Width="*"/>
-              <ColumnDefinition Width="Auto"/>
-            </Grid.ColumnDefinitions>
-            <Grid Grid.Column="0" ColumnSpacing="4" HorizontalAlignment="Left" VerticalAlignment="Center">
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="Auto"/>
-              </Grid.ColumnDefinitions>
-              <TextBlock Grid.Column="0" Text="{x:Bind local:Loc.T('Edit GPU offsets')}"
-                         Style="{StaticResource SectionTitleStyle}"/>
-              <FontIcon Grid.Column="1"
-                        Style="{StaticResource SettingHelpGlyphStyle}"
-                        ToolTipService.ToolTip="{x:Bind GpuOverclockTooltip}"
-                        AutomationProperties.AutomationId="HintGpuOverclocking"/>
-            </Grid>
-            <ToggleSwitch Grid.Column="1"
-                          Style="{StaticResource SettingSwitchStyle}"
-                          OnContent="{x:Bind local:Loc.T('On')}"
-                          OffContent="{x:Bind local:Loc.T('Off')}"
-                          IsOn="{x:Bind GpuOverclockEnabled, Mode=TwoWay}"
-                          IsEnabled="{x:Bind CanRestoreGpu, Mode=OneWay}"
-                          AutomationProperties.AutomationId="ChkEnableGpuOverclocking"
-                          AutomationProperties.Name="{x:Bind local:Loc.T('Edit GPU offsets')}"
-                          AutomationProperties.HelpText="{x:Bind GpuOverclockTooltip}"
-                          ToolTipService.ToolTip="{x:Bind GpuOverclockTooltip}"/>
-          </Grid>
-
-          <TextBlock Text="{x:Bind GpuLiveOffsets, Mode=OneWay}"
-                     Style="{StaticResource SettingHintStyle}" TextWrapping="Wrap"
-                     Visibility="{x:Bind local:Converters.BoolToVis(Vm.IsGpuClockTuningAvailable), Mode=OneWay}"
-                     AutomationProperties.AutomationId="TxtGpuLiveOffsets"/>
-
-          <!-- Unsupported GPU / driver: the block stays visible and says why -->
-          <TextBlock Text="{x:Bind Vm.GpuClockTuningUnavailableReason, Mode=OneWay}"
-                     Style="{StaticResource SettingHintStyle}"
-                     Visibility="{x:Bind local:Converters.InvertBoolToVis(Vm.IsGpuClockTuningAvailable), Mode=OneWay}"
-                     AutomationProperties.AutomationId="TxtGpuClockUnavailable"/>
-
-          <ContentControl IsEnabled="{x:Bind GpuChildrenEnabled, Mode=OneWay}"
-                          HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
-            <StackPanel Spacing="10">
-
-              <!-- Core clock offset -->
-              <StackPanel Spacing="4">
-                <Grid ColumnSpacing="8">
-                  <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="Auto"/>
-                  </Grid.ColumnDefinitions>
-                  <TextBlock Grid.Column="0" Text="{x:Bind local:Loc.T('Core clock offset (MHz)')}"
-                             Style="{StaticResource SettingLabelStyle}"/>
-                  <NumberBox Grid.Column="1" x:Name="BoxGpuCore" Style="{StaticResource TuningValueBoxStyle}"
-                             Minimum="0" Maximum="500" SmallChange="5" LargeChange="5"
-                             Value="{x:Bind GpuCoreOffset, Mode=TwoWay}"
-                             AutomationProperties.AutomationId="TxtGpuCoreClockOffset"
-                             AutomationProperties.Name="{x:Bind local:Loc.T('Core clock offset value')}"/>
-                </Grid>
-                <Slider x:Name="SldGpuCore" Style="{StaticResource TuningSliderStyle}"
-                        Minimum="0" Maximum="500" StepFrequency="5"
-                        Value="{x:Bind GpuCoreOffset, Mode=TwoWay}"
-                        AutomationProperties.AutomationId="GpuCoreClockOffset"
-                        AutomationProperties.Name="{x:Bind local:Loc.T('Core clock offset')}"/>
-              </StackPanel>
-
-              <!-- Memory clock offset -->
-              <StackPanel Spacing="4">
-                <Grid ColumnSpacing="8">
-                  <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="Auto"/>
-                  </Grid.ColumnDefinitions>
-                  <TextBlock Grid.Column="0" Text="{x:Bind local:Loc.T('Memory clock offset (MHz)')}"
-                             Style="{StaticResource SettingLabelStyle}"/>
-                  <NumberBox Grid.Column="1" x:Name="BoxGpuMemory" Style="{StaticResource TuningValueBoxStyle}"
-                             Minimum="0" Maximum="1000" SmallChange="100" LargeChange="100"
-                             Value="{x:Bind GpuMemoryOffset, Mode=TwoWay}"
-                             AutomationProperties.AutomationId="TxtGpuMemoryClockOffset"
-                             AutomationProperties.Name="{x:Bind local:Loc.T('Memory clock offset value')}"/>
-                </Grid>
-                <Slider x:Name="SldGpuMemory" Style="{StaticResource TuningSliderStyle}"
-                        Minimum="0" Maximum="1000" StepFrequency="100"
-                        Value="{x:Bind GpuMemoryOffset, Mode=TwoWay}"
-                        AutomationProperties.AutomationId="GpuMemoryClockOffset"
-                        AutomationProperties.Name="{x:Bind local:Loc.T('Memory clock offset')}"/>
-              </StackPanel>
-            </StackPanel>
-          </ContentControl>
-
-          <Grid ColumnSpacing="8" Margin="0,2,0,0">
-            <Grid.ColumnDefinitions>
-              <ColumnDefinition Width="*"/>
-              <ColumnDefinition Width="*"/>
-            </Grid.ColumnDefinitions>
-            <Button Grid.Column="0" Style="{StaticResource PrimaryButtonStyle}"
-                    IsEnabled="{x:Bind GpuChildrenEnabled, Mode=OneWay}"
-                    Click="ApplyGpuClock_Click"
-                    AutomationProperties.AutomationId="BtnApplyGpuClock"
-                    AutomationProperties.Name="{x:Bind local:Loc.T('Apply GPU clock offsets')}"
-                    Content="{x:Bind local:Loc.T('Apply')}"/>
-            <Button Grid.Column="1" Style="{StaticResource SecondaryButtonStyle}"
-                    IsEnabled="{x:Bind CanRestoreGpu, Mode=OneWay}"
-                    Click="ResetGpuClock_Click"
-                    AutomationProperties.AutomationId="BtnResetGpuClockOffsets"
-                    AutomationProperties.Name="{x:Bind local:Loc.T('Restore this mode')}"
-                    AutomationProperties.HelpText="{x:Bind GpuOverclockTooltip}"
-                    ToolTipService.ToolTip="{x:Bind GpuOverclockTooltip}"
-                    Content="{x:Bind local:Loc.T('Restore this mode')}"/>
-          </Grid>
-        </StackPanel>
-      </Border>
-
-      <!-- ══════════════════════════════════════════════════════════════
-           5. FANS ENTRY
-           ══════════════════════════════════════════════════════════════ -->
-      <Border Style="{StaticResource CardStyle}">
-        <StackPanel Spacing="8">
-
-          <Grid ColumnSpacing="4">
-            <Grid.ColumnDefinitions>
-              <ColumnDefinition Width="Auto"/>
-              <ColumnDefinition Width="*"/>
-            </Grid.ColumnDefinitions>
-            <TextBlock Grid.Column="0" Text="{x:Bind local:Loc.T('Fans')}"
-                       Style="{StaticResource SectionTitleStyle}"/>
-            <FontIcon Grid.Column="1"
-                      Style="{StaticResource SettingHelpGlyphStyle}"
-                      ToolTipService.ToolTip="{x:Bind FanPolicyTooltip}"
-                      AutomationProperties.AutomationId="HintFanPolicy"/>
-          </Grid>
-
-          <Grid ColumnSpacing="8">
-            <Grid.ColumnDefinitions>
-              <ColumnDefinition Width="*"/>
-              <ColumnDefinition Width="Auto"/>
-            </Grid.ColumnDefinitions>
-            <TextBlock Grid.Column="0" Text="{x:Bind local:Loc.T('Fan Policy')}"
-                       Style="{StaticResource SettingLabelStyle}"/>
-            <TextBlock Grid.Column="1" Text="{x:Bind FanPolicyText, Mode=OneWay}"
-                       Style="{StaticResource MetaValueStyle}"
-                       HorizontalAlignment="Right" TextAlignment="Right"
-                       AutomationProperties.AutomationId="TxtFanPolicy"/>
-          </Grid>
-
-          <Button Style="{StaticResource SecondaryButtonStyle}" Margin="0,2,0,0"
-                  Click="OpenFanEditor_Click"
-                  AutomationProperties.AutomationId="BtnOpenFanCurve"
-                  AutomationProperties.Name="{x:Bind local:Loc.T('Open Curve Editor')}"
-                  Content="{x:Bind local:Loc.T('Open Curve Editor')}"/>
-        </StackPanel>
-      </Border>
-
-      <!-- ══════════════════════════════════════════════════════════════
-           6. ADVANCED (collapsed by default; driver-backed sections, greyed not hidden)
-           ══════════════════════════════════════════════════════════════ -->
-      <Expander x:Name="AdvancedExpander" IsExpanded="False"
-                HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
-                Header="{x:Bind local:Loc.T('Advanced')}"
-                AutomationProperties.AutomationId="ExpAdvanced">
-        <StackPanel Spacing="10" Padding="0,8,0,0">
-
-          <InfoBar Severity="Informational" IsClosable="False"
-                   IsOpen="True"
-                   Title="{x:Bind local:Loc.T('Kernel driver required')}"
-                   Message="{x:Bind DriverNoticeText}"
-                   AutomationProperties.AutomationId="InfoAdvancedDriverNotice"/>
-
-          <!-- Enable tuning (the driver switch that gates everything else) -->
-          <Grid ColumnSpacing="6" ToolTipService.ToolTip="{x:Bind HardwareTuningTooltip}">
-            <Grid.ColumnDefinitions>
-              <ColumnDefinition Width="*"/>
-              <ColumnDefinition Width="Auto"/>
-            </Grid.ColumnDefinitions>
-            <TextBlock Grid.Column="0" Text="{x:Bind local:Loc.T('Enable tuning')}"
-                       Style="{StaticResource SettingLabelStyle}"/>
-            <ToggleSwitch Grid.Column="1"
-                          Style="{StaticResource SettingSwitchStyle}"
-                          OnContent="{x:Bind local:Loc.T('On')}"
-                          OffContent="{x:Bind local:Loc.T('Off')}"
-                          IsOn="{x:Bind Vm.IsHardwareTuningEnabled, Mode=TwoWay}"
-                          IsEnabled="{x:Bind Vm.IsKernelDriverSupported, Mode=OneWay}"
-                          AutomationProperties.AutomationId="ChkEnableTuning"
-                          AutomationProperties.Name="{x:Bind local:Loc.T('Enable tuning')}"/>
-          </Grid>
-
-          <Border Style="{StaticResource TuningDividerStyle}"/>
-
-          <!-- CPU boost mode (driver) -->
-          <StackPanel Spacing="4" ToolTipService.ToolTip="{x:Bind DriverLockedTooltip}">
-            <TextBlock Text="{x:Bind local:Loc.T('CPU boost (driver)')}" Style="{StaticResource SectionTitleStyle}"/>
-            <ComboBox Style="{StaticResource TuningComboStyle}"
-                      IsEnabled="False"
-                      ItemsSource="{x:Bind BoostModeNames, Mode=OneWay}"
-                      SelectedIndex="{x:Bind Vm.CpuBoostMode, Mode=OneWay}"
-                      AutomationProperties.AutomationId="CmbTuningCpuBoost"
-                      AutomationProperties.Name="{x:Bind local:Loc.T('CPU boost mode')}"/>
-          </StackPanel>
-
-          <!-- CPU power limits: PL1 / PL2 / Tau -->
-          <StackPanel Spacing="8" ToolTipService.ToolTip="{x:Bind DriverLockedTooltip}">
-            <TextBlock Text="{x:Bind local:Loc.T('CPU power limits')}" Style="{StaticResource SectionTitleStyle}"/>
-            <ContentControl IsEnabled="False"
-                            HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
-              <StackPanel Spacing="10">
-                <StackPanel Spacing="4">
-                  <Grid ColumnSpacing="8">
-                    <Grid.ColumnDefinitions>
-                      <ColumnDefinition Width="*"/>
-                      <ColumnDefinition Width="Auto"/>
-                    </Grid.ColumnDefinitions>
-                    <TextBlock Grid.Column="0" Text="{x:Bind local:Loc.T('Sustained PL1 (W)')}"
-                               Style="{StaticResource SettingLabelStyle}"/>
-                    <NumberBox Grid.Column="1" Style="{StaticResource TuningValueBoxStyle}"
-                               Minimum="5" Maximum="300" SmallChange="5" LargeChange="5"
-                               Value="{x:Bind Pl1Value, Mode=TwoWay}"
-                               AutomationProperties.AutomationId="TxtPl1"
-                               AutomationProperties.Name="{x:Bind local:Loc.T('Sustained long power PL1')}"/>
-                  </Grid>
-                  <Slider Style="{StaticResource TuningSliderStyle}"
-                          Minimum="5" Maximum="300" StepFrequency="5"
-                          Value="{x:Bind Pl1Value, Mode=TwoWay}"
-                          AutomationProperties.AutomationId="SldPl1"/>
-                </StackPanel>
-
-                <StackPanel Spacing="4">
-                  <Grid ColumnSpacing="8">
-                    <Grid.ColumnDefinitions>
-                      <ColumnDefinition Width="*"/>
-                      <ColumnDefinition Width="Auto"/>
-                    </Grid.ColumnDefinitions>
-                    <TextBlock Grid.Column="0" Text="{x:Bind local:Loc.T('Burst PL2 (W)')}"
-                               Style="{StaticResource SettingLabelStyle}"/>
-                    <NumberBox Grid.Column="1" Style="{StaticResource TuningValueBoxStyle}"
-                               Minimum="5" Maximum="300" SmallChange="5" LargeChange="5"
-                               Value="{x:Bind Pl2Value, Mode=TwoWay}"
-                               AutomationProperties.AutomationId="TxtPl2"
-                               AutomationProperties.Name="{x:Bind local:Loc.T('Burst peak power PL2')}"/>
-                  </Grid>
-                  <Slider Style="{StaticResource TuningSliderStyle}"
-                          Minimum="5" Maximum="300" StepFrequency="5"
-                          Value="{x:Bind Pl2Value, Mode=TwoWay}"
-                          AutomationProperties.AutomationId="SldPl2"/>
-                </StackPanel>
-
-                <StackPanel Spacing="4">
-                  <Grid ColumnSpacing="8">
-                    <Grid.ColumnDefinitions>
-                      <ColumnDefinition Width="*"/>
-                      <ColumnDefinition Width="Auto"/>
-                    </Grid.ColumnDefinitions>
-                    <TextBlock Grid.Column="0" Text="{x:Bind local:Loc.T('Turbo time limit Tau (s)')}"
-                               Style="{StaticResource SettingLabelStyle}"/>
-                    <NumberBox Grid.Column="1" Style="{StaticResource TuningValueBoxStyle}"
-                               Minimum="0" Maximum="11" SmallChange="1" LargeChange="1"
-                               Value="{x:Bind TauValue, Mode=TwoWay}"
-                               AutomationProperties.AutomationId="TxtTau"
-                               AutomationProperties.Name="{x:Bind local:Loc.T('Turbo time limit')}"/>
-                  </Grid>
-                  <Slider Style="{StaticResource TuningSliderStyle}"
-                          Minimum="0" Maximum="11" StepFrequency="1"
-                          Value="{x:Bind TauValue, Mode=TwoWay}"
-                          AutomationProperties.AutomationId="SldTau"/>
-                </StackPanel>
-              </StackPanel>
-            </ContentControl>
-          </StackPanel>
-
-          <!-- CPU undervolt: no driver, no MSR access -->
-          <StackPanel Spacing="4" ToolTipService.ToolTip="{x:Bind DriverLockedTooltip}">
-            <ContentControl IsEnabled="False"
-                            HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
-              <StackPanel Spacing="4">
-                <Grid ColumnSpacing="8">
-                  <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="Auto"/>
-                  </Grid.ColumnDefinitions>
-                  <TextBlock Grid.Column="0" Text="{x:Bind local:Loc.T('CPU undervolt (mV)')}"
-                             Style="{StaticResource SettingLabelStyle}"/>
-                  <NumberBox Grid.Column="1" Style="{StaticResource TuningValueBoxStyle}"
-                             Minimum="0" Maximum="150" SmallChange="5" LargeChange="5" Value="0"
-                             AutomationProperties.AutomationId="TxtCpuUndervolt"
-                             AutomationProperties.Name="{x:Bind local:Loc.T('CPU undervolt')}"/>
-                </Grid>
-                <Slider Style="{StaticResource TuningSliderStyle}"
-                        Minimum="0" Maximum="150" StepFrequency="5"
-                        AutomationProperties.AutomationId="SldCpuUndervolt"/>
-              </StackPanel>
-            </ContentControl>
-          </StackPanel>
-
-          <!-- PROCHOT offset -->
-          <StackPanel Spacing="6" ToolTipService.ToolTip="{x:Bind DriverLockedTooltip}">
-            <Grid ColumnSpacing="6">
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="Auto"/>
-                <ColumnDefinition Width="Auto"/>
-              </Grid.ColumnDefinitions>
-              <TextBlock Grid.Column="0" Text="{x:Bind local:Loc.T('PROCHOT offset (C)')}"
-                         Style="{StaticResource SettingLabelStyle}"/>
-              <TextBlock Grid.Column="1" Text="{x:Bind Vm.ProchotActivationLabel, Mode=OneWay}"
-                         Style="{StaticResource StatusTextStyle}"
-                         AutomationProperties.AutomationId="TxtProchotActivation"/>
-              <ToggleSwitch Grid.Column="2"
-                            Style="{StaticResource SettingSwitchStyle}"
-                            OnContent="{x:Bind local:Loc.T('On')}"
-                            OffContent="{x:Bind local:Loc.T('Off')}"
-                            IsOn="{x:Bind Vm.IsProchotOffsetEnabled, Mode=TwoWay}"
-                            IsEnabled="{x:Bind Vm.CanToggleProchotOffset, Mode=OneWay}"
-                            AutomationProperties.AutomationId="ChkEnableGlobalProchotOffset"
-                            AutomationProperties.Name="{x:Bind local:Loc.T('PROCHOT offset')}"/>
-            </Grid>
-            <Grid ColumnSpacing="8">
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="Auto"/>
-              </Grid.ColumnDefinitions>
-              <Slider Grid.Column="0" Style="{StaticResource TuningSliderStyle}"
-                      Minimum="0" Maximum="63" StepFrequency="1"
-                      Value="{x:Bind ProchotOffsetValue, Mode=TwoWay}"
-                      IsEnabled="{x:Bind Vm.CanEditProchotOffset, Mode=OneWay}"
-                      AutomationProperties.AutomationId="SldProchotOffset"/>
-              <NumberBox Grid.Column="1" Style="{StaticResource TuningValueBoxStyle}"
-                         Minimum="0" Maximum="63" SmallChange="1" LargeChange="1"
-                         Value="{x:Bind ProchotOffsetValue, Mode=TwoWay}"
-                         IsEnabled="{x:Bind Vm.CanEditProchotOffset, Mode=OneWay}"
-                         AutomationProperties.AutomationId="TxtProchotOffset"
-                         AutomationProperties.Name="{x:Bind local:Loc.T('CPU PROCHOT offset')}"/>
-            </Grid>
-          </StackPanel>
-
-          <!-- GPU power limits (ERM4 offsets) -->
-          <StackPanel Spacing="8" ToolTipService.ToolTip="{x:Bind DriverLockedTooltip}">
-            <TextBlock Text="{x:Bind local:Loc.T('GPU power limits')}" Style="{StaticResource SectionTitleStyle}"/>
-            <ContentControl IsEnabled="False"
-                            HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
-              <StackPanel Spacing="10">
-                <StackPanel Spacing="4">
-                  <Grid ColumnSpacing="8">
-                    <Grid.ColumnDefinitions>
-                      <ColumnDefinition Width="*"/>
-                      <ColumnDefinition Width="Auto"/>
-                    </Grid.ColumnDefinitions>
-                    <TextBlock Grid.Column="0" Text="{x:Bind local:Loc.T('Power limit (W)')}"
-                               Style="{StaticResource SettingLabelStyle}"/>
-                    <NumberBox Grid.Column="1" Style="{StaticResource TuningValueBoxStyle}"
-                               Minimum="0" Maximum="255" SmallChange="5" LargeChange="5"
-                               Value="{x:Bind GpuDeltaValue, Mode=TwoWay}"
-                               AutomationProperties.AutomationId="TxtGpuPowerLimit"
-                               AutomationProperties.Name="{x:Bind local:Loc.T('GPU power limit')}"/>
-                  </Grid>
-                  <Slider Style="{StaticResource TuningSliderStyle}"
-                          Minimum="0" Maximum="255" StepFrequency="5"
-                          Value="{x:Bind GpuDeltaValue, Mode=TwoWay}"
-                          AutomationProperties.AutomationId="SldGpuDelta"/>
-                </StackPanel>
-
-                <StackPanel Spacing="4">
-                  <Grid ColumnSpacing="8">
-                    <Grid.ColumnDefinitions>
-                      <ColumnDefinition Width="*"/>
-                      <ColumnDefinition Width="Auto"/>
-                    </Grid.ColumnDefinitions>
-                    <TextBlock Grid.Column="0" Text="{x:Bind local:Loc.T('Dynamic Boost (W)')}"
-                               Style="{StaticResource SettingLabelStyle}"/>
-                    <NumberBox Grid.Column="1" Style="{StaticResource TuningValueBoxStyle}"
-                               Minimum="0" Maximum="25" SmallChange="5" LargeChange="5"
-                               Value="{x:Bind GpuDynamicBoostValue, Mode=TwoWay}"
-                               AutomationProperties.AutomationId="TxtGpuDynamicBoost"
-                               AutomationProperties.Name="{x:Bind local:Loc.T('GPU dynamic boost')}"/>
-                  </Grid>
-                  <Slider Style="{StaticResource TuningSliderStyle}"
-                          Minimum="0" Maximum="25" StepFrequency="5"
-                          Value="{x:Bind GpuDynamicBoostValue, Mode=TwoWay}"
-                          AutomationProperties.AutomationId="SldGpuDynamicBoost"/>
-                </StackPanel>
-
-                <StackPanel Spacing="4">
-                  <Grid ColumnSpacing="8">
-                    <Grid.ColumnDefinitions>
-                      <ColumnDefinition Width="*"/>
-                      <ColumnDefinition Width="Auto"/>
-                    </Grid.ColumnDefinitions>
-                    <TextBlock Grid.Column="0" Text="{x:Bind local:Loc.T('Platform offset (W)')}"
-                               Style="{StaticResource SettingLabelStyle}"/>
-                    <NumberBox Grid.Column="1" Style="{StaticResource TuningValueBoxStyle}"
-                               Minimum="0" Maximum="100" SmallChange="5" LargeChange="5"
-                               Value="{x:Bind GpuPlatformOffsetValue, Mode=TwoWay}"
-                               AutomationProperties.AutomationId="TxtPlatformPowerOffset"
-                               AutomationProperties.Name="{x:Bind local:Loc.T('Platform power limit offset')}"/>
-                  </Grid>
-                  <Slider Style="{StaticResource TuningSliderStyle}"
-                          Minimum="0" Maximum="100" StepFrequency="5"
-                          Value="{x:Bind GpuPlatformOffsetValue, Mode=TwoWay}"
-                          AutomationProperties.AutomationId="SldPlatformPowerOffset"/>
-                </StackPanel>
-              </StackPanel>
-            </ContentControl>
-          </StackPanel>
-
-          <Button Style="{StaticResource PrimaryButtonStyle}" Margin="0,2,0,0"
-                  IsEnabled="{x:Bind Vm.IsKernelDriverSupported, Mode=OneWay}"
-                  Click="ApplyAdvanced_Click"
-                  ToolTipService.ToolTip="{x:Bind DriverLockedTooltip}"
-                  AutomationProperties.AutomationId="BtnApplyAdvancedTuning"
-                  AutomationProperties.Name="{x:Bind local:Loc.T('Apply driver tuning')}"
-                  Content="{x:Bind local:Loc.T('Apply driver tuning')}"/>
-        </StackPanel>
-      </Expander>
-
-      <TextBlock x:Name="StatusText" Style="{StaticResource TuningStatusTextStyle}"
-                 AutomationProperties.AutomationId="TuningStatusText"
-                 AutomationProperties.LiveSetting="Polite"/>
-
-    </StackPanel>
-  </ScrollViewer>
+    </ScrollViewer>
+  </Grid>
 </Page>

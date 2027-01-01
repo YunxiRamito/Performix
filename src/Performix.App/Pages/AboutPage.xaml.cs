@@ -10,6 +10,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Hosting;
+using Microsoft.UI.Xaml.Media.Imaging;
 using Predex.WinUI.Services;
 using PreySense.Core.Services;
 using PreySense.Frontend.Services;
@@ -31,7 +32,6 @@ namespace Predex.WinUI.Pages
         public AboutPage()
         {
             InitializeComponent();
-            Loaded += OnLoaded;
             Loc.TrackPage(this, OnLanguageChanged);
         }
 
@@ -78,15 +78,46 @@ namespace Predex.WinUI.Pages
         public string LogsFolderPath => AboutInfo.LogsFolderPath;
 
         // ── Lifetime ─────────────────────────────────────────────────────────────
-        private void OnLoaded(object sender, RoutedEventArgs e)
+        private void AppIcon_ImageFailed(object sender, ExceptionRoutedEventArgs e)
         {
+            // The unpackaged build also ships a PNG mark for hosts without an ICO codec.
+            if (sender is not Image image) return;
+            image.ImageFailed -= AppIcon_ImageFailed;
+            image.Source = new BitmapImage(new Uri("ms-appx:///Assets/performix-mark.png"));
+        }
+
+        private bool _showDiagnosticActions;
+
+        private void Diagnostics_Expanding(Expander sender, ExpanderExpandingEventArgs args)
+        {
+            _showDiagnosticActions = true;
             RefreshDiagnostics();
+        }
+
+        private void Diagnostics_Collapsed(Expander sender, ExpanderCollapsedEventArgs args)
+        {
+            _showDiagnosticActions = false;
+            DiagnosticStatus.Text = Loc.T("View and copy device and app status.");
+        }
+
+        private void Diagnostics_SizeChanged(object sender, SizeChangedEventArgs args)
+        {
+            if (!IsLoaded || args.PreviousSize.Height == 0 || args.NewSize.Height == args.PreviousSize.Height) return;
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (!IsLoaded) return;
+                App.CurrentShell?.RefitCurrentPageHeight();
+                // Long model names or translated labels can add lines. Scroll only on expansion.
+                if (!_showDiagnosticActions || !DiagnosticsPanel.IsExpanded) return;
+                _showDiagnosticActions = false;
+                DiagnosticActions.StartBringIntoView();
+            });
         }
 
         private void OnLanguageChanged(object? sender, EventArgs e)
         {
             Bindings.Update();
-            RefreshDiagnostics();
+            if (DiagnosticsPanel.IsExpanded) RefreshDiagnostics();
         }
 
         private string _snapshotTime = string.Empty;
@@ -184,6 +215,14 @@ namespace Predex.WinUI.Pages
 
         // ── Actions ──────────────────────────────────────────────────────────────
         private void OpenLogsFolder_Click(object sender, RoutedEventArgs e)
-            => AboutInfo.OpenLogsFolder();
+        {
+            string hint = AboutInfo.OpenLogsFolder()
+                ? Loc.T("Find activity in shell.log and crash reports in crash.log.")
+                : Loc.T("Could not open the logs folder. Check your access to this folder.");
+            if (LogsHint.Text == hint) return;
+            LogsHint.Text = hint;
+            FadeChange(LogsHint);
+            App.CurrentShell?.RefitCurrentPageHeight();
+        }
     }
 }

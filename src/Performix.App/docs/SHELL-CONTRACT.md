@@ -7,12 +7,12 @@
 
 | 项 | 值 | 位置 |
 |---|---|---|
-| 窗口宽 | 320 DIP（固定，两态一致） | `Shell\ShellWindow.xaml.cs` `WindowWidth` |
+| 窗口宽 | 主页 320 DIP，二级页 416 DIP，调校、风扇、灯光支持加宽 | `Shell\ShellWindow.xaml.cs` `CurrentWidthDip` |
 | 折叠高 | 116 DIP | `CompactHeight` |
 | 展开高 | 280 DIP | `ExpandedHeight` |
 | 标题栏 | 40 DIP + 1 px 分隔线 | `ShellWindow.xaml` 第 0 行 |
 | 页面宿主 | `PageHost`，占第 1 行 | 同上 |
-| 页面可用高度 | 折叠 76 / 展开 240 DIP | `280 - 40` |
+| 二级页高度 | 在目标宽度测量内容与固定页眉、页脚，含标题栏最高 660 DIP，受工作区限制 | `SecondaryPageHeightDip` |
 
 页面自己不要设 `Width/Height`，也不要负 margin；外层 `ScrollViewer` 内边距用 `12,10,12,12`。
 
@@ -29,8 +29,8 @@ App.CurrentShell?.NavigateTo("Tuning");   // key 见下表
   需要跨隐藏保留的状态请写进 `ShellUiState` 或 Core 配置。
 - 非 Home 页面会自动把壳切到展开态；标题栏变成「返回 + 页面名」。
 - **返回目标**（设置 IA v2）：`ShellWindow.PageBackTargets` 是一张「页面 → 返回目标」表 ——
-  `General / Personalize / Services / Update / About → Settings`，其余页面按导航历史回上一跳
-  （`Fans` 有首页 / 调校两个入口；`Tuning` 既从首页小组件栏进、也从设置目录进，所以它不在表里，
+  `General / Power / Personalize / Services / Update / About → Settings`，其余页面按导航历史回上一跳
+  （`Fans` 有首页、调校和设置三个入口，`Tuning`、`Lighting` 和 `Overlay` 也有多个入口，
   返回目标取打开它的那一跳），没有历史就回 `Home`。设置子页的跳转**不**入历史栈，表和栈因此不会互相漂移。
 - 新增页面必须同时改 `ShellWindow.PageTypes` 与 `PageTitleKeys`（集成 agent 收口，S1 后不动）；
   设置子页还要在 `PageBackTargets` 里加一行。
@@ -42,8 +42,9 @@ App.CurrentShell?.NavigateTo("Tuning");   // key 见下表
 | `Fans` | `Pages.FansPage` | `FanCurveModeNames`（其余逻辑在页面代码后置） |
 | `Lighting` | `Pages.LightingPage` | `LightingDevices` `SelectedLightingDevice` `LightingDeviceModes` `LightingLedEditors` `DeviceLighting*` `KbdTimeoutSeconds` `RgbBrightness` `RgbSpeed` |
 | `Overlay` | `Pages.OverlayPage` | **不需要 ViewModel 属性**（S6 更正）：WPF `MetricsWindow` 的模型是 Core 的 `OverlayConfig`，页面代码后置经 `PreySense.Overlay.AppConfig` / `HardwareOverlayManager` 读写；原表里的 `OverlayMetricSlots` 在 WPF 的 `MainViewModel` 里不存在 |
-| `Settings` | `Pages.SettingsPage` | 目录页：无 ViewModel 属性，六行导航（`General` / `Personalize` / `Tuning` / `Services` / `Update` / `About`），行内只有图标 + 名称 |
-| `General` | `Pages.GeneralPage` | `IsRunOnStartupEnabled` `CanChangeRunOnStartup` `ToggleRunOnStartupCommand` `IsBatteryLimitEnabled` `BatteryLimitPercent` `ToggleBatteryLimitCommand` `UsbChargingCutoffPercent` `CanChangeUsbCharging` `UsbChargingStatus` `SourceProfileNames` `BatteryPowerModeIndex` `AcPowerModeIndex` `IsBatteryEnergySaverEnabled` |
+| `Settings` | `Pages.SettingsPage` | `SettingsCatalog` 提供本地搜索和目录。命中项按页面、分区和 AutomationId 定位，只负责导航。 |
+| `General` | `Pages.GeneralPage` | 语言、启动、窗口置顶、快捷键与本地 MCP 控制 |
+| `Power` | `Pages.PowerPage` | `WindowsPowerPlanStatus` `IsBatteryLimitEnabled` `ToggleBatteryLimitCommand` `UsbChargingCutoffPercent` `CanChangeUsbCharging` `UsbChargingStatus` `SourceProfileNames` `BatteryPowerModeIndex` `AcPowerModeIndex` `IsBatteryEnergySaverEnabled` |
 | `Personalize` | `Pages.PersonalizePage` | 无 ViewModel 属性（`AppearanceService` 直接读写：主题 + 四个界面开关） |
 | `Services` | `Pages.ServicesPage` | `IsAcerServicesEnabled` `ToggleAcerServicesDebloaterCommand`（品牌由 `Services\OemBrandProbe` 探测；只有 Acer 有停用后端） |
 | `Update` | `Pages.UpdatePage` | 无 ViewModel 属性（`Services\Update\UpdateSession` 状态机） |

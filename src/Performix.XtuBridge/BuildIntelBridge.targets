@@ -1,0 +1,14 @@
+<Project>
+  <!-- The installed Intel 7.14 DLL uses .NET Framework WCF. Keep its process and
+       dependencies isolated from WinUI. No Intel binaries are redistributed. -->
+  <ItemGroup>
+    <Content Include="$(BaseIntermediateOutputPath)xtu\$(Configuration)\Performix.XtuBridge.exe"
+             Link="Performix.XtuBridge.exe" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Target Name="BuildIntelBridge" BeforeTargets="PrepareForBuild"
+          Inputs="..\Performix.XtuBridge\Program.cs;..\Performix.XtuBridge\IntelController.cs;..\Performix.Core\Diagnostics\CpuTunerGuard.cs;$(MSBuildProjectFullPath);$(MSBuildThisFileFullPath)"
+          Outputs="$(BaseIntermediateOutputPath)xtu\$(Configuration)\Performix.XtuBridge.exe">
+    <MakeDir Directories="$(BaseIntermediateOutputPath)xtu\$(Configuration)" />
+    <Exec Command="&quot;$(SystemRoot)\Microsoft.NET\Framework64\v4.0.30319\csc.exe&quot; /nologo /optimize+ /platform:x64 /reference:System.Management.dll /out:&quot;$(BaseIntermediateOutputPath)xtu\$(Configuration)\Performix.XtuBridge.exe&quot; &quot;..\Performix.XtuBridge\Program.cs&quot; &quot;..\Performix.XtuBridge\IntelController.cs&quot; &quot;..\Performix.Core\Diagnostics\CpuTunerGuard.cs&quot;" />
+  </Target>
+</Project>

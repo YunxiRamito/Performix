@@ -13,6 +13,7 @@ using PreySense.Frontend.Services;
 using PreySense.Frontend.ViewModels;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using WinRT.Interop;
@@ -23,7 +24,7 @@ namespace Predex.WinUI.Shell
     /// The one and only Predex window (S1): custom 40 DIP title bar, page host, tray/hotkey
     /// lifetime.
     ///
-    /// Layout (docs\UI-DESIGN-RULES.md §6): fixed 320 DIP wide; 116 DIP collapsed (title bar
+    /// Layout: 320 DIP home, 416 DIP secondary pages, optional wide editors. 116 DIP collapsed (title bar
     /// + one performance-mode row), 280 DIP expanded (adds GPU modes, refresh rate and the
     /// entry points). The window grows from its bottom-right anchor, frame by frame, with
     /// cubic-bezier(0.16, 1, 0.3, 1) — no Storyboard on Height (that drops frames).
@@ -39,10 +40,7 @@ namespace Predex.WinUI.Shell
     public sealed partial class ShellWindow : Window
     {
         // ── Page registry ────────────────────────────────────────────────────────
-        // Settings is a directory page with five sub-pages (settings IA v2): General /
-        // Personalisation / Services / Update / About, plus Tuning, which it shares with the
-        // home panel. Every page must appear here and in PageTitleKeys, or NavigateTo silently
-        // drops the tag.
+        // Keep page tags aligned with the settings directory and tray shortcuts.
         private static readonly Dictionary<string, Type> PageTypes = new(StringComparer.Ordinal)
         {
             ["Home"] = typeof(HomePage),
@@ -52,6 +50,7 @@ namespace Predex.WinUI.Shell
             ["Overlay"] = typeof(OverlayPage),
             ["Settings"] = typeof(SettingsPage),
             ["General"] = typeof(GeneralPage),
+            ["Power"] = typeof(PowerPage),
             ["Personalize"] = typeof(PersonalizePage),
             ["Services"] = typeof(ServicesPage),
             ["Update"] = typeof(UpdatePage),
@@ -71,6 +70,7 @@ namespace Predex.WinUI.Shell
             ["Overlay"] = "Overlay",
             ["Settings"] = "Settings",
             ["General"] = "General",
+            ["Power"] = "Power and battery",
             ["Personalize"] = "Personalisation",
             ["Services"] = "Services",
             ["Update"] = "Update",
@@ -78,14 +78,11 @@ namespace Predex.WinUI.Shell
         };
 
         // ── Back targets ─────────────────────────────────────────────────────────
-        // One row per page that has a fixed parent: the five Settings sub-pages return to
-        // Settings (the directory page). Tuning is deliberately absent — it is also opened from
-        // the home panel, so its back target comes from the history instead (Settings when it
-        // was opened here, Home when it was opened from the panel). Every other page either
-        // comes from that history (Fans has two entries: Home and Tuning) or returns Home.
+        // Shared destinations (tuning, lighting, overlay and fans) use the real navigation stack.
         private static readonly Dictionary<string, string> PageBackTargets = new(StringComparer.Ordinal)
         {
             ["General"] = "Settings",
+            ["Power"] = "Settings",
             ["Personalize"] = "Settings",
             ["Services"] = "Settings",
             ["Update"] = "Settings",
@@ -94,6 +91,8 @@ namespace Predex.WinUI.Shell
 
         // ── DIP sizes (converted with the window DPI before reaching AppWindow) ──
         private const int WindowWidth = ShellWindowPlacement.CompactWidthDip;
+        private const int SettingsWidthDip = 416;
+        private int _directoryHeight;
         private bool _wideEditor;
 
         private static int EditorWidthFor(string tag) => tag switch
@@ -101,10 +100,11 @@ namespace Predex.WinUI.Shell
             "Lighting" => 920,
             "Fans" => 600,
             "Tuning" => 540,
-            _ => WindowWidth
+            _ => SettingsWidthDip
         };
 
-        private int CurrentWidthDip() => _wideEditor ? EditorWidthFor(_currentTag) : WindowWidth;
+        private int CurrentWidthDip() => _currentTag == "Home" ? WindowWidth :
+            _wideEditor ? EditorWidthFor(_currentTag) : SettingsWidthDip;
 
         private void EditorWidthButton_Click(object sender, RoutedEventArgs e)
         {
@@ -115,7 +115,7 @@ namespace Predex.WinUI.Shell
 
         private void UpdateEditorWidthButton()
         {
-            EditorWidthButton.Visibility = EditorWidthFor(_currentTag) > WindowWidth
+            EditorWidthButton.Visibility = EditorWidthFor(_currentTag) > SettingsWidthDip
                 ? Visibility.Visible : Visibility.Collapsed;
             string label = Loc.T(_wideEditor ? "Compact editor" : "Expand editor");
             EditorWidthGlyph.Glyph = _wideEditor ? "\uE923" : "\uE922";
@@ -148,7 +148,7 @@ namespace Predex.WinUI.Shell
         /// the remaining content scrolls inside the page's own ScrollViewer. The cap is the whole
         /// window height, title bar included (i.e. 540 DIP of page body).
         /// </summary>
-        private const int SecondaryPageMaxHeightDip = 580;
+        private const int SecondaryPageMaxHeightDip = 660;
 
         public MainViewModel ViewModel { get; }
 
@@ -191,7 +191,9 @@ namespace Predex.WinUI.Shell
         private bool _toastClosing;
         private int _toastSession;
         private int _toastCloseSession;
-        private bool _isExplicitExit;
+        private volatile bool _isExplicitExit;
+        private bool _exitCommitted;
+        private ContentDialog? _cpuExitPrompt;
         private bool _isExpanded;
         private bool _windowShownNotified;
         /// <summary>
@@ -218,9 +220,8 @@ namespace Predex.WinUI.Shell
         private bool _specialKeyWake = true;
 
         /// <summary>
-        /// True once <see cref="QuitApplication"/> has run: the shell is on its way out. Read by
-        /// the install fallback (UpdateShutdownProbe) so a slow-but-normal close is never turned
-        /// into a forced kill.
+        /// True while an exit request is in progress, including CPU restoration and its prompt.
+        /// The install fallback must not force a slow shutdown. Cancelling makes the shell live again.
         /// </summary>
         internal bool IsExiting => _isExplicitExit;
 
@@ -243,6 +244,7 @@ namespace Predex.WinUI.Shell
             }
 
             ViewModel = new MainViewModel(hardware);
+            CpuTuningService.Instance.Attach(ViewModel);
             AttachViewModelThreadGuard();
             _isExpanded = _uiState.HomeExpanded;
 
@@ -297,6 +299,7 @@ namespace Predex.WinUI.Shell
             IntPtr hWnd = WindowNative.GetWindowHandle(this);
             _services = new ShellServices(hWnd, _uiQueue);
             _services.OpenRequested += ShowAndActivate;
+            _services.PageRequested += OpenTrayPage;
             _services.TrayToggleRequested += ToggleVisibility;
             _services.DisplayMetricsChanged += QueueDisplayReflow;
             _services.ToggleRequested += OnVendorHotkeyPressed;
@@ -407,6 +410,8 @@ namespace Predex.WinUI.Shell
         [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr hWnd);
         [DllImport("user32.dll")] private static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
         [DllImport("user32.dll")] private static extern uint GetDpiForWindow(IntPtr hWnd);
+        [DllImport("user32.dll")] private static extern int GetSystemMetrics(int index);
+        private static bool IsSessionEnding => GetSystemMetrics(0x2000 /* SM_SHUTTINGDOWN */) != 0;
         [DllImport("user32.dll")] private static extern IntPtr MonitorFromWindow(IntPtr hWnd, uint flags);
         [DllImport("user32.dll", EntryPoint = "GetMonitorInfoW")]
         private static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo info);
@@ -845,9 +850,22 @@ namespace Predex.WinUI.Shell
             {
                 if (HasOpenPopup()) return;
                 args.Handled = true;
+                if (CurrentPage() is SettingsPage directory && directory.TryClearSearch()) return;
                 HideWindow("escape");
             };
             RootGrid.KeyboardAccelerators.Add(escape);
+            var back = new KeyboardAccelerator
+            {
+                Key = Windows.System.VirtualKey.Left,
+                Modifiers = Windows.System.VirtualKeyModifiers.Menu
+            };
+            back.Invoked += (_, args) =>
+            {
+                if (_currentTag == "Home" || HasOpenPopup()) return;
+                args.Handled = true;
+                GoBack();
+            };
+            RootGrid.KeyboardAccelerators.Add(back);
         }
 
         /// <summary>True while a drop-down / dialog popup of this XamlRoot is open.</summary>
@@ -857,7 +875,8 @@ namespace Predex.WinUI.Shell
             {
                 XamlRoot? root = RootGrid.XamlRoot;
                 return root is not null
-                    && Microsoft.UI.Xaml.Media.VisualTreeHelper.GetOpenPopupsForXamlRoot(root).Count > 0;
+                    && Microsoft.UI.Xaml.Media.VisualTreeHelper.GetOpenPopupsForXamlRoot(root)
+                        .Any(popup => popup.IsOpen && popup.Child is not ToolTip);
             }
             catch { return false; }
         }
@@ -876,10 +895,8 @@ namespace Predex.WinUI.Shell
         }
 
         /// <summary>
-        /// Content-adaptive height for a secondary page. The number is read from the page's
-        /// own ScrollViewer extent after a layout pass (no per-page constant): the extent is
-        /// the full content height regardless of the current viewport, so the window can be
-        /// sized before/while the page fades in.
+        /// Measure at the destination width. ScrollViewer.ExtentHeight can still be zero
+        /// on first load, or at least as tall as the previous page when navigating back.
         ///
         /// The result is capped at <see cref="SecondaryPageMaxHeightDip"/> before the
         /// work-area clamp, because the user scrolls a
@@ -890,23 +907,26 @@ namespace Predex.WinUI.Shell
         /// </summary>
         private int SecondaryPageHeightDip(Page page)
         {
+            // Keep the search box anchored while typing, including a return from a result.
+            if (page is SettingsPage { IsSearching: true } && _directoryHeight > 0)
+                return _directoryHeight;
             double contentHeight;
             try
             {
-                page.UpdateLayout();     // realize templates / list items, then read the extent
-                ScrollViewer? sv = FindScrollViewer(page);
-                contentHeight = sv is null
-                    ? ExpandedDefaultHeight - TitleBarHeightDip
-                    : sv.ExtentHeight + sv.Padding.Top + sv.Padding.Bottom;
+                var placement = QueryPlacement();
+                var bounds = placement.Target(CurrentWidthDip(), SecondaryPageMaxHeightDip);
+                double width = bounds.Width * 96d / (placement.Dpi == 0 ? 96 : placement.Dpi);
+                page.UpdateLayout();
+                ScrollViewer? sv = page.FindName("PageScroller") as ScrollViewer ?? FindScrollViewer(page);
+                if (sv?.Content is not FrameworkElement body)
+                    return ExpandedDefaultHeight;
 
-                // X1: a page-level action bar is pinned outside the ScrollViewer (it carries
-                // the name PageFooter and is 44 DIP). Its height is not part of the scroll
-                // extent, so add it or the buttons get cut by the window edge.
-                if (page.FindName("PageFooter") is FrameworkElement footer &&
-                    footer.Visibility == Visibility.Visible)
-                {
-                    contentHeight += footer.ActualHeight;
-                }
+                var pad = sv.Padding;
+                contentHeight = NaturalHeight(body, width - pad.Left - pad.Right) + pad.Top + pad.Bottom;
+                if (page.FindName("PageHeader") is FrameworkElement header)
+                    contentHeight += NaturalHeight(header, width);
+                if (page.FindName("PageFooter") is FrameworkElement footer)
+                    contentHeight += NaturalHeight(footer, width);
             }
             catch (Exception ex)
             {
@@ -917,10 +937,18 @@ namespace Predex.WinUI.Shell
             // Physical work-area constraints apply once, in ShellWindowPlacement.
             double wanted = TitleBarHeightDip + Math.Ceiling(contentHeight);
             int height = (int)Math.Round(Math.Clamp(wanted, PageMinHeightDip, SecondaryPageMaxHeightDip));
+            if (page is SettingsPage { IsSearching: false }) _directoryHeight = height;
             ShellLog.Write("layout",
                 $"page={page.GetType().Name} content={contentHeight:F0}DIP wanted={wanted:F0}DIP " +
                 $"cap={SecondaryPageMaxHeightDip}DIP → {height}DIP");
             return height;
+        }
+
+        private static double NaturalHeight(FrameworkElement element, double width)
+        {
+            if (element.Visibility == Visibility.Collapsed) return 0;
+            element.Measure(new Windows.Foundation.Size(Math.Max(1, width), double.PositiveInfinity));
+            return element.DesiredSize.Height;
         }
 
         private static ScrollViewer? FindScrollViewer(DependencyObject root)
@@ -1014,7 +1042,56 @@ namespace Predex.WinUI.Shell
             ShellLog.Write("nav",
                 $"page={tag} expanded={_isExpanded} targetHeight={targetHeight}DIP");
             DispatcherQueue.TryEnqueue(LogLayout);
-            DispatcherQueue.TryEnqueue(FocusPageRoot);
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (CurrentPage() != page) return;
+                if (page is SettingsPage { IsSearching: true } directory) directory.ResumeSearch();
+                else FocusPageRoot();
+            });
+        }
+
+        internal void OpenSetting(SettingsLink link)
+        {
+            NavigateTo(link.Page);
+            if (_currentTag != link.Page || link.Target is null || CurrentPage() is not Page page) return;
+            if (page is TuningPage tuning && link.Section is not null)
+                tuning.OpenSection(link.Section);
+
+            // Let the section change and the page's initial focus settle. Never invoke an
+            // action on the user's behalf, even if the requested control is disabled.
+            DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
+            {
+                if (CurrentPage() != page) return;
+                page.UpdateLayout();
+                if (FindSetting(page, link.Target) is not { } target) return;
+                // Only reveal sections that do not write settings when opened.
+                if (target is Expander details &&
+                    link.Target is "ExpPowerPlans" or "ExpAboutDiagnostics" or "ExpOverlayMetrics")
+                    details.IsExpanded = true;
+                if (target is Control { IsEnabled: true } control) control.Focus(FocusState.Keyboard);
+                target.StartBringIntoView(new BringIntoViewOptions
+                {
+                    VerticalAlignmentRatio = 0.5,
+                    AnimationDesired = MotionEnabled()
+                });
+            });
+        }
+
+        private static FrameworkElement? FindSetting(DependencyObject parent, string id)
+        {
+            if (parent is FrameworkElement element)
+            {
+                if (element.Visibility == Visibility.Collapsed) return null;
+                if (Microsoft.UI.Xaml.Automation.AutomationProperties.GetAutomationId(element) == id)
+                    return element;
+            }
+            int count = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(parent);
+            for (int i = 0; i < count; i++)
+            {
+                var child = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(parent, i);
+                if (FindSetting(child, id) is { } match) return match;
+            }
+            return null;
         }
 
         /// <summary>
@@ -1031,6 +1108,7 @@ namespace Predex.WinUI.Shell
         /// </summary>
         internal void RefitCurrentPageHeight()
         {
+            if (_isExplicitExit) return;
             Page? page = CurrentPage();
             if (page is null || string.Equals(_currentTag, "Home", StringComparison.Ordinal)) return;
             if (!ReferenceEquals(page.GetType(), PageTypes[_currentTag])) return;
@@ -1180,19 +1258,26 @@ namespace Predex.WinUI.Shell
         /// Tuning when Fans was opened from there, Home otherwise) instead of always "Home".
         /// </summary>
         private void UpdateBackTooltip()
-            => ToolTipService.SetToolTip(BackButton, PageTitleFor(BackTargetFor(_currentTag)));
+        {
+            string label = LocalizationService.Format("Back to {0}", PageTitleFor(BackTargetFor(_currentTag)));
+            ToolTipService.SetToolTip(BackButton, label + " (Alt+←)");
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(BackButton, label);
+        }
 
         /// <summary>
-        /// Back button: returns to the page this one belongs to. The four Settings sub-pages go
+        /// Back button: returns to the page this one belongs to. Settings sub-pages go
         /// back to Settings through <see cref="PageBackTargets"/> — the table survives the
         /// hide/show page-tree rebuild, so back is the same target whether or not the window was
         /// re-summoned in between. Pages with two entries (Fans: Home and Tuning) fall back to
         /// the recorded hop, and a page without either falls back Home.
         /// </summary>
-        private void BackButton_Click(object sender, RoutedEventArgs e)
+        private void BackButton_Click(object sender, RoutedEventArgs e) => GoBack();
+
+        private void GoBack()
         {
             string from = _currentTag;
             string target = BackTargetFor(from);
+            if (CurrentPage() is SettingsPage directory) directory.TryClearSearch();
             if (!PageBackTargets.ContainsKey(from) && _navBackStack.Count > 0)
                 _navBackStack.RemoveAt(_navBackStack.Count - 1);
             ShellLog.Write("nav", $"back {from} -> {target}");
@@ -1316,8 +1401,8 @@ namespace Predex.WinUI.Shell
 
         /// <summary>
         /// Applies "Special Key Wake" to the live window. Off means a Predator-key press no
-        /// longer summons the panel; the key is still consumed by the hook, so nothing else on
-        /// the machine acts on it either.
+        /// longer summons the panel. The keyboard hook still consumes the key.
+        /// Firmware and other input paths are outside the scope of this switch.
         /// </summary>
         public void SetSpecialKeyWake(bool on)
         {
@@ -1351,9 +1436,23 @@ namespace Predex.WinUI.Shell
         // ── Show / hide / quit ───────────────────────────────────────────────────
         public void ShowAndActivate() => _uiQueue.TryEnqueue(ShowOnUiThread);
 
-        private void ShowOnUiThread()
+        private void OpenTrayPage(string tag) => _uiQueue.TryEnqueue(() =>
         {
-            if (_isExplicitExit) return;
+            if (HandlePendingExit() || !PageTypes.ContainsKey(tag) || HasOpenPopup()) return;
+            // A tray shortcut starts at Home. Don't mix old hidden-page history into this path.
+            _navBackStack.Clear();
+            _navBackStack.Add("Home");
+            StopSizeAnimation();
+            NavigateTo(tag, allowRedirect: false, userInitiated: false);
+            if (CurrentPage() is SettingsPage directory) directory.TryClearSearch();
+            ShowOnUiThread();
+        });
+
+        private void ShowOnUiThread() => RevealWindow(forRestorePrompt: false);
+
+        private void RevealWindow(bool forRestorePrompt)
+        {
+            if (!forRestorePrompt && HandlePendingExit()) return;
             _autoHideTimer?.Stop();
             bool reversingHide = _hideGate.IsPending;
             bool animate = !AppWindow.IsVisible || reversingHide;
@@ -1361,7 +1460,11 @@ namespace Predex.WinUI.Shell
 
             // Restore the released page before measuring its height.
             RestoreCurrentPage();
-            PlaceBottomRight(CurrentWidthDip(), CurrentTargetHeightDip(_currentTag, CurrentPage()));
+            int width = CurrentWidthDip(), height = CurrentTargetHeightDip(_currentTag, CurrentPage());
+            // A collapsed tray window is only 116 DIP high. Make room for the failure
+            // details and all three buttons without changing the user's saved density.
+            PlaceBottomRight(forRestorePrompt ? Math.Max(width, 480) : width,
+                forRestorePrompt ? Math.Max(height, 380) : height);
             AppWindow.Show();
             // A topmost flag set while hidden does not survive Show().
             if (_alwaysOnTop) ApplyAlwaysOnTop(true);
@@ -1391,7 +1494,7 @@ namespace Predex.WinUI.Shell
         {
             _uiQueue.TryEnqueue(() =>
             {
-                if (_isExplicitExit) return;
+                if (HandlePendingExit()) return;
                 if (_hideGate.ShouldShowOnToggle(AppWindow.IsVisible)) ShowOnUiThread();
                 else HideWindow("toggle");
             });
@@ -1424,13 +1527,49 @@ namespace Predex.WinUI.Shell
             });
         }
 
+        private bool HandlePendingExit()
+        {
+            if (!_isExplicitExit) return false;
+            // This tray panel has no taskbar or Alt+Tab entry. A second tray click
+            // must bring a covered prompt forward without starting a second restore.
+            if (_cpuExitPrompt is not null && !IsSessionEnding)
+            {
+                Activate();
+                ForceForeground();
+            }
+            return true;
+        }
+
         public void QuitApplication()
         {
-            _uiQueue.TryEnqueue(() =>
+            _uiQueue.TryEnqueue(async () =>
             {
-                if (_isExplicitExit) return;
+                if (HandlePendingExit()) return;
                 _isExplicitExit = true;
                 ShellLog.Write("window", "quit");
+                try
+                {
+                    _exitCommitted = await RestoreCpuBeforeExitAsync();
+                }
+                catch (Exception ex)
+                {
+                    // Another ContentDialog may already own this XamlRoot. A failed
+                    // prompt is never permission to discard the recovery snapshot.
+                    ShellLog.Write("cpu-tuning", $"Exit prompt unavailable: {ex.Message}");
+                    _exitCommitted = IsSessionEnding;
+                    if (!_exitCommitted)
+                        InfoWindowService.ShowFailure(LocalizationService.IsChinese
+                            ? "未能确认 CPU 设置已恢复。请关闭其他对话框，再尝试退出。"
+                            : "CPU restore is unconfirmed. Close other dialogs and try exiting again.");
+                }
+                if (!_exitCommitted)
+                {
+                    _isExplicitExit = false;
+                    CpuTuningService.Instance.CancelShutdown();
+                    if (AppWindow.IsVisible)
+                        PlaceBottomRight(CurrentWidthDip(), CurrentTargetHeightDip(_currentTag, CurrentPage()));
+                    return;
+                }
                 DetachShellResources();
                 try { ViewModel.PersistSessionSettings(); } catch { }
                 PreySense.Frontend.Views.ModeToastWindow.Shutdown();
@@ -1439,6 +1578,65 @@ namespace Predex.WinUI.Shell
                 ViewModel.Dispose();
                 App.RequestExit();
             });
+        }
+
+        private async Task<bool> RestoreCpuBeforeExitAsync()
+        {
+            ContentDialogResult choice;
+            do
+            {
+                string? error;
+                try { error = await CpuTuningService.Instance.ShutdownAsync(); }
+                catch (Exception ex) { error = ex.Message; }
+                if (error is null || IsSessionEnding) return true;
+
+                RevealWindow(forRestorePrompt: true);
+                bool zh = LocalizationService.IsChinese;
+                var dialog = new ContentDialog
+                {
+                    XamlRoot = RootGrid.XamlRoot,
+                    RequestedTheme = RootGrid.RequestedTheme,
+                    Title = zh ? "未能恢复 CPU 设置" : "CPU settings could not be restored",
+                    Content = new TextBlock
+                    {
+                        Text = (zh
+                            ? "退出后，当前功耗限制、倍频或电压偏移可能仍然生效。"
+                            : "Current power limits, ratios or voltage offsets may remain in effect after exit.")
+                            + "\n\n" + error.Trim(),
+                        TextWrapping = TextWrapping.Wrap,
+                        IsTextSelectionEnabled = true,
+                    },
+                    PrimaryButtonText = zh ? "重试恢复" : "Retry",
+                    SecondaryButtonText = zh ? "仍然退出" : "Exit anyway",
+                    CloseButtonText = zh ? "取消" : "Cancel",
+                    DefaultButton = ContentDialogButton.Close,
+                };
+
+                // Never hold up Windows sign-out for a dialog left open in the tray.
+                void EndSession(object? sender, Microsoft.Win32.SessionEndingEventArgs args) =>
+                    _uiQueue.TryEnqueue(() =>
+                    {
+                        if (ReferenceEquals(_cpuExitPrompt, dialog)) dialog.Hide();
+                    });
+                Microsoft.Win32.SystemEvents.SessionEnding += EndSession;
+                try
+                {
+                    if (IsSessionEnding) return true;
+                    _cpuExitPrompt = dialog;
+                    choice = await dialog.ShowAsync();
+                }
+                finally
+                {
+                    _cpuExitPrompt = null;
+                    Microsoft.Win32.SystemEvents.SessionEnding -= EndSession;
+                }
+                if (IsSessionEnding) return true;
+            }
+            while (choice == ContentDialogResult.Primary);
+
+            // Esc and dismissals are cancellation. Only the explicit second button
+            // can finish an ordinary exit without a verified restore.
+            return choice == ContentDialogResult.Secondary;
         }
 
         // ── Events ───────────────────────────────────────────────────────────────
@@ -1526,12 +1724,13 @@ namespace Predex.WinUI.Shell
 
         private void OnWindowClosed(object sender, WindowEventArgs args)
         {
-            if (_isExplicitExit)
+            if (_exitCommitted || IsSessionEnding)
             {
                 DetachShellResources();
                 return;
             }
-            args.Handled = true;      // close = hide to tray, never exit
+            args.Handled = true;      // Closing again must not bypass the pending restore.
+            if (_isExplicitExit) return;
             HideWindow("close");
         }
 

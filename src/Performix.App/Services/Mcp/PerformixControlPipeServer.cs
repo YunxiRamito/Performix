@@ -67,7 +67,7 @@ internal sealed class PerformixControlPipeServer : IDisposable
         {
             PerformixMcpProtocol.Methods.GetTelemetry => await HandleGetTelemetryAsync(request.Id, shell, ct).ConfigureAwait(false),
             PerformixMcpProtocol.Methods.GetProfiles => await HandleGetProfilesAsync(request.Id, shell, args).ConfigureAwait(false),
-            PerformixMcpProtocol.Methods.SetPowerMode => await HandleSetPowerModeAsync(request.Id, shell, args).ConfigureAwait(false),
+            PerformixMcpProtocol.Methods.SetPowerMode => await HandleSetPowerModeAsync(request.Id, shell, args, ct).ConfigureAwait(false),
             PerformixMcpProtocol.Methods.SetCpuSchedule => await HandleSetCpuScheduleAsync(request.Id, shell, args).ConfigureAwait(false),
             PerformixMcpProtocol.Methods.ResetCpuSchedule => await HandleResetCpuScheduleAsync(request.Id, shell, args).ConfigureAwait(false),
             PerformixMcpProtocol.Methods.SetFanCurve => await HandleSetFanCurveAsync(request.Id, shell, args).ConfigureAwait(false),
@@ -253,7 +253,7 @@ internal sealed class PerformixControlPipeServer : IDisposable
         return Success(id, payload);
     }
 
-    private async Task<McpBridgeResponse> HandleSetPowerModeAsync(string id, ShellWindow shell, JsonElement? args)
+    private async Task<McpBridgeResponse> HandleSetPowerModeAsync(string id, ShellWindow shell, JsonElement? args, CancellationToken ct)
     {
         if (!TryGetOptionalString(args, "mode", out string? modeStr) ||
             !McpSafetyGuard.TryParsePowerMode(modeStr, out byte targetMode, out string canonicalName))
@@ -280,7 +280,7 @@ internal sealed class PerformixControlPipeServer : IDisposable
             }
 
             Audit($"set_power_mode {beforeName}(0x{beforeCode:X2}) -> {canonicalName}(0x{targetMode:X2})");
-            var (applied, afterCode, status) = await vm.ApplyExplicitModeSwitchAsync(targetMode);
+            var (applied, afterCode, status) = await vm.ApplyExplicitModeSwitchAsync(targetMode, ct);
             string afterName = McpSafetyGuard.PowerModeToName(afterCode);
 
             return (object)new
@@ -318,6 +318,8 @@ internal sealed class PerformixControlPipeServer : IDisposable
         {
             MainViewModel vm = shell.ViewModel;
             bool shouldApply = applyNowParam ?? (targetMode == vm.ActivePowerMode);
+            if (shouldApply && targetMode != vm.ActivePowerMode)
+                return Fail(id, "Switch to the target mode before applying CPU settings.", "INVALID_PARAMS");
             var before = vm.CpuScheduleForEdit(targetMode, applyNow: shouldApply);
             if (before is null)
                 return Fail(id, MainViewModel.CpuScheduleReadError, "CPU_SETTINGS_UNAVAILABLE");
@@ -334,6 +336,12 @@ internal sealed class PerformixControlPipeServer : IDisposable
                 Ac = hasAc ? Edit(before.Ac, acObj, "ac") : before.Ac,
                 Dc = hasDc ? Edit(before.Dc, dcObj, "dc") : before.Dc
             };
+            if (MainViewModel.ValidateScheduleTarget(targetMode, vm.ActivePowerMode, shouldApply, hasAc, next)
+                is { } issue)
+                return Fail(id, issue, "INVALID_PARAMS");
+            if ((hasAc && vm.PlanMinimum(targetMode, true) is int minAc && next.Ac.MaxProcessorState < minAc) ||
+                (hasDc && vm.PlanMinimum(targetMode, false) is int minDc && next.Dc.MaxProcessorState < minDc))
+                return Fail(id, "The maximum processor state cannot be lower than the power plan minimum.", "INVALID_PARAMS");
             if (dryRun)
             {
                 return Success(id, new

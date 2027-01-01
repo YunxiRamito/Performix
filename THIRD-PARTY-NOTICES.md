@@ -17,7 +17,9 @@ Performix 本体以 **GNU GPL v3.0** 发布（见 [LICENSE](LICENSE)）。本文
 Copyright (C) 2025 namazso. Performix embeds the unmodified signed IntelMSR module from
 [PawnIO.Modules 0.2.12](https://github.com/namazso/PawnIO.Modules/releases/tag/0.2.12).
 The [license, corresponding source, hashes and build notes](src/Performix.Core/Diagnostics/PawnIO/)
-ship in `ThirdParty/PawnIO`. Performix only invokes its register read operation.
+ship in `ThirdParty/PawnIO`. Telemetry uses register reads. When the user explicitly
+enables independent ratio tuning on a supported PH317-55, Performix can also write
+one of three complete turbo limit tables (42×, 44× or 46×) to MSR 0x1AD.
 The PawnIO driver and PawnIOLib.dll are separate optional prerequisites.
 
 ## 1. PreySense（MIT，上游代码来源；声明保留）

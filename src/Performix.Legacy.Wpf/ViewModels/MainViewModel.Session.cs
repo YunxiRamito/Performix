@@ -3,6 +3,7 @@ using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.Win32;
+using PreySense.Core.Configuration;
 using PreySense.Core.Driver;
 using PreySense.Core.Hardware;
 using PreySense.Core.Services;
@@ -16,8 +17,18 @@ namespace PreySense.Frontend.ViewModels
     {
         private bool _sessionHooksAttached;
         private bool _isRestoringSession;
+        private readonly bool _pilot = InstallationProfile.Current.IsPilot;
+        private readonly bool _firstPilotRun = InstallationProfile.Current.IsFirstPilotRun;
+        private bool _readingPilotState = InstallationProfile.Current.IsPilot;
+        private bool _preserveSavedMode;
+        private bool _preserveSavedChargeLimit;
         private readonly TaskCompletionSource _applicationReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal void NotifyApplicationReady() => _applicationReady.TrySetResult();
+
+        // Reading another app's live values must not replace the user's preferences
+        // when the shell saves on close. Explicit changes make the fields writable again.
+        partial void OnActivePowerModeChanged(byte value) => _preserveSavedMode = false;
+        partial void OnIsBatteryLimitEnabledChanged(bool value) => _preserveSavedChargeLimit = false;
 
         private void AttachSessionLifecycleHooks()
         {
@@ -55,7 +66,6 @@ namespace PreySense.Frontend.ViewModels
                 IsAutoRefreshRateEnabled = cfg.Display.AutoRefreshRate;
                 IsBatteryLimitEnabled = cfg.Battery.ChargeLimitEnabled;
                 _usbChargingCutoffPercent = cfg.Battery.UsbPowerOffChargingCutoffPercent;
-                IsAcerServicesDebloated = cfg.General.AcerServicesDebloated;
 
                 _suppressPowerProfile = true;
                 if (cfg.Session.AcPowerMode is 0 or 1 or 4 or 5 or 6)
@@ -75,11 +85,10 @@ namespace PreySense.Frontend.ViewModels
             }
         }
 
-        private bool SessionSettingsDiffer(PreySense.Core.Configuration.PreySenseConfig cfg) =>
-            (ProfileManager.IsSupportedMode(ActivePowerMode) && cfg.Session.ActivePowerMode != ActivePowerMode) ||
+        internal bool SessionSettingsDiffer(PreySense.Core.Configuration.PreySenseConfig cfg) =>
+            (!_preserveSavedMode && ProfileManager.IsSupportedMode(ActivePowerMode) && cfg.Session.ActivePowerMode != ActivePowerMode) ||
             cfg.Display.AutoRefreshRate != IsAutoRefreshRateEnabled ||
-            cfg.Battery.ChargeLimitEnabled != IsBatteryLimitEnabled ||
-            cfg.General.AcerServicesDebloated != IsAcerServicesDebloated ||
+            (!_preserveSavedChargeLimit && cfg.Battery.ChargeLimitEnabled != IsBatteryLimitEnabled) ||
             cfg.Session.AcPowerMode != ProfileManager.SourceProfileMode(AcPowerModeIndex) ||
             cfg.Session.BatteryPowerMode != ProfileManager.BatterySourceProfileModeOrDefault(BatteryPowerModeIndex) ||
             cfg.Battery.BatteryEnergySaver != IsBatteryEnergySaverEnabled;
@@ -99,11 +108,11 @@ namespace PreySense.Frontend.ViewModels
                     {
                         // An unreadable mode (0xFF) is a UI state, not a serializable profile.
                         // Keep the last valid mode so unrelated changes still pass validation.
-                        if (ProfileManager.IsSupportedMode(ActivePowerMode))
+                        if (!_preserveSavedMode && ProfileManager.IsSupportedMode(ActivePowerMode))
                             cfg.Session.ActivePowerMode = ActivePowerMode;
                         cfg.Display.AutoRefreshRate = IsAutoRefreshRateEnabled;
-                        cfg.Battery.ChargeLimitEnabled = IsBatteryLimitEnabled;
-                        cfg.General.AcerServicesDebloated = IsAcerServicesDebloated;
+                        if (!_preserveSavedChargeLimit)
+                            cfg.Battery.ChargeLimitEnabled = IsBatteryLimitEnabled;
                         cfg.Session.AcPowerMode = ProfileManager.SourceProfileMode(AcPowerModeIndex);
                         cfg.Session.BatteryPowerMode = ProfileManager.BatterySourceProfileModeOrDefault(BatteryPowerModeIndex);
                         cfg.Battery.BatteryEnergySaver = IsBatteryEnergySaverEnabled;
@@ -124,10 +133,10 @@ namespace PreySense.Frontend.ViewModels
         {
             await _applicationReady.Task;
             if (_disposed) return;
-            _ = ApplyStartupLightingAsync();
+            if (!_pilot) _ = ApplyStartupLightingAsync();
             if (_disposed) return;
             await RestoreSessionSettingsAsync("startup");
-            if (_disposed)
+            if (_disposed || _pilot)
                 return;
             int batteryLimit = IsBatteryLimitEnabled ? 1 : 0;
 
@@ -151,10 +160,105 @@ namespace PreySense.Frontend.ViewModels
                 TriggerDisplayStateRefresh();
         }
 
+        internal readonly record struct PilotState(PowerSourceKind Source, byte Mode, bool? ChargeLimit);
+
+        internal static PilotState ReadPilotState(IHardwareService hardware)
+        {
+            var source = PowerSourceKind.Unknown;
+            byte mode = byte.MaxValue;
+            bool? limit = null;
+            try { source = hardware.GetPowerSource(); }
+            catch (Exception ex) { AppLogger.Log($"Pilot power source unavailable: {ex.Message}"); }
+            try
+            {
+                if (hardware.TryGetPowerMode(out byte live) && ProfileManager.IsSupportedMode(live))
+                    mode = live;
+            }
+            catch (Exception ex) { AppLogger.Log($"Pilot operating mode unavailable: {ex.Message}"); }
+            try
+            {
+                // ProductionHardwareService.GetBatteryChargeLimit returns a saved
+                // preference. Query the existing Acer read endpoint for live state.
+                int live = hardware is ProductionHardwareService production
+                    ? production.Wmi.GetBatteryMode()
+                    : hardware.GetBatteryChargeLimit();
+                limit = live switch { 0 => false, 1 => true, _ => null };
+            }
+            catch (Exception ex) { AppLogger.Log($"Pilot charge limit unavailable: {ex.Message}"); }
+            return new(source, mode, limit);
+        }
+
+        private void ObservePilotMode(byte mode, bool preservePreference)
+        {
+            bool unchanged = ActivePowerMode == mode;
+            NotifyConfirmedPowerMode(mode, announce: false);
+            _preserveSavedMode = preservePreference;
+            // Firmware may reset XTU values on resume without changing the Acer mode.
+            if (unchanged) OnPropertyChanged(nameof(ActivePowerMode));
+        }
+
+        internal void MergePilotObservation(PilotState live, bool seedPreferences,
+            (int Ac, int Battery, bool Limit) before)
+        {
+            var source = _sourceDuringRestore ?? live.Source;
+            UpdatePowerSourceState(source);
+            _lastAcState = source == PowerSourceKind.Unknown ? null : source == PowerSourceKind.Ac;
+            ObservePilotMode(live.Mode, preservePreference: !seedPreferences);
+
+            // Seed only the observed source and never override an edit
+            // made while the asynchronous device query was in flight.
+            if (seedPreferences && source == live.Source && ProfileManager.IsSupportedMode(live.Mode) &&
+                ((source == PowerSourceKind.Ac && AcPowerModeIndex == before.Ac) ||
+                 (source == PowerSourceKind.Battery && BatteryPowerModeIndex == before.Battery)))
+                RememberSourceProfile(live.Mode, source);
+
+            if (live.ChargeLimit is bool limited && IsBatteryLimitEnabled == before.Limit &&
+                !ToggleBatteryLimitCommand.IsRunning && !SetBatteryLimitPercentCommand.IsRunning)
+            {
+                IsBatteryLimitEnabled = limited;
+                BatteryLimitPercent = limited ? 80 : 100;
+                _preserveSavedChargeLimit = !seedPreferences;
+            }
+            AppLogger.Log($"Pilot observation: source={source}, mode=0x{live.Mode:X2}, " +
+                $"charge limit={live.ChargeLimit?.ToString() ?? "unknown"}.");
+        }
+
+        private async Task ObservePilotSessionAsync(bool seedPreferences)
+        {
+            if (!await TryEnterModeSwitchGateAsync()) return;
+            _readingPilotState = true;
+            try
+            {
+                var before = (AcPowerModeIndex, BatteryPowerModeIndex, IsBatteryLimitEnabled);
+                var live = await Task.Run(() => ReadPilotState(_hw));
+                if (_disposed) return;
+                await _dispatcher.InvokeAsync(() =>
+                {
+                    if (_disposed) return;
+                    MergePilotObservation(live, seedPreferences, before);
+                    if (seedPreferences) PersistSessionSettings(includeLighting: false);
+                });
+            }
+            catch (Exception ex) { AppLogger.Error($"Pilot discovery failed: {ex.Message}"); }
+            finally
+            {
+                _sourceDuringRestore = null;
+                _readingPilotState = false;
+                ExitModeSwitchGate();
+            }
+        }
+
         public async Task RestoreSessionSettingsAsync(string reason)
         {
             if (_disposed)
                 return;
+
+            if (_pilot && (string.Equals(reason, "startup", StringComparison.OrdinalIgnoreCase) ||
+                           string.Equals(reason, "resume", StringComparison.OrdinalIgnoreCase)))
+            {
+                await ObservePilotSessionAsync(_firstPilotRun && string.Equals(reason, "startup", StringComparison.OrdinalIgnoreCase));
+                return;
+            }
 
             bool gateHeld = false;
             try
@@ -185,9 +289,6 @@ namespace PreySense.Frontend.ViewModels
                     mode = source == PowerSourceKind.Battery
                         ? ProfileManager.BatterySourceProfileModeOrDefault(BatteryPowerModeIndex)
                         : ProfileManager.SourceProfileMode(AcPowerModeIndex);
-                    if (IsBatteryEnergySaverEnabled)
-                        PowerLimitController.SetEnergySaverOnBattery(true);
-
                     if (!string.Equals(reason, "startup", StringComparison.OrdinalIgnoreCase))
                         ApplySavedLighting();
                     (mode, restoreWarning) = ApplyPersistedHardwareSettings(mode);
@@ -206,7 +307,10 @@ namespace PreySense.Frontend.ViewModels
                     // already queued the correct follow-up switch behind this gate.
                     var latestSource = _sourceDuringRestore ?? source;
                     UpdatePowerSourceState(latestSource);
+                    bool sameMode = ActivePowerMode == mode;
                     ActivePowerMode = mode;
+                    if (sameMode && source != PowerSourceKind.Unknown)
+                        OnPropertyChanged(nameof(ActivePowerMode));
                     UpdateModeName(mode);
                     NotifyModeSelectionsChanged();
                     if (latestSource == PowerSourceKind.Unknown) { DiagnosticMessage = restoreWarning; return; }
@@ -244,6 +348,7 @@ namespace PreySense.Frontend.ViewModels
         private (byte Mode, string Warning) ApplyPersistedHardwareSettings(byte mode)
         {
             var failures = new System.Collections.Generic.List<string>();
+            byte requestedMode = mode;
             var restored = RestoreSavedPowerMode(mode, allowGpuClockReplay: false);
             if (!restored.Success) failures.Add("Power profile: " + restored.Status);
             if (_hw.TryGetPowerMode(out byte confirmedMode) && ProfileManager.IsSupportedMode(confirmedMode))
@@ -253,8 +358,33 @@ namespace PreySense.Frontend.ViewModels
             if (ProfileManager.IsSupportedMode(mode))
             {
                 TauSeconds = TauForMode(mode);
-                if (!ApplyCpuSchedulingOrBoostForMode(mode, out string? cpuFailure) && !string.IsNullOrEmpty(cpuFailure))
-                    failures.Add(cpuFailure);
+                if (restored.Success && mode == requestedMode)
+                {
+                    string? error = null;
+                    try
+                    {
+                        if (!ApplyCpuSchedulingOrBoostForMode(mode, out string? cpuFailure))
+                            error = cpuFailure ?? "Windows power settings could not be applied.";
+                        else if (IsBatteryEnergySaverEnabled)
+                            error = ApplyEnergySaverToMode(mode, true);
+                    }
+                    catch (Exception ex) { error = ex.Message; }
+                    _windowsPlanRetryMode = error == null ? null : mode;
+                    if (error != null)
+                    {
+                        string planWarning = PartialModeFailure(mode, error);
+                        SetPowerPlanStatus(planWarning);
+                        failures.Add(planWarning);
+                    }
+                }
+                else
+                {
+                    // Both top modes can share a GUID. The correct plan alone does
+                    // not prove we restored the confirmed mode's CPU settings.
+                    _windowsPlanRetryMode = mode;
+                    if (restored.Success)
+                        failures.Add("The Acer mode changed during restore. Windows power settings were skipped.");
+                }
             }
             RestoreFanMode();
 

@@ -1,5 +1,9 @@
 # KEY-EVENT-SOURCES.md — 狂暴模式键 / Predator 键 的事件通路
 
+## 2027-01-01 复测
+
+PH317-55 的 PSAdminAgent 3.0.3170.0 会在键盘输入的 MakeCode 为 `0x75` 且 Flags 为 `0x03`（E0 松开）时调用官方启动器。此前 Performix 仅消费按下事件，松开时继续传递。用户在旧版上复现两个面板同时响应。修订版同时处理按下和松开，保留 PSSvc 和 PSAdminAgent，实机按键只切换 Performix，系统未记录新的官方包启动。此结果限于该机型和软件版本，不能据此确定其他非按键启动的原因。
+
 > 只读逆向调研，2026-11-13。**未改任何代码、未构建、未启动程序、未写注册表。**
 > 结论基于：本机实测（用户已录的钩子日志 + 本次只读 WMI 类枚举 / PnP 枚举 / 导入表扫描 / 静态反汇编）
 > 对象：`C:\Program Files\Acer\PredatorSense Service\` 官方栈 3.0.3170.0（PSSvc / PSAgent / PSAdminAgent），

@@ -10,6 +10,7 @@
 // <output>\scripts\), and a repository layout is accepted as a second chance so a build run
 // straight out of bin\ still works.
 
+using PreySense.Core.Configuration;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -26,16 +27,11 @@ namespace Predex.WinUI.Services.Update
         private const string ScriptName = "invoke-update.ps1";
 
         /// <summary>Where the script and the app both append their progress.</summary>
-        public static string LogPath
-        {
-            get
-            {
-                string root = Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    "Performix", "logs");
-                return Path.Combine(root, "update.log");
-            }
-        }
+        public static string LogDirectory => Path.Combine(
+            InstallationProfile.Current.PilotDataDirectory ??
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Performix"),
+            "logs");
+        public static string LogPath => Path.Combine(LogDirectory, "update.log");
 
         /// <summary>
         /// Locates invoke-update.ps1: output\scripts, output root, then — only for a build output
@@ -122,6 +118,8 @@ namespace Predex.WinUI.Services.Update
         public static UpdateInstallStart Start(string packagePath, UpdateAsset asset, UpdateStateMachine machine)
         {
             if (machine is null) throw new ArgumentNullException(nameof(machine));
+            if (!UpdatePreferences.IsAvailable)
+                return new UpdateInstallStart(false, "Updates are disabled in this test build.", null, null, LogPath);
 
             if (machine.State != UpdatePageState.ReadyToInstall)
             {

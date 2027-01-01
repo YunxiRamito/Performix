@@ -1,4 +1,5 @@
 using Predex.WinUI.Services;
+using System.ComponentModel;
 
 namespace PreySense.Tests;
 
@@ -13,6 +14,55 @@ namespace PreySense.Tests;
 [TestClass]
 public class ServicesToggleGuardTests
 {
+    [TestMethod]
+    public void CatalogueAlone_DoesNotCountAsInstalledOrActionable()
+    {
+        var scan = new OemServiceScan(Enumerable.Range(1, 14)
+            .Select(i => new OemServiceEntry($"Acer{i}", $"Candidate {i}", OemServiceState.NotInstalled, Managed: true))
+            .ToArray(), complete: true);
+
+        Assert.IsTrue(scan.ConfirmedEmpty);
+        Assert.AreEqual(14, scan.Missing.Count);
+        Assert.AreEqual(0, scan.Visible.Count);
+        Assert.AreEqual(0, scan.InstalledCount);
+        Assert.AreEqual(0, scan.RunningCount);
+        Assert.AreEqual(0, scan.PausePlan.Count);
+    }
+
+    [TestMethod]
+    public void OnlyExplicitScmAbsence_IsClassifiedAsNotInstalled()
+    {
+        Assert.AreEqual(OemServiceState.NotInstalled, OemServiceEntry.ReadFailure(
+            new InvalidOperationException("wrapped", new Win32Exception(1060))));
+        Assert.AreEqual(OemServiceState.Unknown, OemServiceEntry.ReadFailure(
+            new InvalidOperationException("wrapped", new Win32Exception(5))));
+        Assert.AreEqual(OemServiceState.Unknown, OemServiceEntry.ReadFailure(new UnauthorizedAccessException()));
+        Assert.AreEqual(OemServiceState.Unknown, OemServiceEntry.ReadFailure(new InvalidOperationException("1060")));
+        Assert.IsFalse(new OemServiceScan([], complete: false).ConfirmedEmpty);
+    }
+
+    [TestMethod]
+    public void Scan_SeparatesUnknownMissingAndReadOnlyFromTheConfirmedPlan()
+    {
+        var scan = new OemServiceScan([
+            new("Inaccessible", "A", OemServiceState.Unknown, Managed: true),
+            new("Missing", "B", OemServiceState.NotInstalled, Managed: true),
+            new("VendorAgent", "C", OemServiceState.Running),
+            new("Disabled", "D", OemServiceState.Disabled, Managed: true, StartupDisabled: true),
+            new("DelayedStop", "E", OemServiceState.Running, Managed: true, StartupDisabled: true),
+            new("AASSvc", "F", OemServiceState.NotRunning, Managed: true),
+            new("ASMSvc", "G", OemServiceState.Running, Managed: true)
+        ], complete: true);
+
+        Assert.IsFalse(scan.ConfirmedEmpty);
+        Assert.AreEqual(5, scan.InstalledCount);
+        Assert.AreEqual(3, scan.RunningCount);
+        Assert.AreEqual(1, scan.UnknownCount);
+        Assert.AreEqual("Inaccessible", scan.Visible[^1].Name);
+        Assert.AreEqual("Missing", scan.Missing.Single().Name);
+        CollectionAssert.AreEqual(new[] { "AASSvc", "ASMSvc" }, scan.PausePlan.Select(item => item.Name).ToArray());
+    }
+
     [TestMethod]
     public void SwitchingOff_RequiresConfirmation()
     {

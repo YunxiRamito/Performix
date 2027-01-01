@@ -35,6 +35,7 @@ namespace Predex.WinUI.Services.Update
         /// without touching the saved answer (the acceptance scripts must not race it).
         /// </summary>
         public const string NoAutoSwitch = "--update-no-auto";
+        public static bool IsAvailable => !InstallationProfile.Current.IsPilot;
 
         private static bool _runOverride;
         private static bool _hasRunOverride;
@@ -54,6 +55,7 @@ namespace Predex.WinUI.Services.Update
 
         private static bool ReadPersisted()
         {
+            if (!IsAvailable) return false;
             try
             {
                 return ConfigurationService.Instance.GetSnapshot().General.AutoUpdate;
@@ -74,6 +76,7 @@ namespace Predex.WinUI.Services.Update
         /// </summary>
         public static bool SetAutoUpdate(bool enabled)
         {
+            if (!IsAvailable) return false;
             try
             {
                 ConfigurationService.Instance.Update(config => config.General.AutoUpdate = enabled);

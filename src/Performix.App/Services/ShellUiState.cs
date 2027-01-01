@@ -8,6 +8,7 @@
 // Failure is silent on purpose: if the file cannot be read or written the shell simply
 // starts collapsed.
 
+using PreySense.Core.Configuration;
 using System;
 using System.IO;
 using System.Text.Json;
@@ -16,7 +17,7 @@ namespace Predex.WinUI.Services
 {
     internal sealed class ShellUiState
     {
-        private static readonly string DirectoryPath = Path.Combine(
+        internal static readonly string DirectoryPath = InstallationProfile.Current.PilotDataDirectory ?? Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Predex");
 
         private static string FilePath => Path.Combine(DirectoryPath, "shell-ui.json");

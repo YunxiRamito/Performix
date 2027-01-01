@@ -168,6 +168,34 @@
     "Tuning": {
       "type": "object",
       "properties": {
+        "CpuSchedules": {
+          "type": "object",
+          "description": "User CPU scheduling overrides keyed by Performix mode.",
+          "additionalProperties": { "$ref": "#/definitions/CpuSchedule" }
+        },
+        "CpuScheduleBaselines": {
+          "type": "object",
+          "description": "Original AC and battery schedules keyed by Windows power plan GUID. Reset restores each snapshot only to that plan.",
+          "additionalProperties": { "$ref": "#/definitions/CpuSchedule" }
+        },
+        "IntelCpuPresets": {
+          "type": "object",
+          "description": "Values only. Applying CPU settings requires explicit confirmation in the current session.",
+          "additionalProperties": false,
+          "patternProperties": {
+            "^(Performance|Turbo)$": {
+              "type": "object",
+              "properties": {
+                "Pl1Watts": { "type": "integer", "minimum": 15, "maximum": 115 },
+                "Pl2Watts": { "type": "integer", "minimum": 15, "maximum": 115 },
+                "Ratio": { "type": "integer", "minimum": 25, "maximum": 46 },
+                "CoreMv": { "type": "number", "minimum": -79.1015625, "maximum": 0, "multipleOf": 0.9765625 },
+                "CacheMv": { "type": "number", "minimum": -79.1015625, "maximum": 0, "multipleOf": 0.9765625 },
+                "GpuMv": { "type": "number", "minimum": -79.1015625, "maximum": 0, "multipleOf": 0.9765625 }
+              }
+            }
+          }
+        },
         "Quiet": {
           "$ref": "#/definitions/ModeTuning",
           "title": "Quiet"
@@ -513,6 +541,26 @@
     }
   },
   "definitions": {
+    "CpuSchedule": {
+      "type": "object",
+      "properties": {
+        "ApplyAc": { "type": "boolean", "default": true },
+        "ApplyDc": { "type": "boolean", "default": true },
+        "Ac": { "$ref": "#/definitions/CpuScheduleValues" },
+        "Dc": { "$ref": "#/definitions/CpuScheduleValues" }
+      }
+    },
+    "CpuScheduleValues": {
+      "type": "object",
+      "properties": {
+        "MaxProcessorState": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "BoostMode": { "type": "integer", "minimum": 0, "maximum": 6 },
+        "Epp": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "CoreParkingMin": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "CoreParkingMax": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "MaxFrequencyMhz": { "type": "integer", "minimum": 0, "maximum": 8000 }
+      }
+    },
     "ModeTuning": {
       "type": "object",
       "properties": {

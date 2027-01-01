@@ -1,282 +1,188 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!--
-  Update — settings sub-page (settings IA v2). Split out of the old "Updates and About" page: the
-  update surface and the About facts are now two settings sections, so each one can be reached
-  directly from the directory.
-
-  It renders the real state machine from Services\Update\UpdateSession:
-
-    Not checked · Checking · Up to date · Update available · Needs manual install ·
-    Downloading · Verifying · Ready to install · Update failed · No release yet
-
-  It shows the running version, the channel, the source that actually answered, the new-version
-  line (version + package size), the publish time, the release notes (scrollable, 240 DIP cap),
-  the download progress (percent + bar + bytes + speed + remaining) and, on failure, one
-  localized sentence naming the button the user should press. The technical detail (the SHA-256
-  pair) is shortened into a tooltip and written in full to the log, never pasted into the card.
-
-  NO FAKE PROGRESS: when the transfer does not declare Content-Length the bar goes
-  indeterminate, the percent label hides and only the received byte count is shown; there is no
-  percentage computed from the manifest size and no invented "up to date"
-  (Services\Update\UpdateStateMachine.cs pins those invariants).
-
-  THEMING: every brush on this page is a {ThemeResource} (PageTextPrimaryBrush /
-  PageTextSecondaryBrush / DangerTextBrush / ProgressTrackBrush live in the theme dictionaries in
-  Styles\Resources.xaml). The accent button and the progress fill use the
-  AccentFillColorDefaultBrush / TextOnAccentFillColorPrimaryBrush family that AppearanceService
-  re-derives from the active accent. There is no StaticResource brush left on this page.
-
-  Facts come from the update session, never from a hard-coded string. Text goes through Loc.T().
--->
 <Page
     x:Class="Predex.WinUI.Pages.UpdatePage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
-    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     xmlns:local="using:Predex.WinUI"
-    mc:Ignorable="d"
     Background="Transparent"
     IsTabStop="True" UseSystemFocusVisuals="False"
     AutomationProperties.AutomationId="PageUpdate"
     AutomationProperties.Name="{x:Bind local:Loc.T('Update')}">
 
   <Page.Resources>
-    <!-- Muted variant for a state instead of a fact ("Not checked"). -->
-    <Style x:Key="MetaStateStyle" TargetType="TextBlock" BasedOn="{StaticResource MetaValueStyle}">
-      <Setter Property="FontSize" Value="{StaticResource FontSizeCaption}"/>
-      <Setter Property="Foreground" Value="{ThemeResource PageTextSecondaryBrush}"/>
-      <Setter Property="HorizontalAlignment" Value="Right"/>
-      <Setter Property="TextAlignment" Value="Right"/>
+    <Style x:Key="UpdateLabel" TargetType="TextBlock">
+      <Setter Property="FontSize" Value="14"/>
+      <Setter Property="Foreground" Value="{ThemeResource PageTextPrimaryBrush}"/>
+      <Setter Property="TextWrapping" Value="Wrap"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
     </Style>
-
-    <!-- Failed state: the status word itself has to read as a fault, not as another fact
-         (P1 status semantics). "No release yet" stays on MetaStateStyle: a young project
-         without a release is normal, and ADR-0003 D5 keeps the red colour for real faults. -->
+    <Style x:Key="UpdateSection" TargetType="TextBlock" BasedOn="{StaticResource UpdateLabel}">
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Margin" Value="2,0,0,0"/>
+    </Style>
+    <Style x:Key="UpdateDescription" TargetType="TextBlock" BasedOn="{StaticResource SettingHintStyle}">
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+    <Style x:Key="MetaStateStyle" TargetType="TextBlock" BasedOn="{StaticResource UpdateLabel}"/>
     <Style x:Key="MetaStateDangerStyle" TargetType="TextBlock" BasedOn="{StaticResource MetaStateStyle}">
       <Setter Property="Foreground" Value="{ThemeResource DangerTextBrush}"/>
       <Setter Property="FontWeight" Value="SemiBold"/>
     </Style>
-
-    <!-- Failure body: one localized sentence + the button to press. Selectable because the
-         user may want to copy the sentence into a bug report. -->
-    <Style x:Key="FailureDangerStyle" TargetType="TextBlock" BasedOn="{StaticResource BodyTextStyle}">
-      <Setter Property="Foreground" Value="{ThemeResource DangerTextBrush}"/>
+    <Style x:Key="FailureMutedStyle" TargetType="TextBlock" BasedOn="{StaticResource UpdateDescription}">
       <Setter Property="IsTextSelectionEnabled" Value="True"/>
     </Style>
-
-    <Style x:Key="FailureMutedStyle" TargetType="TextBlock" BasedOn="{StaticResource BodyTextStyle}">
-      <Setter Property="Foreground" Value="{ThemeResource PageTextSecondaryBrush}"/>
-      <Setter Property="IsTextSelectionEnabled" Value="True"/>
+    <Style x:Key="FailureDangerStyle" TargetType="TextBlock" BasedOn="{StaticResource FailureMutedStyle}">
+      <Setter Property="Foreground" Value="{ThemeResource DangerTextBrush}"/>
     </Style>
   </Page.Resources>
 
-  <ScrollViewer Padding="12,12,12,12"
-                HorizontalScrollBarVisibility="Disabled"
-                VerticalScrollBarVisibility="Auto">
-    <StackPanel Spacing="8" MaxWidth="640" HorizontalAlignment="Stretch">
+  <ScrollViewer x:Name="PageScroller" Padding="12" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+    <StackPanel Spacing="14">
+      <StackPanel.ChildrenTransitions>
+        <RepositionThemeTransition IsStaggeringEnabled="False"/>
+      </StackPanel.ChildrenTransitions>
 
-      <!-- ═══════════════════════════════════════════════════════════════════
-           UPDATE (real state machine: check → download → verify → install)
-           ═══════════════════════════════════════════════════════════════════ -->
-      <Border Style="{StaticResource CardStyle}">
-        <StackPanel Spacing="0">
+      <StackPanel Spacing="6">
+        <TextBlock Text="{x:Bind local:Loc.T('Current version')}" Style="{StaticResource UpdateSection}"/>
+        <Border Style="{StaticResource CardStyle}">
+          <StackPanel Spacing="10">
+            <StackPanel.ChildrenTransitions>
+              <RepositionThemeTransition IsStaggeringEnabled="False"/>
+            </StackPanel.ChildrenTransitions>
+            <Grid ColumnSpacing="8">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+              </Grid.ColumnDefinitions>
+              <TextBlock Text="Performix" Style="{StaticResource UpdateLabel}" FontWeight="SemiBold" FontSize="18"/>
+              <TextBlock x:Name="TxtUpdateVersion" Grid.Column="1" Style="{StaticResource UpdateLabel}"
+                         FontSize="16" IsTextSelectionEnabled="True" Typography.NumeralAlignment="Tabular"
+                         AutomationProperties.AutomationId="TxtUpdateVersion"/>
+              <Border Grid.Column="2" Padding="8,3" MaxWidth="120" VerticalAlignment="Center"
+                      Background="{ThemeResource ControlFillColorDefaultBrush}"
+                      BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
+                      CornerRadius="{ThemeResource AppControlCornerRadius}">
+                <TextBlock x:Name="TxtUpdateChannel" Style="{StaticResource UpdateDescription}"
+                           TextAlignment="Center" AutomationProperties.AutomationId="TxtUpdateChannel"/>
+              </Border>
+            </Grid>
 
-          <Grid ColumnSpacing="8">
-            <Grid.ColumnDefinitions>
-              <ColumnDefinition Width="*"/>
-              <ColumnDefinition Width="Auto"/>
-            </Grid.ColumnDefinitions>
-            <TextBlock Grid.Column="0" Text="{x:Bind local:Loc.T('Update')}"
-                       Style="{StaticResource SectionTitleStyle}"/>
-            <TextBlock Grid.Column="1" x:Name="TxtUpdateState"
-                       Style="{StaticResource MetaStateStyle}"
-                       AutomationProperties.AutomationId="TxtUpdateState"
-                       AutomationProperties.LiveSetting="Polite"/>
-          </Grid>
-
-          <!-- What the check found: "新版本 v0.1.0-alpha.2 · 34.5 MB". The size comes from the
-               manifest asset, so the user knows what the download costs before pressing it. -->
-          <TextBlock x:Name="TxtUpdateTarget"
-                     Margin="0,4,0,4"
-                     Style="{StaticResource BodyTextStyle}"
-                     Visibility="Collapsed"
-                     AutomationProperties.AutomationId="TxtUpdateTarget"/>
-
-          <!-- AUTOMATIC UPDATES (on by default). One row: label + switch. The sentence below is
-               the only prose on the page, and it earns its place: turning this on means the app
-               restarts itself, which the user has to be told before they find out the hard way.
-               The switch persists to preysense.json (General.AutoUpdate) — see
-               Services\Update\UpdatePreferences.cs for why that file and not appearance.json. -->
-          <Grid Style="{StaticResource SettingRowStyle}">
-            <Grid.ColumnDefinitions>
-              <ColumnDefinition Width="*"/>
-              <ColumnDefinition Width="Auto"/>
-            </Grid.ColumnDefinitions>
-            <TextBlock Grid.Column="0" Text="{x:Bind local:Loc.T('Automatic updates')}"
-                       Style="{StaticResource SettingLabelStyle}"/>
-            <ToggleSwitch Grid.Column="1" x:Name="ChkAutoUpdate"
-                          Style="{StaticResource SettingSwitchStyle}"
-                          OnContent="{x:Bind local:Loc.T('On')}"
-                          OffContent="{x:Bind local:Loc.T('Off')}"
-                          Toggled="AutoUpdate_Toggled"
-                          AutomationProperties.AutomationId="ChkAutoUpdate"
-                          AutomationProperties.Name="{x:Bind local:Loc.T('Automatic updates')}"/>
-          </Grid>
-          <TextBlock x:Name="TxtAutoUpdateHint"
-                     Text="{x:Bind local:Loc.T('Checks for a new version after startup, downloads it and installs it while you are not busy. Off means Performix never goes online for updates.')}"
-                     Style="{StaticResource SettingHintStyle}"
-                     Margin="0,0,0,6"
-                     AutomationProperties.AutomationId="TxtAutoUpdateHint"/>
-
-          <Grid Style="{StaticResource SettingRowStyle}">
-            <Grid.ColumnDefinitions>
-              <ColumnDefinition Width="*"/>
-              <ColumnDefinition Width="Auto"/>
-            </Grid.ColumnDefinitions>
-            <TextBlock Grid.Column="0" Text="{x:Bind local:Loc.T('Current version')}"
-                       Style="{StaticResource SettingLabelStyle}"/>
-            <TextBlock Grid.Column="1" x:Name="TxtUpdateVersion"
-                       Style="{StaticResource MetaValueStyle}"
-                       HorizontalAlignment="Right" TextAlignment="Right"
-                       AutomationProperties.AutomationId="TxtUpdateVersion"/>
-          </Grid>
-
-          <Grid Style="{StaticResource SettingRowStyle}">
-            <Grid.ColumnDefinitions>
-              <ColumnDefinition Width="*"/>
-              <ColumnDefinition Width="Auto"/>
-            </Grid.ColumnDefinitions>
-            <TextBlock Grid.Column="0" Text="{x:Bind local:Loc.T('Channel')}"
-                       Style="{StaticResource SettingLabelStyle}"/>
-            <TextBlock Grid.Column="1" x:Name="TxtUpdateChannel"
-                       Style="{StaticResource MetaValueStyle}"
-                       HorizontalAlignment="Right" TextAlignment="Right"
-                       AutomationProperties.AutomationId="TxtUpdateChannel"/>
-          </Grid>
-
-          <Grid Style="{StaticResource SettingRowStyle}">
-            <Grid.ColumnDefinitions>
-              <ColumnDefinition Width="*"/>
-              <ColumnDefinition Width="Auto"/>
-            </Grid.ColumnDefinitions>
-            <TextBlock Grid.Column="0" Text="{x:Bind local:Loc.T('Update source')}"
-                       Style="{StaticResource SettingLabelStyle}"/>
-            <TextBlock Grid.Column="1" x:Name="TxtUpdateSource"
-                       Style="{StaticResource MetaValueStyle}"
-                       HorizontalAlignment="Right" TextAlignment="Right"
-                       AutomationProperties.AutomationId="TxtUpdateSource"/>
-          </Grid>
-
-          <Grid Style="{StaticResource SettingRowStyle}">
-            <Grid.ColumnDefinitions>
-              <ColumnDefinition Width="*"/>
-              <ColumnDefinition Width="Auto"/>
-            </Grid.ColumnDefinitions>
-            <TextBlock Grid.Column="0" Text="{x:Bind local:Loc.T('New version publish time')}"
-                       Style="{StaticResource SettingLabelStyle}"/>
-            <TextBlock Grid.Column="1" x:Name="TxtUpdatePublished"
-                       Style="{StaticResource MetaValueStyle}"
-                       HorizontalAlignment="Right" TextAlignment="Right"
-                       AutomationProperties.AutomationId="TxtUpdatePublished"/>
-          </Grid>
-
-          <!-- Release notes: 240 DIP cap, scrolls when the feed sends a long changelog. -->
-          <TextBlock x:Name="TxtUpdateNotesHeader"
-                     Text="{x:Bind local:Loc.T('Update notes')}"
-                     Style="{StaticResource SettingHintStyle}"
-                     Margin="0,8,0,4"
-                     Visibility="Collapsed"
-                     AutomationProperties.AutomationId="TxtUpdateNotesHeader"/>
-          <ScrollViewer x:Name="NotesScroll"
-                        MaxHeight="240"
-                        VerticalScrollBarVisibility="Auto"
-                        HorizontalScrollBarVisibility="Disabled"
-                        Visibility="Collapsed"
-                        AutomationProperties.AutomationId="NotesScroll">
-            <TextBlock x:Name="TxtUpdateNotes"
-                       Style="{StaticResource BodyTextStyle}"
-                       IsTextSelectionEnabled="True"
-                       AutomationProperties.AutomationId="TxtUpdateNotes"/>
-          </ScrollViewer>
-
-          <!-- Download progress. 6 DIP bar, fill = accent, track = ProgressTrackBrush (one
-               clear step lighter than the fill); the percent label is the non-colour channel,
-               and it hides whenever the transfer did not declare a length. -->
-          <StackPanel x:Name="PnlUpdateProgress" Spacing="4" Margin="0,8,0,0" Visibility="Collapsed"
-                      AutomationProperties.AutomationId="PnlUpdateProgress">
-            <ProgressBar x:Name="PrgUpdate" Height="6" Minimum="0" Maximum="100" Value="0"
-                         CornerRadius="{ThemeResource AppControlCornerRadius}"
-                         Foreground="{ThemeResource AccentFillColorDefaultBrush}"
-                         Background="{ThemeResource ProgressTrackBrush}"
-                         AutomationProperties.AutomationId="PrgUpdate"
-                         AutomationProperties.Name="{x:Bind local:Loc.T('Download progress')}"/>
             <Grid ColumnSpacing="8">
               <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="*"/>
               </Grid.ColumnDefinitions>
-              <TextBlock Grid.Column="0" x:Name="TxtUpdatePercent"
-                         Style="{StaticResource CardValueTextStyle}"
-                         Visibility="Collapsed"
-                         AutomationProperties.AutomationId="TxtUpdatePercent"/>
-              <TextBlock Grid.Column="1" x:Name="TxtUpdateProgress" TextWrapping="Wrap"
-                         Style="{StaticResource StatusTextStyle}"
-                         AutomationProperties.AutomationId="TxtUpdateProgress"
-                         AutomationProperties.LiveSetting="Polite"/>
+              <FontIcon x:Name="UpdateStateIcon" Glyph="&#xE946;" FontSize="16"
+                        Foreground="{ThemeResource PageTextSecondaryBrush}" VerticalAlignment="Center"
+                        AutomationProperties.AccessibilityView="Raw"/>
+              <ProgressRing x:Name="CheckingRing" Width="16" Height="16" IsActive="False" Visibility="Collapsed"
+                            AutomationProperties.AccessibilityView="Raw"/>
+              <TextBlock Grid.Column="1" x:Name="TxtUpdateState" Style="{StaticResource MetaStateStyle}"
+                         AutomationProperties.AutomationId="TxtUpdateState" AutomationProperties.LiveSetting="Polite"/>
             </Grid>
-          </StackPanel>
+            <TextBlock x:Name="TxtUpdateTarget" Style="{StaticResource UpdateLabel}" FontWeight="SemiBold"
+                       Visibility="Collapsed" AutomationProperties.AutomationId="TxtUpdateTarget"/>
 
-          <!-- Failure reason. Muted for "no release yet" (a normal state of a young project),
-               danger colour only for a real fault (ADR-0003 D5). One sentence says what
-               happened and which button to press; the technical detail is the tooltip / log. -->
-          <TextBlock x:Name="TxtUpdateFailure"
-                     Style="{StaticResource FailureDangerStyle}"
-                     Margin="0,8,0,0"
-                     Visibility="Collapsed"
-                     AutomationProperties.AutomationId="TxtUpdateFailure"
-                     AutomationProperties.LiveSetting="Polite"/>
+            <!-- A source and a publish date are useful only after a feed has supplied them. -->
+            <Grid x:Name="UpdateSourceRow" ColumnSpacing="12" Visibility="Collapsed">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="2*"/>
+                <ColumnDefinition Width="3*"/>
+              </Grid.ColumnDefinitions>
+              <TextBlock Text="{x:Bind local:Loc.T('Update source')}" Style="{StaticResource UpdateDescription}"/>
+              <TextBlock x:Name="TxtUpdateSource" Grid.Column="1" Style="{StaticResource UpdateDescription}"
+                         TextAlignment="Right" AutomationProperties.AutomationId="TxtUpdateSource"/>
+            </Grid>
+            <Grid x:Name="UpdatePublishedRow" ColumnSpacing="12" Visibility="Collapsed">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="2*"/>
+                <ColumnDefinition Width="3*"/>
+              </Grid.ColumnDefinitions>
+              <TextBlock Text="{x:Bind local:Loc.T('Published')}" Style="{StaticResource UpdateDescription}"/>
+              <TextBlock x:Name="TxtUpdatePublished" Grid.Column="1" Style="{StaticResource UpdateDescription}"
+                         TextAlignment="Right" AutomationProperties.AutomationId="TxtUpdatePublished"/>
+            </Grid>
 
-          <!-- minVersion gate: a newer release exists but this build is too old for an in-place
-               update. Muted, not danger: nothing failed, the publisher simply requires a full
-               manual install. The primary button stays visible but inert (UpdateStateMachine
-               .CanDownload is false in this state), so this line is the only explanation the
-               user gets — hence the concrete version number inside the sentence. -->
-          <TextBlock x:Name="TxtUpdateBlockReason"
-                     Style="{StaticResource FailureMutedStyle}"
-                     Margin="0,8,0,0"
-                     Visibility="Collapsed"
-                     AutomationProperties.AutomationId="TxtUpdateBlockReason"
-                     AutomationProperties.LiveSetting="Polite"/>
+            <!-- An unknown transfer length uses the indeterminate bar and a byte count. -->
+            <StackPanel x:Name="PnlUpdateProgress" Spacing="4" Visibility="Collapsed"
+                        AutomationProperties.AutomationId="PnlUpdateProgress">
+              <ProgressBar x:Name="PrgUpdate" Height="6" Minimum="0" Maximum="100" Value="0"
+                           CornerRadius="{ThemeResource AppControlCornerRadius}"
+                           Foreground="{ThemeResource AccentFillColorDefaultBrush}"
+                           Background="{ThemeResource ProgressTrackBrush}"
+                           AutomationProperties.AutomationId="PrgUpdate"
+                           AutomationProperties.Name="{x:Bind local:Loc.T('Download progress')}"/>
+              <Grid ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="Auto"/>
+                  <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="TxtUpdatePercent" Style="{StaticResource UpdateLabel}" FontWeight="SemiBold"
+                           Visibility="Collapsed" AutomationProperties.AutomationId="TxtUpdatePercent"/>
+                <TextBlock x:Name="TxtUpdateProgress" Grid.Column="1" Style="{StaticResource UpdateDescription}"
+                           AutomationProperties.AutomationId="TxtUpdateProgress" AutomationProperties.LiveSetting="Polite"/>
+              </Grid>
+            </StackPanel>
+            <TextBlock x:Name="TxtUpdateFailure" Style="{StaticResource FailureDangerStyle}" Visibility="Collapsed"
+                       AutomationProperties.AutomationId="TxtUpdateFailure" AutomationProperties.LiveSetting="Polite"/>
+            <TextBlock x:Name="TxtUpdateBlockReason" Style="{StaticResource FailureMutedStyle}" Visibility="Collapsed"
+                       AutomationProperties.AutomationId="TxtUpdateBlockReason" AutomationProperties.LiveSetting="Polite"/>
 
-          <StackPanel Spacing="8" Margin="0,12,0,0">
-            <Button x:Name="BtnUpdatePrimary"
-                    Style="{StaticResource PrimaryButtonStyle}"
-                    Click="UpdatePrimary_Click"
-                    AutomationProperties.AutomationId="BtnUpdatePrimary"/>
-            <Button x:Name="BtnUpdateSecondary"
-                    Style="{StaticResource OutlinedButtonStyle}"
-                    Visibility="Collapsed"
-                    Click="UpdateSecondary_Click"
-                    AutomationProperties.AutomationId="BtnUpdateSecondary"/>
-            <!-- Failure-only text button: the folder holds update-check.log and the full
-                 SHA-256 pair the card no longer prints. -->
-            <Button x:Name="BtnUpdateLogs"
-                    Background="Transparent" BorderThickness="0" Padding="0,4"
-                    MinHeight="28" HorizontalAlignment="Left"
-                    Visibility="Collapsed"
-                    Click="OpenUpdateLogs_Click"
-                    AutomationProperties.AutomationId="BtnUpdateLogs"
-                    AutomationProperties.Name="{x:Bind local:Loc.T('Open logs folder')}">
-              <TextBlock Text="{x:Bind local:Loc.T('Open logs folder')}"
-                         FontSize="{StaticResource FontSizeCaption}"
-                         Foreground="{ThemeResource PageTextPrimaryBrush}"
-                         TextWrapping="Wrap"
-                         TextDecorations="Underline"/>
+            <Button x:Name="BtnUpdatePrimary" Style="{StaticResource AccentButtonStyle}"
+                    MinHeight="34" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                    Click="UpdatePrimary_Click" AutomationProperties.AutomationId="BtnUpdatePrimary">
+              <TextBlock x:Name="UpdatePrimaryLabel" TextWrapping="Wrap" TextAlignment="Center"/>
             </Button>
+            <Button x:Name="BtnUpdateSecondary" Visibility="Collapsed"
+                    MinHeight="34" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                    Click="UpdateSecondary_Click" AutomationProperties.AutomationId="BtnUpdateSecondary">
+              <TextBlock x:Name="UpdateSecondaryLabel" TextWrapping="Wrap" TextAlignment="Center"/>
+            </Button>
+            <HyperlinkButton x:Name="BtnUpdateLogs" Padding="0,4" HorizontalAlignment="Left" Visibility="Collapsed"
+                             Click="OpenUpdateLogs_Click" AutomationProperties.AutomationId="BtnUpdateLogs"
+                             AutomationProperties.Name="{x:Bind local:Loc.T('Open logs folder')}">
+              <TextBlock Text="{x:Bind local:Loc.T('Open logs folder')}" FontSize="12" TextWrapping="Wrap"/>
+            </HyperlinkButton>
+
+            <!-- Keep the action above release notes so long notes never push it off screen. -->
+            <TextBlock x:Name="TxtUpdateNotesHeader" Text="{x:Bind local:Loc.T('Update notes')}"
+                       Style="{StaticResource UpdateLabel}" FontWeight="SemiBold" Visibility="Collapsed"
+                       AutomationProperties.AutomationId="TxtUpdateNotesHeader"/>
+            <ScrollViewer x:Name="NotesScroll" MaxHeight="240" VerticalScrollBarVisibility="Auto"
+                          HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed"
+                          AutomationProperties.AutomationId="NotesScroll">
+              <TextBlock x:Name="TxtUpdateNotes" Style="{StaticResource UpdateDescription}" IsTextSelectionEnabled="True"
+                         AutomationProperties.AutomationId="TxtUpdateNotes"/>
+            </ScrollViewer>
           </StackPanel>
-        </StackPanel>
-      </Border>
+        </Border>
+      </StackPanel>
+
+      <StackPanel Spacing="6">
+        <TextBlock Text="{x:Bind local:Loc.T('Update preferences')}" Style="{StaticResource UpdateSection}"/>
+        <Border Style="{StaticResource CardStyle}">
+          <StackPanel Spacing="6">
+            <Grid ColumnSpacing="12">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+              </Grid.ColumnDefinitions>
+              <TextBlock Text="{x:Bind local:Loc.T('Automatic updates')}" Style="{StaticResource UpdateLabel}"/>
+              <ToggleSwitch Grid.Column="1" x:Name="ChkAutoUpdate" Style="{StaticResource SettingSwitchStyle}"
+                            OnContent="{x:Bind local:Loc.T('On')}" OffContent="{x:Bind local:Loc.T('Off')}"
+                            Toggled="AutoUpdate_Toggled" AutomationProperties.AutomationId="ChkAutoUpdate"
+                            AutomationProperties.Name="{x:Bind local:Loc.T('Automatic updates')}"/>
+            </Grid>
+            <TextBlock x:Name="TxtAutoUpdateHint" Style="{StaticResource UpdateDescription}"
+                       AutomationProperties.AutomationId="TxtAutoUpdateHint"/>
+            <TextBlock x:Name="AutoUpdateSaveError" Style="{StaticResource FailureDangerStyle}" Visibility="Collapsed"
+                       Text="{x:Bind local:Loc.T('Could not save the automatic update setting. The previous choice is still in effect.')}"
+                       AutomationProperties.AutomationId="AutoUpdateSaveError" AutomationProperties.LiveSetting="Polite"/>
+          </StackPanel>
+        </Border>
+      </StackPanel>
     </StackPanel>
   </ScrollViewer>
 </Page>

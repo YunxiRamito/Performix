@@ -1,6 +1,7 @@
 using Microsoft.UI.Xaml;
 using Predex.WinUI.Services;
 using Predex.WinUI.Services.Update;
+using PreySense.Core.Configuration;
 using PreySense.Frontend.Services;
 using System;
 using System.Linq;
@@ -187,11 +188,12 @@ namespace Predex.WinUI
             }
 
             LocalizationService.Initialize();
-            _ = Task.Run(PreySense.Overlay.WinRing0Cleanup.RemoveInstalledDriver);
-
-            // First run defaults to "Run on Startup" on (tray only, --minimized); a saved
-            // answer always wins. Best effort — a failure never blocks startup.
-            _ = Task.Run(PreySense.Frontend.Services.StartupTaskService.ResolveStartupPreference);
+            if (!InstallationProfile.Current.IsPilot)
+            {
+                _ = Task.Run(PreySense.Overlay.WinRing0Cleanup.RemoveInstalledDriver);
+                // First run defaults to "Run on Startup" on (tray only, --minimized).
+                _ = Task.Run(StartupTaskService.ResolveStartupPreference);
+            }
 
             string[] commandLine = Environment.GetCommandLineArgs();
 
@@ -199,13 +201,16 @@ namespace Predex.WinUI
             // Created before the shell so the Updates page can render the machine immediately.
             // A test feed (--update-feed) implies "do not install": verification runs against
             // fake packages and must never touch the real installation.
-            UpdateOptions updateOptions = UpdateCli.OptionsFromCommandLine(commandLine);
-            bool suppressInstall = UpdateCli.IsInstallSuppressed(commandLine) ||
-                                   !string.IsNullOrWhiteSpace(updateOptions.FeedOverride);
-            UpdateSession.Initialize(updateOptions, suppressInstall);
-
-            // Verification opt-out (--update-no-auto): read before anything can start the loop.
-            UpdatePreferences.ApplyCommandLine(commandLine);
+            // A pilot never initializes the transfer session, even with a saved
+            // opt-in or command-line automation. The page can still show its version.
+            if (UpdatePreferences.IsAvailable)
+            {
+                UpdateOptions updateOptions = UpdateCli.OptionsFromCommandLine(commandLine);
+                bool suppressInstall = UpdateCli.IsInstallSuppressed(commandLine) ||
+                                       !string.IsNullOrWhiteSpace(updateOptions.FeedOverride);
+                UpdateSession.Initialize(updateOptions, suppressInstall);
+                UpdatePreferences.ApplyCommandLine(commandLine);
+            }
 
             NoAutoHide = commandLine.Any(a => a.Equals("--no-autohide", StringComparison.OrdinalIgnoreCase));
             if (commandLine.Any(a => a.Equals("--trace", StringComparison.OrdinalIgnoreCase)))
@@ -239,7 +244,7 @@ namespace Predex.WinUI
             // ── "已更新到 x.y.z" notice ───────────────────────────────────────────
             // invoke-update.ps1 restarted us with --updated-from <old version>; that is the only
             // signal that this is the first run of a freshly swapped build.
-            NotifyUpdatedLaunch(commandLine);
+            if (UpdatePreferences.IsAvailable) NotifyUpdatedLaunch(commandLine);
 
             // ── Acer ACPI-WMI hotkeys (Turbo / extreme mode key & keyboard backlight) ──
             // Started after the shell exists: the action must go through the shell's ViewModel.
@@ -275,20 +280,19 @@ namespace Predex.WinUI
                 _shell.RunUiDemo(demo);
             }
 
-            StartUpdateAutoRun(UpdateCli.AutoMode(commandLine));
-
-            // ── Automatic updates (on by default; the Update page has the switch) ────
-            // The status card is attached before the loop so the very first "checking" state has
-            // somewhere to go. A click on the card opens the Update page: that is the detail view
-            // (the card itself is the quiet status surface, never a modal dialog).
-            UpdateStatusPresenter.Attach(_shell.DispatcherQueue, () =>
+            if (UpdatePreferences.IsAvailable)
             {
-                Shell.ShellWindow? shell = CurrentShell;
-                if (shell is null) return;
-                shell.NavigateTo("Update");
-                shell.ShowAndActivate();
-            });
-            UpdateAutoRunner.Start(commandLine);
+                StartUpdateAutoRun(UpdateCli.AutoMode(commandLine));
+                // Attach the status card before the first automatic check.
+                UpdateStatusPresenter.Attach(_shell.DispatcherQueue, () =>
+                {
+                    Shell.ShellWindow? shell = CurrentShell;
+                    if (shell is null) return;
+                    shell.NavigateTo("Update");
+                    shell.ShowAndActivate();
+                });
+                UpdateAutoRunner.Start(commandLine);
+            }
             Diagnostics.CrashDoctor.MarkStage("running");
         }
 

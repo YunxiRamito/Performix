@@ -808,8 +808,9 @@
 
   <!-- X4: one switch-state vocabulary for the whole app: 开 / 关, 12 px Secondary.
        The text sits right of the switch (ToggleSwitch renders OnContent there). -->
-  <Style x:Key="SettingSwitchStyle" TargetType="ToggleSwitch">
-    <Setter Property="MinWidth" Value="0"/>
+  <Style x:Key="SettingSwitchStyle" TargetType="ToggleSwitch" BasedOn="{StaticResource DefaultToggleSwitchStyle}">
+    <!-- Reserve the native switch and caption, allowing longer translations to grow. -->
+    <Setter Property="MinWidth" Value="72"/>
     <Setter Property="FontSize" Value="{StaticResource FontSizeBody}"/>
     <Setter Property="Foreground" Value="{ThemeResource PageTextSecondaryBrush}"/>
     <Setter Property="HorizontalAlignment" Value="Right"/>

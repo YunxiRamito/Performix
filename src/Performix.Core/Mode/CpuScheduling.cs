@@ -12,7 +12,7 @@ public sealed record CpuPowerSetting(string Key, Guid Guid, string Name, int Min
 /// <summary>
 /// Driverless CPU scheduling via the Windows power scheme (SUB_PROCESSOR), ported from
 /// reverse/intel-oc/IntelOcProbe.ps1. Values are GUIDs/indices from that probe; nothing here
-/// touches the scheme itself — only AC/DC value indices of the currently active scheme.
+/// changes a scheme's identity. Only the selected scheme's AC/DC settings are edited.
 /// </summary>
 public static class CpuScheduling
 {
@@ -83,6 +83,10 @@ public static class CpuScheduling
     {
         public CpuScheduleValues Ac { get; set; } = CpuScheduleValues.Default(100, 1, 0);
         public CpuScheduleValues Dc { get; set; } = CpuScheduleValues.Default(100, 1, 0);
+        // Older profiles always owned both sides. A new one-sided edit only owns
+        // the selected source, even after a restart or a later mode switch.
+        public bool ApplyAc { get; set; } = true;
+        public bool ApplyDc { get; set; } = true;
 
         public static CpuScheduleConfig DefaultForMode(byte mode) => mode switch
         {
@@ -132,10 +136,19 @@ public static class CpuScheduling
             return TryApply(config, new WindowsScheme(), out status, applyAc, applyDc);
     }
 
+    // The mode switch and editor can be separated by an await. Pin both writes and
+    // readback to the verified plan, including native-to-powercfg fallback.
+    public static bool TryApplyToScheme(Guid scheme, CpuScheduleConfig config, bool applyAc, bool applyDc,
+        out string status)
+    {
+        lock (ApplyGate)
+            return TryApply(config, new WindowsScheme(), out status, applyAc, applyDc, scheme);
+    }
+
     private readonly record struct Change(bool Ac, CpuPowerSetting Setting, uint Before, uint After);
 
     internal static bool TryApply(CpuScheduleConfig config, IPowerScheme power, out string status,
-        bool applyAc = true, bool applyDc = true)
+        bool applyAc = true, bool applyDc = true, Guid? expectedScheme = null)
     {
         if (config is null || (!applyAc && !applyDc))
         {
@@ -154,10 +167,17 @@ public static class CpuScheduling
             // Probe both sides before touching either. An absent PROCFREQMAX can
             // only satisfy an uncapped request. Access denied is never absence.
             if (power.Active() is not Guid active) return false;
+            if (expectedScheme.HasValue && expectedScheme != active)
+            {
+                status = "The active power scheme changed before CPU scheduling.";
+                return false;
+            }
             scheme = active;
             if (!TryReadSide(power, scheme, true, out var oldAc, out bool acFrequency) ||
                 !TryReadSide(power, scheme, false, out var oldDc, out bool dcFrequency))
                 return false;
+            if ((applyAc && !ValidMaximum(power, scheme, true, ac, out status)) ||
+                (applyDc && !ValidMaximum(power, scheme, false, dc, out status))) return false;
             if ((applyAc && !acFrequency && ac.MaxFrequencyMhz != 0) ||
                 (applyDc && !dcFrequency && dc.MaxFrequencyMhz != 0))
             {
@@ -177,8 +197,7 @@ public static class CpuScheduling
             }
             if (written.Count > 0)
             {
-                activated = power.Activate(scheme) ||
-                    (power.Active() == scheme && power.Run(["/setactive", scheme.ToString()], out status));
+                activated = TryRefreshActive(power, scheme, out status);
                 if (!activated)
                 {
                     if (string.IsNullOrWhiteSpace(status)) status = "Could not activate the CPU power scheme.";
@@ -211,12 +230,16 @@ public static class CpuScheduling
     }
 
     public static bool TryReadCurrent(out CpuScheduleValues ac, out CpuScheduleValues dc)
+        => TryReadCurrent(null, out ac, out dc);
+
+    public static bool TryReadCurrent(Guid? expectedScheme, out CpuScheduleValues ac, out CpuScheduleValues dc)
     {
         ac = dc = CpuScheduleValues.Default(100, 1, 0);
         try
         {
             var power = new WindowsScheme();
             return power.Active() is Guid scheme &&
+                (!expectedScheme.HasValue || expectedScheme == scheme) &&
                 TryReadSide(power, scheme, true, out ac, out _) &&
                 TryReadSide(power, scheme, false, out dc, out _) &&
                 power.Active() == scheme;
@@ -224,6 +247,141 @@ public static class CpuScheduling
         catch
         {
             return false;
+        }
+    }
+
+    /// <summary>Read a specific plan for the editor without activating it.</summary>
+    public static CpuScheduleConfig? ReadScheme(Guid scheme)
+    {
+        try
+        {
+            var power = new WindowsScheme();
+            return scheme != Guid.Empty &&
+                TryReadSide(power, scheme, true, out var ac, out _) &&
+                TryReadSide(power, scheme, false, out var dc, out _)
+                ? new CpuScheduleConfig { Ac = ac, Dc = dc } : null;
+        }
+        catch (Exception) { return null; }
+    }
+
+    public static int? ReadMinimum(Guid scheme, bool ac)
+    {
+        try
+        {
+            return scheme != Guid.Empty &&
+                new WindowsScheme().Read(scheme, ac, MinProcessorState, out uint min) == 0 && min <= 100
+                ? (int)min : null;
+        }
+        catch (Exception) { return null; }
+    }
+
+    private static bool ValidMaximum(IPowerScheme power, Guid id, bool ac, CpuScheduleValues target, out string error)
+    {
+        error = "Could not read the minimum processor state for the selected power plan.";
+        if (power.Read(id, ac, MinProcessorState, out uint min) != 0 || min > 100) return false;
+        error = "The maximum processor state cannot be lower than the power plan minimum.";
+        if (target.MaxProcessorState < min) return false;
+        error = string.Empty;
+        return true;
+    }
+
+    private static bool TryRefreshActive(IPowerScheme power, Guid scheme, out string error)
+    {
+        error = "The active power scheme changed during CPU scheduling.";
+        if (power.Active() != scheme) return false;
+        if (!power.Activate(scheme) &&
+            (power.Active() != scheme || !power.Run(["/setactive", scheme.ToString()], out error))) return false;
+        if (power.Active() != scheme) return false;
+        error = string.Empty;
+        return true;
+    }
+
+    public static bool TryRestoreSchemes(IReadOnlyDictionary<Guid, CpuScheduleConfig> baselines, out string status)
+    {
+        lock (ApplyGate)
+            return TryRestoreSchemes(baselines, new WindowsScheme(), out status);
+    }
+
+    // Reset is the only multi-plan write. Never briefly select each inactive plan:
+    // doing so can trigger OEM profile changes. Verify the entire batch before its
+    // first write, and roll back just the changes we made if any plan rejects it.
+    internal static bool TryRestoreSchemes(IReadOnlyDictionary<Guid, CpuScheduleConfig> baselines,
+        IPowerScheme power, out string status)
+    {
+        status = "CPU schedules reset.";
+        if (baselines.Count == 0) return true;
+        var pending = new List<(Guid Id, CpuScheduleConfig Before, CpuScheduleConfig Target, List<Change> Changes)>();
+        bool complete = false, activated = false;
+        Guid active = default;
+        try
+        {
+            if (power.Active() is not Guid original)
+            {
+                status = "Could not read the active CPU power settings.";
+                return false;
+            }
+            active = original;
+            foreach (var (id, target) in baselines)
+            {
+                if (id == Guid.Empty || target?.Ac is null || target.Dc is null ||
+                    target.Ac != target.Ac.Clamp() || target.Dc != target.Dc.Clamp() ||
+                    !TryReadSide(power, id, true, out var ac, out bool acFrequency) ||
+                    !TryReadSide(power, id, false, out var dc, out bool dcFrequency) ||
+                    (!acFrequency && target.Ac.MaxFrequencyMhz != 0) ||
+                    (!dcFrequency && target.Dc.MaxFrequencyMhz != 0))
+                {
+                    status = $"Cannot restore CPU settings for Windows power plan {id}.";
+                    return false;
+                }
+                if (!ValidMaximum(power, id, true, target.Ac, out status) ||
+                    !ValidMaximum(power, id, false, target.Dc, out status)) return false;
+                pending.Add((id, new CpuScheduleConfig { Ac = ac, Dc = dc }, target, new List<Change>(12)));
+            }
+
+            foreach (var (id, before, target, changes) in pending)
+            {
+                if (power.Active() != active)
+                {
+                    status = "The active power scheme changed during CPU scheduling.";
+                    return false;
+                }
+                if (!TryWriteSide(power, id, true, before.Ac, target.Ac, changes, out status) ||
+                    !TryWriteSide(power, id, false, before.Dc, target.Dc, changes, out status)) return false;
+                if (id == active && changes.Count > 0)
+                {
+                    activated = TryRefreshActive(power, id, out status);
+                    if (!activated)
+                    {
+                        status = "Could not refresh the active Windows power plan.";
+                        return false;
+                    }
+                }
+                if (!TryReadSide(power, id, true, out var actualAc, out _) || actualAc != target.Ac ||
+                    !TryReadSide(power, id, false, out var actualDc, out _) || actualDc != target.Dc ||
+                    power.Active() != active)
+                {
+                    status = $"Could not verify the restored CPU settings for Windows power plan {id}.";
+                    return false;
+                }
+            }
+            complete = true;
+            status = "CPU schedules reset.";
+            return true;
+        }
+        catch (Exception ex)
+        {
+            status = $"Could not restore Windows CPU settings: {ex.Message}";
+            return false;
+        }
+        finally
+        {
+            if (!complete)
+                for (int i = pending.Count - 1; i >= 0; i--)
+                {
+                    var step = pending[i];
+                    if (!TryRestore(power, step.Id, step.Changes, activated && step.Id == active))
+                        status += $" Rollback incomplete for {step.Id}.";
+                }
         }
     }
 
@@ -282,7 +440,7 @@ public static class CpuScheduling
             catch (Exception) { restored = false; }
         }
         if (!activated || !changed) return restored;
-        try { return (power.Active() != scheme || power.Activate(scheme)) && restored; }
+        try { return (power.Active() != scheme || TryRefreshActive(power, scheme, out _)) && restored; }
         catch (Exception) { return false; }
     }
 
@@ -322,7 +480,7 @@ public static class CpuScheduling
         bool Run(string[] arguments, out string error);
     }
 
-    private sealed class WindowsScheme : IPowerScheme
+    internal sealed class WindowsScheme : IPowerScheme
     {
         public Guid? Active()
         {
@@ -418,12 +576,16 @@ public static class CpuScheduling
         error = string.Empty;
         try
         {
-            var info = new ProcessStartInfo("powercfg")
+            var outputEncoding = System.Text.CodePagesEncodingProvider.Instance.GetEncoding(
+                System.Globalization.CultureInfo.CurrentCulture.TextInfo.OEMCodePage);
+            var info = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "powercfg.exe"))
             {
                 UseShellExecute = false,
                 CreateNoWindow = true,
                 RedirectStandardOutput = true,
-                RedirectStandardError = true
+                RedirectStandardError = true,
+                StandardOutputEncoding = outputEncoding,
+                StandardErrorEncoding = outputEncoding
             };
             foreach (string arg in arguments) info.ArgumentList.Add(arg);
             using var process = Process.Start(info);

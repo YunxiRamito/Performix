@@ -1,27 +1,9 @@
-// S6 — Overlay page code-behind.
-//
-// This page is a 1:1 port of the WPF MetricsWindow's settings surface
-// (app\Fork\PreySense.Frontend\Views\MetricsWindow.xaml.cs) onto the WinUI shell's 320 DIP
-// column. Everything the WPF window writes still goes through the same two entry points:
-//   • PreySense.Overlay.AppConfig          (scalars: scale / opacity / show-fps / position)
-//   • PreySense.Overlay.HardwareOverlayManager (start-stop + refresh + reposition)
-//   • PreySense.Core.Configuration.ConfigurationService (theme preset)
-// so the overlay renderer keeps listening to exactly one configuration object. No new
-// write path into PreySense.Core / PreySense.Overlay was opened (both are red-lined).
-//
-// Why no MainViewModel property: the WPF MetricsWindow never touches the ViewModel either —
-// AppConfig.LoadOverlaySlots()/SaveOverlaySlots() is the model. docs\SHELL-CONTRACT.md §2
-// listed an `OverlayMetricSlots` ViewModel property that does not exist in the WPF project;
-// the contract row was corrected in this stage instead of inventing a second source of truth.
-//
-// Read-only until the user changes something: LoadSettings() only reads config, and every
-// event handler is gated by `_loading` so constructing the page never writes preysense.json.
-
+// The overlay renderer and settings page share the existing AppConfig / OverlayConfig.
+// LoadSettings only reads the config. Changes are applied by the original control handlers.
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
-using Microsoft.UI.Xaml.Media;
 using Predex.WinUI.Services;
 using PreySense.Core.Configuration;
 using PreySense.Frontend.Services;
@@ -30,7 +12,6 @@ using PreySense.Overlay;
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using Windows.UI;
 
 namespace Predex.WinUI.Pages
 {
@@ -200,7 +181,7 @@ namespace Predex.WinUI.Pages
         }
 
         // ── Slot list ────────────────────────────────────────────────────────────
-        private void BuildSlots()
+        private void BuildSlots(bool opening = false)
         {
             SlotsPanel.Children.Clear();
 
@@ -215,9 +196,11 @@ namespace Predex.WinUI.Pages
                 ShowGraph = slot.ShowGraph,
             }));
 
+            MetricCount.Text = LocalizationService.Format("Metric columns ({0})", _slots.Count);
             bool empty = _slots.Count == 0;
             SlotEmptyHint.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
-            if (empty) return;
+            // The large metric menus are not needed until this section is opened.
+            if (empty || (!opening && !MetricsExpander.IsExpanded)) return;
 
             for (int i = 0; i < _slots.Count; i++)
             {
@@ -226,33 +209,54 @@ namespace Predex.WinUI.Pages
             }
         }
 
+        private void MetricsExpander_Expanding(Expander sender, ExpanderExpandingEventArgs args)
+        {
+            if (SlotsPanel.Children.Count == 0) BuildSlots(opening: true);
+            RevealSlot(0);
+        }
+
+        private void MetricsExpander_SizeChanged(object sender, SizeChangedEventArgs args)
+        {
+            if (!IsLoaded || args.PreviousSize.Height == 0 || args.NewSize.Height == args.PreviousSize.Height) return;
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (IsLoaded) App.CurrentShell?.RefitCurrentPageHeight();
+            });
+        }
+
+        private void RevealSlot(int index)
+        {
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (!IsLoaded || !MetricsExpander.IsExpanded || ErrorText.Visibility == Visibility.Visible) return;
+                var editor = SlotsPanel.Children.OfType<StackPanel>().ElementAtOrDefault(index);
+                if (editor is null) BtnAddOverlaySlot.StartBringIntoView();
+                else editor.StartBringIntoView();
+            });
+        }
+
         private void AddSlot_Click(object sender, RoutedEventArgs e)
         {
             _slots.Add(new OverlaySlotConfig { CpuMetric = "None", GpuMetric = "None", ShowGraph = false });
             SaveSlots();
             BuildSlots();
+            RevealSlot(_slots.Count - 1);
         }
 
         private FrameworkElement BuildSlot(int index)
         {
             OverlaySlotConfig slot = _slots[index];
-            var block = new StackPanel { Spacing = 4, Margin = new Thickness(0, 8, 0, 8) };
+            var block = new StackPanel { Spacing = 6 };
 
-            // ── header: "Slot #n" + graph switch + remove ────────────────────────
             var header = new Grid { ColumnSpacing = 6 };
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            CornerRadius controlRadius = ControlCornerRadius();
-
             var title = new TextBlock
             {
-                Text = LocalizationService.Format("Slot #{0}", index + 1),
-                FontSize = 11,
-                Foreground = AppearanceService.ResolveThemeBrush(
-                    this, "PageTextSecondaryBrush", Color.FromArgb(0xFF, 0xA8, 0xA8, 0xBC)),
-                VerticalAlignment = VerticalAlignment.Center,
+                Text = LocalizationService.Format("Column {0}", index + 1),
+                Style = (Style)Resources["OverlayHeading"],
             };
             header.Children.Add(title);
 
@@ -262,13 +266,15 @@ namespace Predex.WinUI.Pages
                     && swStyle is Style switchStyle ? switchStyle : null,
                 IsOn = slot.ShowGraph,
                 MinWidth = 0,
-                FontSize = 11,
+                FontSize = 12,
                 OnContent = Loc.T("Graph"),
                 OffContent = Loc.T("Graph"),
                 VerticalAlignment = VerticalAlignment.Center,
             };
             AutomationProperties.SetAutomationId(graph, $"ChkSlotGraph{index + 1}");
-            AutomationProperties.SetName(graph, Loc.T("Graph"));
+            string graphLabel = LocalizationService.Format("Show a graph for column {0}", index + 1);
+            AutomationProperties.SetName(graph, graphLabel);
+            ToolTipService.SetToolTip(graph, graphLabel);
             graph.Toggled += (_, _) =>
             {
                 if (_loading) return;
@@ -280,21 +286,23 @@ namespace Predex.WinUI.Pages
 
             var remove = new Button
             {
-                Content = "\u2212", // minus sign — same glyph the WPF window uses for "remove"
-                Width = 28,
-                Height = 28,
-                Padding = new Thickness(0),
-                FontSize = 14,
-                CornerRadius = controlRadius,
+                Content = Loc.T("Remove"),
+                MinHeight = 32,
+                Padding = new Thickness(10, 4, 10, 4),
+                FontSize = 13,
+                CornerRadius = ControlCornerRadius(),
                 VerticalAlignment = VerticalAlignment.Center,
             };
             AutomationProperties.SetAutomationId(remove, $"BtnRemoveSlot{index + 1}");
-            AutomationProperties.SetName(remove, Loc.T("Remove slot"));
+            string removeLabel = LocalizationService.Format("Remove column {0} and its readings", index + 1);
+            AutomationProperties.SetName(remove, removeLabel);
+            ToolTipService.SetToolTip(remove, removeLabel);
             remove.Click += (_, _) =>
             {
                 _slots.RemoveAt(index);
                 SaveSlots();
                 BuildSlots();
+                RevealSlot(Math.Min(index, _slots.Count - 1));
             };
             Grid.SetColumn(remove, 2);
             header.Children.Add(remove);
@@ -309,27 +317,18 @@ namespace Predex.WinUI.Pages
         private FrameworkElement MetricRow(string tag, MetricChoice[] choices, string selectedId,
             int slotIndex, bool isCpu)
         {
-            var row = new Grid { Height = 30, ColumnSpacing = 6 };
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(26) });
+            var row = new Grid { ColumnSpacing = 8 };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
             row.Children.Add(new TextBlock
             {
                 Text = tag,
-                FontSize = 11,
-                Foreground = AppearanceService.ResolveThemeBrush(
-                    this, "TileTextMutedBrush", Color.FromArgb(0xFF, 0x7C, 0x7C, 0x90)),
-                VerticalAlignment = VerticalAlignment.Center,
+                MinWidth = 30,
+                Style = (Style)Resources["OverlayHint"],
             });
 
-            var combo = new ComboBox
-            {
-                Height = 30,
-                CornerRadius = ControlCornerRadius(),
-                FontSize = 11,
-                HorizontalAlignment = HorizontalAlignment.Stretch,
-                VerticalAlignment = VerticalAlignment.Center,
-            };
+            var combo = new ComboBox { Style = (Style)Resources["OverlayCombo"], FontSize = 13 };
             int selectedIndex = 0;
             for (int i = 0; i < choices.Length; i++)
             {
@@ -338,11 +337,13 @@ namespace Predex.WinUI.Pages
             }
             combo.SelectedIndex = selectedIndex;
             AutomationProperties.SetAutomationId(combo, $"CmbSlot{slotIndex + 1}{(isCpu ? "Cpu" : "Gpu")}");
-            AutomationProperties.SetName(combo, $"{(isCpu ? "CPU" : "GPU")} {Loc.T("Overlay Metric Slots")} #{slotIndex + 1}");
+            AutomationProperties.SetName(combo, LocalizationService.Format("{0} reading for column {1}", tag, slotIndex + 1));
+            ToolTipService.SetToolTip(combo, Loc.T(choices[selectedIndex].Label));
             combo.SelectionChanged += (_, _) =>
             {
                 if (_loading) return;
                 if (combo.SelectedItem is not ComboBoxItem item) return;
+                ToolTipService.SetToolTip(combo, item.Content);
                 string id = item.Tag as string ?? "None";
                 if (isCpu) _slots[slotIndex].CpuMetric = id;
                 else _slots[slotIndex].GpuMetric = id;
@@ -384,8 +385,8 @@ namespace Predex.WinUI.Pages
             }
             catch (Exception ex)
             {
-                ShowError($"could not toggle the overlay: {ex.Message}");
                 LoadSettings();
+                ShowError($"could not toggle the overlay: {ex.Message}");
             }
         }
 
@@ -405,8 +406,8 @@ namespace Predex.WinUI.Pages
             }
             catch (Exception ex)
             {
-                ShowError($"could not apply the overlay theme: {ex.Message}");
                 LoadSettings();
+                ShowError($"could not apply the overlay theme: {ex.Message}");
             }
         }
 
@@ -497,19 +498,17 @@ namespace Predex.WinUI.Pages
         // ── Helpers ──────────────────────────────────────────────────────────────
         private void ShowError(string message)
         {
-            ErrorText.Text = message;
+            ErrorText.Text = Loc.T("The overlay settings could not be applied. See the log for details.");
+            ToolTipService.SetToolTip(ErrorText, message);
             ErrorText.Visibility = Visibility.Visible;
+            if (IsLoaded) DispatcherQueue.TryEnqueue(() =>
+            {
+                if (IsLoaded && ErrorText.Visibility == Visibility.Visible) ErrorText.StartBringIntoView();
+            });
             ShellLog.Write("overlay", $"ERROR {message}");
         }
 
-        private Border Hairline() => new()
-        {
-            Height = 1,
-            Margin = new Thickness(0, 0, 0, 0),
-            Background = AppearanceService.ResolveThemeBrush(
-                this, "BorderSubtleBrush", Color.FromArgb(0x20, 0xFF, 0xFF, 0xFF)),
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-        };
+        private Border Hairline() => new() { Style = (Style)Resources["OverlayDivider"] };
 
         private static CornerRadius ControlCornerRadius()
             => Application.Current?.Resources.TryGetValue("AppControlCornerRadius", out object? value) == true

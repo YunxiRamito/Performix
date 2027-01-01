@@ -19,7 +19,7 @@ using System.Globalization;
 
 namespace PreySense.Frontend.Services
 {
-    public static class LocalizationService
+    public static partial class LocalizationService
     {
         private static readonly string[] TitlePrefixes = ["Performix • ", "Performix — ", " • ", " — "];
 
@@ -126,6 +126,17 @@ namespace PreySense.Frontend.Services
         {
             if (string.IsNullOrEmpty(text)) return text ?? string.Empty;
             if (CurrentLanguage == "en-US") return text;
+
+            if ((DirectoryStrings.TryGetValue(text, out var settingsRow) ||
+                 GeneralPageStrings.TryGetValue(text, out settingsRow) ||
+                 PersonalizePageStrings.TryGetValue(text, out settingsRow) ||
+                 DeviceServicesStrings.TryGetValue(text, out settingsRow) ||
+                 UpdatePageStrings.TryGetValue(text, out settingsRow) ||
+                 AboutPageStrings.TryGetValue(text, out settingsRow) ||
+                 OverlayPageStrings.TryGetValue(text, out settingsRow) ||
+                 TuningPageStrings.TryGetValue(text, out settingsRow)) &&
+                settingsRow.TryGetValue(CurrentLanguage, out var settingsText))
+                return settingsText;
 
             // R3: the five performance modes are Eco / Quiet / Balanced / Performance / Beast.
             // The rows live here (all five languages) because UiText.cs is in the WPF project
@@ -574,6 +585,125 @@ namespace PreySense.Frontend.Services
                     ["hi-IN"] = "दूसरे ऐप को CPU का अधिक समय देने के लिए बैकग्राउंड में चल रही और नई कंपाइलर प्रक्रियाओं की प्राथमिकता 10 मिनट के लिए कम करें। बिल्ड में अधिक समय लग सकता है।",
                     ["es-ES"] = "Durante 10 minutos, se reduce la prioridad de los procesos de compilación en segundo plano, tanto actuales como nuevos, para que las demás aplicaciones dispongan de más tiempo de CPU. La compilación puede tardar más.",
                     ["fr-FR"] = "Pendant 10 minutes, la priorité des processus de compilation en arrière-plan, actuels et nouveaux, est réduite pour laisser plus de temps CPU aux autres applications. La compilation peut prendre plus de temps.",
+                },
+                ["These legacy controls require the bundled kernel driver."] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "此处的旧版调校控件需要内置内核驱动。",
+                    ["hi-IN"] = "इन पुराने नियंत्रणों के लिए साथ दिया गया कर्नेल ड्राइवर चाहिए।",
+                    ["es-ES"] = "Los controles anteriores requieren el controlador de kernel incluido.",
+                    ["fr-FR"] = "Les anciens contrôles nécessitent le pilote de noyau fourni.",
+                },
+                ["Settings are saved for this mode. Apply again each time Performix starts."] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "参数按档位保存，调校仅在本次运行中启用。重启 Performix 后需手动应用。",
+                    ["hi-IN"] = "सेटिंग इस मोड में सहेजी जाती हैं। हर बार Performix शुरू होने पर फिर से लागू करें।",
+                    ["es-ES"] = "Los ajustes se guardan para este modo. Vuelve a aplicarlos cada vez que inicies Performix.",
+                    ["fr-FR"] = "Les réglages sont enregistrés pour ce mode. Réappliquez-les à chaque démarrage de Performix.",
+                },
+                ["Read Intel XTU and hardware ratios"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "读取 XTU 参数和硬件倍频表",
+                    ["hi-IN"] = "Intel XTU और हार्डवेयर गुणक पढ़ें",
+                    ["es-ES"] = "Leer Intel XTU y multiplicadores de hardware",
+                    ["fr-FR"] = "Lire Intel XTU et les ratios matériels"
+                },
+                ["CPU power and undervolting"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "CPU 功耗与降压",
+                    ["hi-IN"] = "CPU पावर और अंडरवोल्टिंग",
+                    ["es-ES"] = "Potencia y reducción de voltaje de CPU",
+                    ["fr-FR"] = "Puissance et sous-tension CPU",
+                },
+                ["Long power limit (W) · PL1"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "长时功耗 (W) · PL1",
+                    ["hi-IN"] = "दीर्घकालिक सीमा (W) · PL1",
+                    ["es-ES"] = "Límite sostenido (W) · PL1",
+                    ["fr-FR"] = "Limite continue (W) · PL1",
+                },
+                ["Short power limit (W) · PL2"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "短时功耗 (W) · PL2",
+                    ["hi-IN"] = "अल्पकालिक सीमा (W) · PL2",
+                    ["es-ES"] = "Límite breve (W) · PL2",
+                    ["fr-FR"] = "Limite courte (W) · PL2",
+                },
+                ["Turbo ratio (1–8 cores)"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "睿频倍频（1～8 核）",
+                    ["hi-IN"] = "टर्बो गुणक (1–8 कोर)",
+                    ["es-ES"] = "Multiplicador turbo (1–8 núcleos)",
+                    ["fr-FR"] = "Ratio turbo (1–8 cœurs)",
+                },
+                ["CPU core offset (mV)"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "CPU 核心偏移 (mV)",
+                    ["hi-IN"] = "CPU कोर ऑफ़सेट (mV)",
+                    ["es-ES"] = "Ajuste de núcleo (mV)",
+                    ["fr-FR"] = "Décalage cœur CPU (mV)",
+                },
+                ["CPU cache offset (mV)"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "CPU 缓存偏移 (mV)",
+                    ["hi-IN"] = "CPU कैश ऑफ़सेट (mV)",
+                    ["es-ES"] = "Ajuste de caché (mV)",
+                    ["fr-FR"] = "Décalage cache CPU (mV)",
+                },
+                ["Intel GPU offset (mV)"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "Intel 核显偏移 (mV)",
+                    ["hi-IN"] = "Intel GPU ऑफ़सेट (mV)",
+                    ["es-ES"] = "Ajuste de GPU Intel (mV)",
+                    ["fr-FR"] = "Décalage GPU Intel (mV)",
+                },
+                ["Connect AC power and close ThrottleStop and XTU. Undervolting can cause crashes. Save your work before applying."] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "请接通电源，退出 ThrottleStop 和 XTU。降压可能导致死机，请先保存工作。",
+                    ["hi-IN"] = "चार्जर लगाएँ और ThrottleStop व XTU बंद करें। वोल्टेज कम करने से सिस्टम क्रैश हो सकता है। पहले काम सहेजें।",
+                    ["es-ES"] = "Conecta el equipo a la corriente y cierra ThrottleStop y XTU. Guarda el trabajo antes de bajar el voltaje, ya que el sistema podría bloquearse.",
+                    ["fr-FR"] = "Branchez le PC et fermez ThrottleStop et XTU. Sauvegardez votre travail avant de réduire la tension, car cela peut provoquer un plantage.",
+                },
+                ["Save and apply"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "保存并应用",
+                    ["hi-IN"] = "सहेजें और लागू करें",
+                    ["es-ES"] = "Guardar y aplicar",
+                    ["fr-FR"] = "Enregistrer et appliquer",
+                },
+                ["Stop and restore"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "停用并恢复",
+                    ["hi-IN"] = "रोकें और बहाल करें",
+                    ["es-ES"] = "Parar y restaurar",
+                    ["fr-FR"] = "Arrêter et rétablir",
+                },
+                ["Select Performance or Beast to edit CPU tuning."] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "切换到性能或狂暴档后可编辑 CPU 参数。",
+                    ["hi-IN"] = "CPU बदलने के लिए प्रदर्शन या बीस्ट चुनें।",
+                    ["es-ES"] = "Elige Rendimiento o Bestia para ajustar la CPU.",
+                    ["fr-FR"] = "Choisissez Performance ou Bête pour régler le CPU.",
+                },
+                ["Use whole watts from 15 to 115, PL1 ≤ PL2, a whole ratio from 25 to 46 and offsets from −79.1015625 to 0 mV."] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "功耗请填 15～115 W 的整数，且 PL1 不高于 PL2。倍频限 25～46 的整数，电压偏移限 −79.1015625～0 mV。",
+                    ["hi-IN"] = "पावर 15–115 W और गुणक 25–46 के पूर्णांक हों। PL1 ≤ PL2 और ऑफ़सेट −79.1015625 से 0 mV तक रखें।",
+                    ["es-ES"] = "Usa enteros de 15 a 115 W, PL1 ≤ PL2, multiplicador entero de 25 a 46 y ajustes de −79,1015625 a 0 mV.",
+                    ["fr-FR"] = "Utilisez des entiers de 15 à 115 W, PL1 ≤ PL2, un ratio entier de 25 à 46 et des décalages de −79,1015625 à 0 mV.",
+                },
+                ["Core / Cache / Intel GPU (mV) · {0} / {1} / {2}"] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "核心 / 缓存 / 核显 (mV) · {0} / {1} / {2}",
+                    ["hi-IN"] = "कोर / कैश / Intel GPU (mV) · {0} / {1} / {2}",
+                    ["es-ES"] = "Núcleo / caché / GPU Intel (mV) · {0} / {1} / {2}",
+                    ["fr-FR"] = "Cœur / cache / GPU Intel (mV) · {0} / {1} / {2}",
+                },
+                ["Performix will write and verify these settings. This mode will use them on AC power. Undervolting can cause crashes."] = new(StringComparer.Ordinal)
+                {
+                    ["zh-CN"] = "Performix 将写入并回读验证，接电时此档将使用这组设置。降压可能导致死机。",
+                    ["hi-IN"] = "Performix सेटिंग लिखकर जाँचेगा। चार्जर लगने पर इस मोड में ये लागू होंगी। वोल्टेज घटाने से सिस्टम क्रैश हो सकता है।",
+                    ["es-ES"] = "Performix escribirá y verificará los ajustes de este modo para corriente alterna. Bajar el voltaje puede bloquear el equipo.",
+                    ["fr-FR"] = "Performix appliquera et vérifiera ces réglages pour ce mode sur secteur. La sous-tension peut provoquer un plantage.",
                 },
                 ["This build cannot write CPU voltage or hardware power limits."] = new(StringComparer.Ordinal)
                 {

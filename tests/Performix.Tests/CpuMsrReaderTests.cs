@@ -53,6 +53,20 @@ public sealed class CpuMsrReaderTests
     }
 
     [TestMethod]
+    public void ThrottleStopProfile_CompareAllEightLimitsToXtu()
+    {
+        var msr = new CpuMsrDecoder().Decode(0x2E2E2E2E2E2E2E2E, null, null, null, null, null, null, 0);
+        var xtu = Enumerable.Repeat("46", 8).ToArray();
+        Assert.IsTrue(msr.MatchesXtuRatios(xtu) is true);
+        xtu[7] = "44";
+        Assert.IsTrue(msr.MatchesXtuRatios(xtu) is false);
+        xtu[0] = "--";
+        Assert.IsNull(msr.MatchesXtuRatios(xtu));
+        Assert.IsNull(msr.MatchesXtuRatios(xtu[1..]));
+        Assert.IsNull(new CpuMsrReading().MatchesXtuRatios(Enumerable.Repeat("46", 8).ToArray()));
+    }
+
+    [TestMethod]
     public void MissingData_DoesNotBecomeZeroOrFalse()
     {
         var decoder = new CpuMsrDecoder();

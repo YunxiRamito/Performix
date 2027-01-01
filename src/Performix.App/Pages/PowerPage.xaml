@@ -1,0 +1,190 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="Predex.WinUI.Pages.PowerPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:Predex.WinUI"
+    xmlns:pages="using:Predex.WinUI.Pages"
+    Background="Transparent"
+    IsTabStop="True" UseSystemFocusVisuals="False"
+    AutomationProperties.AutomationId="PagePower"
+    AutomationProperties.Name="{x:Bind local:Loc.T('Power and battery')}">
+
+  <Page.Resources>
+    <Style x:Key="PowerLabel" TargetType="TextBlock">
+      <Setter Property="FontSize" Value="14"/>
+      <Setter Property="Foreground" Value="{ThemeResource PageTextPrimaryBrush}"/>
+      <Setter Property="TextWrapping" Value="Wrap"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+    <Style x:Key="PowerSection" TargetType="TextBlock" BasedOn="{StaticResource PowerLabel}">
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Margin" Value="2,0,0,0"/>
+    </Style>
+    <Style x:Key="PowerDescription" TargetType="TextBlock" BasedOn="{StaticResource SettingHintStyle}">
+      <Setter Property="FontSize" Value="12"/>
+    </Style>
+    <DataTemplate x:Key="PowerPlanRowTemplate" x:DataType="pages:PowerPlanRow">
+      <Grid ColumnSpacing="8" Padding="0,2" AutomationProperties.Name="{x:Bind Description}">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="2*"/>
+          <ColumnDefinition Width="Auto"/>
+          <ColumnDefinition Width="3*"/>
+        </Grid.ColumnDefinitions>
+        <TextBlock Text="{x:Bind Mode}" Style="{StaticResource PowerLabel}"/>
+        <FontIcon Grid.Column="1" Glyph="&#xE72A;" FontSize="12" VerticalAlignment="Center"
+                  Foreground="{ThemeResource PageTextSecondaryBrush}" AutomationProperties.AccessibilityView="Raw"/>
+        <TextBlock Grid.Column="2" Text="{x:Bind Plan}" Style="{StaticResource PowerLabel}" TextAlignment="Right"/>
+      </Grid>
+    </DataTemplate>
+  </Page.Resources>
+
+  <ScrollViewer x:Name="PageScroller" Padding="12" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+    <StackPanel Spacing="14">
+      <StackPanel.ChildrenTransitions>
+        <RepositionThemeTransition IsStaggeringEnabled="False"/>
+      </StackPanel.ChildrenTransitions>
+
+      <StackPanel Spacing="6">
+        <TextBlock Text="{x:Bind local:Loc.T('Automatic mode switching')}" Style="{StaticResource PowerSection}"
+                   AutomationProperties.AutomationId="TxtPowerConfigurationTitle"/>
+        <Border Style="{StaticResource CardStyle}">
+          <StackPanel Spacing="10">
+            <Grid ColumnSpacing="10" RowSpacing="6">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="*"/>
+              </Grid.ColumnDefinitions>
+              <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+              </Grid.RowDefinitions>
+              <TextBlock Text="{x:Bind local:Loc.T('Plugged in')}" Style="{StaticResource PowerLabel}"/>
+              <TextBlock Grid.Column="1" Text="{x:Bind local:Loc.T('On battery')}" Style="{StaticResource PowerLabel}"/>
+              <ComboBox x:Name="CmbAcPowerMode" Grid.Row="1" HorizontalAlignment="Stretch" FontSize="14"
+                        PlaceholderText="{x:Bind local:Loc.T('Unknown')}"
+                        SelectionChanged="PowerMode_SelectionChanged"
+                        AutomationProperties.AutomationId="CmbAcPowerMode"
+                        AutomationProperties.Name="{x:Bind local:Loc.T('Plugged in')}"/>
+              <ComboBox x:Name="CmbBatteryPowerMode" Grid.Row="1" Grid.Column="1" HorizontalAlignment="Stretch" FontSize="14"
+                        PlaceholderText="{x:Bind local:Loc.T('Unknown')}"
+                        SelectionChanged="PowerMode_SelectionChanged"
+                        AutomationProperties.AutomationId="CmbBatteryPowerMode"
+                        AutomationProperties.Name="{x:Bind local:Loc.T('On battery')}"/>
+            </Grid>
+            <TextBlock Text="{x:Bind local:Loc.T('Modes switch when you plug in or unplug. Changes for the current power source apply immediately.')}"
+                       Style="{StaticResource PowerDescription}"/>
+            <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}"/>
+            <Grid ColumnSpacing="12">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+              </Grid.ColumnDefinitions>
+              <StackPanel Spacing="2" VerticalAlignment="Center">
+                <TextBlock Text="{x:Bind local:Loc.T('Windows energy saver')}" Style="{StaticResource PowerLabel}"/>
+                <TextBlock Text="{x:Bind local:Loc.T('Turn on automatically while on battery.')}" Style="{StaticResource PowerDescription}"/>
+              </StackPanel>
+              <ToggleSwitch x:Name="ChkEnergySaverOnBattery" Grid.Column="1" Style="{StaticResource SettingSwitchStyle}"
+                            OnContent="{x:Bind local:Loc.T('On')}" OffContent="{x:Bind local:Loc.T('Off')}"
+                            IsOn="{x:Bind Vm.IsBatteryEnergySaverEnabled, Mode=TwoWay}"
+                            AutomationProperties.AutomationId="ChkEnergySaverOnBattery"
+                            AutomationProperties.Name="{x:Bind local:Loc.T('Windows energy saver')}"
+                            AutomationProperties.HelpText="{x:Bind local:Loc.T('Turn on automatically while on battery.')}"/>
+            </Grid>
+          </StackPanel>
+        </Border>
+      </StackPanel>
+
+      <StackPanel Spacing="6" SizeChanged="PowerPlans_SizeChanged">
+        <Expander x:Name="ExpPowerPlans" IsExpanded="False" HorizontalAlignment="Stretch"
+                  HorizontalContentAlignment="Stretch" Padding="12,8"
+                  AutomationProperties.AutomationId="ExpPowerPlans"
+                  AutomationProperties.Name="{x:Bind local:Loc.T('Windows power plans')}"
+                  AutomationProperties.HelpText="{x:Bind PlanSummary(Vm.ActivePowerMode), Mode=OneWay}">
+          <Expander.Header>
+            <StackPanel Spacing="2" Padding="0,6">
+              <TextBlock Text="{x:Bind local:Loc.T('Windows power plans')}" Style="{StaticResource PowerLabel}"/>
+              <TextBlock Text="{x:Bind PlanSummary(Vm.ActivePowerMode), Mode=OneWay}" Style="{StaticResource PowerDescription}"
+                         AutomationProperties.AutomationId="TxtPowerPlanTarget" AutomationProperties.LiveSetting="Polite"/>
+            </StackPanel>
+          </Expander.Header>
+          <StackPanel Spacing="8">
+            <ItemsRepeater x:Name="PlanRows" ItemTemplate="{StaticResource PowerPlanRowTemplate}"/>
+            <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}"/>
+            <TextBlock Text="{x:Bind local:Loc.T('Performance and Beast select an existing Ultimate performance plan with a 100% minimum processor state on AC. The battery setting stays as configured. Neither value is changed.')}"
+                       Style="{StaticResource PowerDescription}" AutomationProperties.AutomationId="TxtPowerPlanMinimum"/>
+          </StackPanel>
+        </Expander>
+        <TextBlock Text="{x:Bind Vm.WindowsPowerPlanStatus, Mode=OneWay}" Margin="2,0"
+                   Style="{StaticResource PowerDescription}" Foreground="{ThemeResource DangerTextBrush}"
+                   Visibility="{x:Bind StatusVisibility(Vm.WindowsPowerPlanStatus), Mode=OneWay}"
+                   AutomationProperties.AutomationId="TxtWindowsPowerPlanStatus" AutomationProperties.LiveSetting="Polite"/>
+      </StackPanel>
+
+      <StackPanel Spacing="6">
+        <TextBlock Text="{x:Bind local:Loc.T('Battery and charging')}" Style="{StaticResource PowerSection}"/>
+        <Border Style="{StaticResource CardStyle}">
+          <StackPanel Spacing="10">
+            <Grid ColumnSpacing="12">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+              </Grid.ColumnDefinitions>
+              <StackPanel Spacing="2" VerticalAlignment="Center">
+                <TextBlock Text="{x:Bind local:Loc.T('Limit charging to 80%')}" Style="{StaticResource PowerLabel}"/>
+                <TextBlock Text="{x:Bind CapText(Vm.IsBatteryLimitEnabled), Mode=OneWay}" Style="{StaticResource PowerDescription}"
+                           AutomationProperties.AutomationId="TxtBatteryLimitCap" AutomationProperties.LiveSetting="Polite"/>
+              </StackPanel>
+              <ToggleSwitch x:Name="ChkBatteryLimit" Grid.Column="1" Style="{StaticResource SettingSwitchStyle}"
+                            IsOn="{x:Bind Vm.IsBatteryLimitEnabled, Mode=OneWay}"
+                            OnContent="{x:Bind local:Loc.T('On')}" OffContent="{x:Bind local:Loc.T('Off')}"
+                            Toggled="BatteryLimit_Toggled"
+                            AutomationProperties.AutomationId="ChkBatteryLimit"
+                            AutomationProperties.Name="{x:Bind local:Loc.T('Limit charging to 80%')}"
+                            AutomationProperties.HelpText="{x:Bind CapText(Vm.IsBatteryLimitEnabled), Mode=OneWay}"/>
+            </Grid>
+            <ProgressBar x:Name="PrgBatteryLimit" Height="4" Minimum="0" Maximum="100"
+                         Value="{x:Bind CapValue(Vm.IsBatteryLimitEnabled), Mode=OneWay}"
+                         CornerRadius="{ThemeResource AppControlCornerRadius}"
+                         Foreground="{ThemeResource AccentFillColorDefaultBrush}"
+                         Background="{ThemeResource ProgressTrackBrush}"
+                         AutomationProperties.AutomationId="PrgBatteryLimit"
+                         AutomationProperties.Name="{x:Bind local:Loc.T('Charging limit')}"/>
+            <InfoBar x:Name="BatteryFeedback" IsOpen="False" Visibility="Collapsed" Severity="Warning"
+                     Message="{x:Bind local:Loc.T('Could not change the charging limit. Try again.')}"
+                     Closed="BatteryFeedback_Closed" AutomationProperties.AutomationId="BatteryFeedback"
+                     AutomationProperties.LiveSetting="Polite"/>
+            <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}"/>
+            <Grid ColumnSpacing="12">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+              </Grid.ColumnDefinitions>
+              <StackPanel Spacing="2" VerticalAlignment="Center">
+                <TextBlock Text="{x:Bind local:Loc.T('USB charging while off')}" Style="{StaticResource PowerLabel}"/>
+                <TextBlock Text="{x:Bind local:Loc.T('Stop powering USB devices when the laptop battery reaches this level.')}"
+                           Style="{StaticResource PowerDescription}"/>
+              </StackPanel>
+              <ComboBox x:Name="CmbUsbCharging" Grid.Column="1" Width="128" VerticalAlignment="Center" FontSize="14"
+                        IsEnabled="{x:Bind Vm.CanChangeUsbCharging, Mode=OneWay}"
+                        SelectionChanged="UsbCharging_SelectionChanged"
+                        AutomationProperties.AutomationId="CmbUsbCharging"
+                        AutomationProperties.Name="{x:Bind local:Loc.T('USB charging while off')}"
+                        AutomationProperties.HelpText="{x:Bind local:Loc.T('Stop powering USB devices when the laptop battery reaches this level.')}">
+                <ComboBoxItem Content="{x:Bind local:Loc.T('Off')}" Tag="0"/>
+                <ComboBoxItem Content="10%" Tag="10"/>
+                <ComboBoxItem Content="20%" Tag="20"/>
+                <ComboBoxItem Content="30%" Tag="30"/>
+              </ComboBox>
+            </Grid>
+            <TextBlock Text="{x:Bind Vm.UsbChargingStatus, Mode=OneWay}"
+                       Style="{StaticResource PowerDescription}"
+                       Visibility="{x:Bind StatusVisibility(Vm.UsbChargingStatus), Mode=OneWay}"
+                       AutomationProperties.AutomationId="TxtUsbChargingStatus"
+                       AutomationProperties.LiveSetting="Polite"/>
+          </StackPanel>
+        </Border>
+      </StackPanel>
+    </StackPanel>
+  </ScrollViewer>
+</Page>

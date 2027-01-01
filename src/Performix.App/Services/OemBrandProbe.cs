@@ -40,25 +40,12 @@ namespace Predex.WinUI.Services
 
         /// <summary>
         /// True only for the vendors this build can actually act on. Stopping OEM services is a
-        /// vendor-specific operation and Core implements the Acer set (services + OEM processes +
-        /// OEM scheduled tasks); every other brand lists its services read-only and the page says
+        /// vendor-specific operation and Core implements the Acer allowlist. Every other brand
+        /// lists its services read-only and the page says
         /// the action is not implemented instead of pretending.
         /// </summary>
         public bool CanManageServices => Brand == OemBrand.Acer;
     }
-
-    /// <summary>One OEM service the brand filter matched, with its live state.</summary>
-    /// <param name="IsInstalled">
-    /// False when the name came from a static candidate list but the service controller cannot
-    /// be opened — the service is listed in this build's catalogue, not on this machine. The
-    /// page needs that to tell "not running" apart from "not here at all" (UX review item 8).
-    /// </param>
-    public sealed record OemServiceEntry(
-        string Name,
-        string DisplayName,
-        bool IsRunning,
-        bool IsDisabled,
-        bool IsInstalled);
 
     /// <summary>
     /// The one place the brand-named page title is composed, so the shell title bar, the Settings
@@ -100,71 +87,65 @@ namespace Predex.WinUI.Services
 
         /// <summary>
         /// The brand's OEM services that exist on this machine. Acer goes through Core's own
-        /// discovery (AcerServiceDebloater.GetAllAcerServiceNames) so the list this page shows is
-        /// exactly the set the switch acts on; every other brand is filtered by the token table
+        /// discovery (AcerServiceDebloater.GetAllAcerServiceNames) so the list this page shows
+        /// includes discoverable read-only services. Other brands use the token table
         /// in OemBrandCatalog. Unknown brand → empty list.
         /// </summary>
-        public static List<OemServiceEntry> ListServices(OemBrand brand)
+        public static OemServiceScan ListServices(OemBrand brand)
         {
-            if (brand == OemBrand.Unknown) return [];
+            if (brand == OemBrand.Unknown) return new([], false);
 
+            bool complete;
             List<OemServiceRef> candidates;
+            if (brand == OemBrand.Acer)
+            {
+                // Core also accepts matches on DisplayName. A second token filter on just
+                // the service name would silently omit some of the services the switch affects.
+                candidates = AcerServiceDebloater.GetAllAcerServiceNames(out complete)
+                    .Where(name => !OemBrandCatalog.ProtectedServices.Contains(name))
+                    .Select(name => new OemServiceRef(name, name))
+                    .ToList();
+            }
+            else
+            {
+                candidates = OemBrandCatalog.Filter(brand, EnumerateInstalledServices(out complete));
+            }
+
+            var entries = candidates.Select(candidate => ReadService(brand, candidate))
+                .OrderBy(entry => entry.DisplayName, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            return new(entries, complete);
+        }
+
+        private static OemServiceEntry ReadService(OemBrand brand, OemServiceRef candidate)
+        {
+            string displayName = candidate.DisplayName;
+            bool managed = brand == OemBrand.Acer && AcerServiceDebloater.IsManagedService(candidate.Name);
             try
             {
-                candidates = brand == OemBrand.Acer
-                    ? AcerServiceDebloater.GetAllAcerServiceNames()
-                        .Select(name => new OemServiceRef(name, name))
-                        .ToList()
-                    : EnumerateInstalledServices();
+                using var controller = new ServiceController { ServiceName = candidate.Name };
+                if (!string.IsNullOrWhiteSpace(controller.DisplayName))
+                    displayName = controller.DisplayName;
+
+                bool disabled = controller.StartType == ServiceStartMode.Disabled;
+                var state = controller.Status switch
+                {
+                    ServiceControllerStatus.Running => OemServiceState.Running,
+                    ServiceControllerStatus.Stopped => disabled ? OemServiceState.Disabled : OemServiceState.NotRunning,
+                    _ => OemServiceState.Unknown
+                };
+                return new(candidate.Name, displayName, state, managed, disabled);
             }
             catch (Exception ex)
             {
-                ShellLog.Write("services", $"service discovery failed: {ex.GetType().Name}: {ex.Message}");
-                return [];
+                return new(candidate.Name, displayName, OemServiceEntry.ReadFailure(ex), managed);
             }
-
-            var entries = new List<OemServiceEntry>();
-            foreach (OemServiceRef candidate in OemBrandCatalog.Filter(brand, candidates))
-            {
-                // The display name is only known after opening the controller; the token filter
-                // above already ran on both fields for the discovered set.
-                string displayName = candidate.DisplayName;
-                bool running = false;
-                bool disabled = false;
-                bool installed = false;
-                try
-                {
-                    using var controller = new ServiceController(candidate.Name);
-                    // Constructing a ServiceController never validates the name: the first real
-                    // read is what throws for a service this machine does not have. So
-                    // "installed" is only true once that read succeeded — otherwise every name
-                    // from the static catalogue would look installed (UX review item 8).
-                    string reportedName = string.IsNullOrWhiteSpace(controller.DisplayName)
-                        ? candidate.Name
-                        : controller.DisplayName;
-                    running = controller.Status == ServiceControllerStatus.Running;
-                    disabled = controller.StartType == ServiceStartMode.Disabled;
-                    installed = true;
-                    displayName = reportedName;
-                }
-                catch
-                {
-                    // Listed in the catalogue but not openable: keep the row with the neutral
-                    // state rather than dropping the evidence that it exists.
-                }
-
-                entries.Add(new OemServiceEntry(candidate.Name, displayName, running, disabled, installed));
-            }
-
-            return entries
-                .OrderBy(entry => entry.DisplayName, StringComparer.OrdinalIgnoreCase)
-                .ToList();
         }
 
-        /// <summary>Every installed service as (name, display name); the filter picks the brand's.</summary>
-        private static List<OemServiceRef> EnumerateInstalledServices()
+        private static List<OemServiceRef> EnumerateInstalledServices(out bool complete)
         {
             var services = new List<OemServiceRef>();
+            complete = true;
             try
             {
                 foreach (ServiceController controller in ServiceController.GetServices())
@@ -173,19 +154,19 @@ namespace Predex.WinUI.Services
                     {
                         try
                         {
-                            services.Add(new OemServiceRef(
-                                controller.ServiceName,
-                                controller.DisplayName ?? string.Empty));
+                            services.Add(new OemServiceRef(controller.ServiceName, controller.DisplayName));
                         }
                         catch
                         {
                             // A service can vanish between enumeration and read.
+                            complete = false;
                         }
                     }
                 }
             }
             catch (Exception ex)
             {
+                complete = false;
                 ShellLog.Write("services", $"service enumeration failed: {ex.GetType().Name}: {ex.Message}");
             }
             return services;

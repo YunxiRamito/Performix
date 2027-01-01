@@ -71,14 +71,26 @@ namespace PreySense.Mode
         /// </summary>
         public static void SetEnergySaverOnBattery(bool enabled)
         {
+            if (ModePowerPlans.ActiveScheme() is Guid scheme)
+                SetEnergySaverOnBattery(scheme, enabled);
+        }
+
+        // The user or an OEM service can still change power plans outside our gate.
+        // Pin the write to the verified plan and never reactivate a superseded one.
+        public static bool SetEnergySaverOnBattery(Guid scheme, bool enabled)
+        {
             lock (PowerCfgGate)
             {
-            int threshold = EnergySaverBatteryThreshold(enabled);
-            if (!RunPowerCfg($"-setdcvalueindex scheme_current sub_energysaver esbattthreshold {threshold}") ||
-                !RunPowerCfg("-setactive scheme_current")) return;
-            AppLogger.Log($"Windows Energy Saver on battery: {(enabled ? "on" : "off")} (threshold {threshold}).");
+                if (!TrySetEnergySaver(scheme, enabled, ModePowerPlans.ActiveScheme, RunPowerCfg)) return false;
+                AppLogger.Log($"Windows Energy Saver on battery: {(enabled ? "on" : "off")} on {scheme:D}.");
+                return true;
             }
         }
+
+        internal static bool TrySetEnergySaver(Guid scheme, bool enabled, Func<Guid?> active, Func<string, bool> run) =>
+            scheme != Guid.Empty && active() == scheme &&
+            run($"-setdcvalueindex {scheme:D} sub_energysaver esbattthreshold {EnergySaverBatteryThreshold(enabled)}") &&
+            active() == scheme && run($"-setactive {scheme:D}") && active() == scheme;
 
         public static bool SetCpuBoost(int value)
         {

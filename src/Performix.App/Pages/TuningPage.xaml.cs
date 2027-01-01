@@ -1,28 +1,7 @@
-// Tuning page (S3) code-behind.
-//
-// PAGE CONTRACT (shared by the four page agents):
-//   public MainViewModel? Vm { get; set; }   // assigned by the shell
-//   public TuningPage() { InitializeComponent(); }
-// The page never constructs a ViewModel, never writes hardware on load and never writes a
-// setting on its own — every write happens behind an explicit Apply button that the user
-// (or an integration test) has to click. On Loaded the page falls back to
-// App.CurrentShell.ViewModel so it also works when a host forgets to assign Vm.
-//
-// WHY PAGE-LOCAL DRAFTS
-// The WPF window kept its edits in control properties and its own `_drafts` dictionary,
-// because MainViewModel exposes no observable property for the per-mode AC/DC power-scheme
-// values (CpuScheduleValues) or for the NVAPI clock offsets (GpuClockOffsets) — it exposes
-// the operations instead. The WinUI page mirrors that: the drafts below are the ONLY source
-// for the slider + NumberBox pairs (so dragging echoes instantly and nothing is applied on
-// release), and Apply hands them to the ViewModel:
-//   CpuScheduleForEdit / SaveCpuScheduleEditAsync /
-//   ResetCpuScheduleToWindowsDefaultsAsync / GpuOffsetsForMode / ApplyTuningProfileAsync /
-//   ResetGpuClockOffsetsAsync.
-// Everything that *can* be bound straight to the ViewModel is bound straight to it (see the
-// x:Bind list in the S3 hand-off): telemetry texts, the five mode flags, SetModeCommand,
-// IsKernelDriverSupported, IsHardwareTuningEnabled, IsProchotOffsetEnabled,
-// CanToggleProchotOffset, CanEditProchotOffset, ProchotActivationLabel,
-// IsGpuClockTuningAvailable, GpuClockTuningUnavailableReason, CpuBoostMode.
+// The shell supplies the view model. Loading a section and editing slider/NumberBox
+// pairs do not apply settings. Mode buttons run the existing mode command immediately.
+// CPU scheduling drafts are scoped to the current page, operating mode and power source.
+// The model remains responsible for applying or restoring the saved profiles.
 
 using System;
 using System.Collections.Generic;
@@ -33,7 +12,6 @@ using System.Threading.Tasks;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Media;
 using Predex.WinUI.Services;
 using PreySense.Core.Driver;
 using PreySense.Frontend.Services;
@@ -54,11 +32,16 @@ namespace Predex.WinUI.Pages
         private MainViewModel? _vm;
         private bool _loading;
         private bool _externalTunerDismissed;
-        private bool? _lastStatusSuccess;
+        private readonly Dictionary<TextBlock, bool> _statusResults = new();
+        private readonly Dictionary<(byte Mode, int Source), CpuScheduling.CpuScheduleValues> _cpuDrafts = new();
+        private (byte Mode, int Source)? _loadedScheduleKey;
+        private CpuScheduling.CpuScheduleValues? _loadedScheduleBaseline;
 
         public TuningPage()
         {
             InitializeComponent();
+            ConfigurePresetNumbers();
+            ConfigureSectionTransitions();
             _dispatcher = DispatcherQueue ?? DispatcherQueue.GetForCurrentThread();
             Loaded += OnLoaded;
             Unloaded += OnUnloaded;
@@ -84,6 +67,7 @@ namespace Predex.WinUI.Pages
             set
             {
                 if (ReferenceEquals(_vm, value)) return;
+                ClearCpuDrafts();
                 _vm = value;
                 if (_vm is null)
                 {
@@ -108,7 +92,7 @@ namespace Predex.WinUI.Pages
 
         /// <summary>Reason text for every capability that needs the kernel driver.</summary>
         public string DriverLockedTooltip =>
-            Loc.T("This build cannot write CPU voltage or hardware power limits.");
+            Loc.T("These legacy controls require the bundled kernel driver.");
 
         public string HardwareTuningTooltip =>
             Loc.T("Requires the bundled kernel driver; this build ships without it, so the editor stays read-only.");
@@ -131,7 +115,7 @@ namespace Predex.WinUI.Pages
             Loc.T("The fan profile follows the operating mode. Open the Fans page to edit the curve.");
 
         public string DriverNoticeText =>
-            Loc.T("CPU/GPU power and PROCHOT tuning need the bundled kernel driver, which this build does not include.");
+            Loc.T("These legacy controls require the bundled kernel driver.");
 
         /// <summary>
         /// T1: the ViewModel's CpuBoostModeNames are English source strings, so the dropdown
@@ -159,8 +143,9 @@ namespace Predex.WinUI.Pages
             get => _cpuPowerSourceIndex;
             set
             {
+                if (value is not (0 or 1)) return;
                 if (!Set(ref _cpuPowerSourceIndex, value)) return;
-                if (!_loading) LoadCpuSchedule();
+                if (!_loading) LoadEditor(LoadCpuSchedule, StatusText);
             }
         }
 
@@ -194,7 +179,11 @@ namespace Predex.WinUI.Pages
         public int CpuBoostIndex
         {
             get => _cpuBoostIndex;
-            set => Set(ref _cpuBoostIndex, Math.Clamp(value, 0, BoostModes.Length - 1));
+            set
+            {
+                // A localized ItemsSource replacement temporarily removes the selection.
+                if (value >= 0 && value < BoostModes.Length) Set(ref _cpuBoostIndex, value);
+            }
         }
 
         private bool _gpuOverclockEnabled;
@@ -256,8 +245,11 @@ namespace Predex.WinUI.Pages
 
         private void OnLoaded(object sender, RoutedEventArgs e)
         {
+            TuningSections.SelectedItem ??= TabCpu;
             if (_vm is null) Vm = App.CurrentShell?.ViewModel;      // host did not assign it
             _vmSubscription.Attach(_vm, OnVmPropertyChanged);
+            CpuTuningService.Instance.StatusChanged -= OnCpuPresetStatusChanged;
+            CpuTuningService.Instance.StatusChanged += OnCpuPresetStatusChanged;
             ActualThemeChanged -= OnActualThemeChanged;
             ActualThemeChanged += OnActualThemeChanged;
             ReloadFromVm();
@@ -269,6 +261,7 @@ namespace Predex.WinUI.Pages
         private void OnUnloaded(object sender, RoutedEventArgs e)
         {
             _vmSubscription.Detach();
+            CpuTuningService.Instance.StatusChanged -= OnCpuPresetStatusChanged;
             ActualThemeChanged -= OnActualThemeChanged;
             StopLiveStamp();
         }
@@ -276,8 +269,8 @@ namespace Predex.WinUI.Pages
         private void OnActualThemeChanged(FrameworkElement sender, object args)
         {
             RefreshLiveStamp();
-            if (_lastStatusSuccess is { } success && StatusText is not null && !string.IsNullOrEmpty(StatusText.Text))
-                ApplyStatusBrush(success);
+            foreach (var (target, success) in _statusResults)
+                ApplyStatusBrush(target, success);
         }
 
         private void OnLanguageChanged(object? sender, EventArgs e)
@@ -285,30 +278,32 @@ namespace Predex.WinUI.Pages
             Raise(nameof(BoostModeNames));
             Bindings.Update();
             ReloadFromVm();
+            RefreshCpuPresetStatus();
+            if (IsLoaded) _ = CheckExternalTunersAsync();
         }
 
-        private async Task CheckExternalTunersAsync()
+        private static Task<bool?> ProbeOtherTunersAsync() => Task.Run(() =>
         {
-            if (_externalTunerDismissed) return;
-            bool detected = await Task.Run(() =>
-            {
-                try
-                {
-                    return PreySense.Core.Diagnostics.CpuTunerProbe.IsInteractiveTunerRunning();
-                }
-                catch
-                {
-                    return false;
-                }
-            });
+            try { return PreySense.Core.Diagnostics.CpuTunerProbe.InteractiveTunerPresent(); }
+            catch { return null; }
+        });
 
-            _dispatcher?.TryEnqueue(() =>
-            {
-                if (!IsLoaded || _externalTunerDismissed || ExternalTunerInfoBar is null) return;
-                ExternalTunerInfoBar.IsOpen = detected;
-                ExternalTunerInfoBar.Visibility = detected ? Visibility.Visible : Visibility.Collapsed;
-                App.CurrentShell?.RefitCurrentPageHeight();
-            });
+        private async Task<bool> CheckExternalTunersAsync()
+        {
+            bool? detected = await ProbeOtherTunersAsync();
+            bool saveOnly = detected != false;
+            if (!IsLoaded) return saveOnly;
+            CpuPresetConflict.Text = Loc.T(detected == null
+                ? "Could not check other tuning apps. Only reading and saving are available."
+                : "ThrottleStop or the XTU app is open. You can read settings and save presets. Close the other app before applying.");
+            CpuPresetConflict.Visibility = saveOnly ? Visibility.Visible : Visibility.Collapsed;
+            CpuPresetSafety.Visibility = saveOnly ? Visibility.Collapsed : Visibility.Visible;
+            CpuPresetApply.Content = Loc.T(saveOnly ? "Save only" : "Save and apply");
+            RefreshRatioActions();
+            if (!_externalTunerDismissed) ExternalTunerInfoBar.IsOpen = detected == true;
+            UpdateConflictBanner();
+            App.CurrentShell?.RefitCurrentPageHeight();
+            return saveOnly;
         }
 
         private void ExternalTunerInfoBar_Closed(InfoBar sender, InfoBarClosedEventArgs args)
@@ -349,15 +344,16 @@ namespace Predex.WinUI.Pages
                 LoadGpuOverclock();
                 return;
             }
-            if (propertyName is nameof(MainViewModel.IsGpuClockTuningAvailable))
+            if (propertyName is nameof(MainViewModel.IsGpuClockTuningAvailable)
+                or nameof(MainViewModel.IsGpuProfileTuningAvailable))
             {
                 RefreshGpuControls();
                 return;
             }
-            // The page edits the active mode, so a mode switch re-seeds every block.
-            if (propertyName is nameof(MainViewModel.ActivePowerMode)
-                or nameof(MainViewModel.IsGpuProfileTuningAvailable))
+            if (propertyName is nameof(MainViewModel.ActivePowerMode))
             {
+                ClearStatus(GpuStatusText);
+                ClearStatus(AdvancedStatusText);
                 ReloadFromVm();
             }
         }
@@ -374,22 +370,64 @@ namespace Predex.WinUI.Pages
                 return;
             }
 
-            try
-            {
-                LoadCpuSchedule();
-                LoadGpuOverclock();
-                LoadDriverEditors();
-                LoadFanPolicy();
-            }
+            LoadEditor(LoadCpuPreset, CpuPresetStatus);
+            LoadEditor(LoadCpuSchedule, StatusText);
+            LoadEditor(LoadGpuOverclock, GpuStatusText);
+            LoadEditor(LoadDriverEditors, AdvancedStatusText);
+            LoadFanPolicy();
+        }
+
+        private void LoadEditor(Action load, TextBlock target)
+        {
+            try { load(); }
             catch (Exception ex)
             {
-                SetStatus(Loc.T("Could not read the current tuning state: ") + ex.Message, false);
+                SetStatus(Loc.T("Could not read the current tuning state: ") + ex.Message, false, target);
             }
+        }
+
+        private CpuScheduling.CpuScheduleValues ReadScheduleDraft() => CpuScheduling.CpuScheduleValues.Default(
+            (int)Math.Round(CpuMaxState), CpuBoostIndex, (int)Math.Round(CpuEpp),
+            (int)Math.Round(CpuCoreParkMin), (int)Math.Round(CpuCoreParkMax), (int)Math.Round(CpuMaxFreqMhz));
+
+        private void ClearCpuDrafts()
+        {
+            _cpuDrafts.Clear();
+            _loadedScheduleKey = null;
+            _loadedScheduleBaseline = null;
+            _cpuScheduleReady = false;
+        }
+
+        private void RememberCpuDraft()
+        {
+            // The VM may already expose the destination mode. Only the key saved at load
+            // identifies the controls we are leaving. Never stage the unedited AC/DC side.
+            if (!_cpuScheduleReady || _loadedScheduleKey is not { } previous) return;
+            var draft = ReadScheduleDraft();
+            if (draft != _loadedScheduleBaseline)
+                _cpuDrafts[previous] = draft;
+            else
+                _cpuDrafts.Remove(previous);
+        }
+
+        private void UpdateDraftStatus()
+        {
+            if (!_cpuScheduleReady || _loading || _loadedScheduleKey is null) return;
+            string message = ReadScheduleDraft() == _loadedScheduleBaseline
+                ? string.Empty
+                : Loc.T("Changes pending for this power source.");
+            if (StatusText.Text == message) return;
+            ClearStatus(StatusText);
+            if (message.Length == 0) return;
+            StatusText.Text = message;
+            StatusText.Visibility = Visibility.Visible;
         }
 
         /// <summary>Seeds the CPU scheduling drafts from the active mode + selected power source.</summary>
         private void LoadCpuSchedule()
         {
+            RememberCpuDraft();
+            ClearStatus(StatusText);
             _cpuScheduleReady = false;
             if (_vm is null) return;
             _loading = true;
@@ -402,8 +440,18 @@ namespace Predex.WinUI.Pages
                     SetStatus(Loc.T(MainViewModel.CpuScheduleReadError), false);
                     return;
                 }
-                var values = schedule.For(CpuPowerSourceIndex != 1);
-                CpuMaxState = values.MaxProcessorState;
+                var key = (CurrentModeByte, CpuPowerSourceIndex);
+                _loadedScheduleKey = key;
+                _loadedScheduleBaseline = schedule.For(CpuPowerSourceIndex != 1);
+                var values = _cpuDrafts.TryGetValue(key, out var draft) ? draft : _loadedScheduleBaseline;
+                bool fixedState = CpuPowerSourceIndex == 0 && CurrentModeByte is 4 or 5;
+                int minimum = fixedState ? 100 : _vm.PlanMinimum(CurrentModeByte, CpuPowerSourceIndex == 0) ?? 0;
+                ProcessorStateBox.Minimum = minimum;
+                ProcessorStateSlider.Minimum = minimum;
+                ProcessorStateBox.IsEnabled = !fixedState;
+                ProcessorStateHint.Visibility = fixedState ? Visibility.Visible : Visibility.Collapsed;
+                ProcessorStateSlider.Visibility = fixedState ? Visibility.Collapsed : Visibility.Visible;
+                CpuMaxState = Math.Max(minimum, values.MaxProcessorState);
                 CpuMaxFreqMhz = Math.Clamp(values.MaxFrequencyMhz, 0, CpuScheduling.MaxProcessorFrequency.Maximum);
                 CpuEpp = values.Epp;
                 CpuCoreParkMin = values.CoreParkingMin;
@@ -414,7 +462,24 @@ namespace Predex.WinUI.Pages
             finally
             {
                 _loading = false;
+                UpdateCpuScheduleAvailability();
+                UpdateDraftStatus();
             }
+        }
+
+        public Visibility PlanWarningVisibility(string? warning) =>
+            string.IsNullOrWhiteSpace(warning) ? Visibility.Collapsed : Visibility.Visible;
+
+        private void UpdateCpuScheduleAvailability()
+        {
+            CpuScheduleEditor.Visibility = _cpuScheduleReady ? Visibility.Visible : Visibility.Collapsed;
+            CpuApplyButton.Content = Loc.T(_cpuScheduleReady ? "Apply" : "Try again");
+        }
+
+        private void SetCpuWorking(bool busy)
+        {
+            CpuSourcePicker.IsEnabled = CpuScheduleEditor.IsEnabled =
+                CpuApplyButton.IsEnabled = CpuResetButton.IsEnabled = !busy;
         }
 
         /// <summary>Seeds the GPU overclocking drafts and resizes the sliders to the NVAPI range.</summary>
@@ -509,29 +574,33 @@ namespace Predex.WinUI.Pages
 
         private async void ApplyCpuSchedule_Click(object sender, RoutedEventArgs e)
         {
-            if (_vm is null || !CpuApplyButton.IsEnabled) return;
-            if (!_cpuScheduleReady || !ProfileManager.IsSupportedMode(_vm.ActivePowerMode))
+            if (_vm is not { } vm || !CpuApplyButton.IsEnabled) return;
+            if (!_cpuScheduleReady || !ProfileManager.IsSupportedMode(vm.ActivePowerMode)
+                || _loadedScheduleKey != (vm.ActivePowerMode, CpuPowerSourceIndex))
             {
-                LoadCpuSchedule();
+                LoadEditor(LoadCpuSchedule, StatusText);
                 return;
             }
-            CpuApplyButton.IsEnabled = CpuResetButton.IsEnabled = false;
+            var values = ReadScheduleDraft();
+            if (values.CoreParkingMax < values.CoreParkingMin)
+            {
+                CoreParkingExpander.IsExpanded = true;
+                SetStatus(Loc.T("Maximum active cores must be at least the minimum."), false);
+                _dispatcher?.TryEnqueue(() => CpuCoreMaxBox.Focus(FocusState.Programmatic));
+                return;
+            }
+
+            byte mode = vm.ActivePowerMode;
+            var key = (mode, CpuPowerSourceIndex);
+            SetCpuWorking(true);
             try
             {
-                byte mode = CurrentModeByte;
-                int coreMin = Math.Clamp((int)Math.Round(CpuCoreParkMin), 0, 100);
-                int coreMax = Math.Clamp((int)Math.Round(CpuCoreParkMax), 0, 100);
-                if (coreMax < coreMin) coreMax = coreMin;   // powercfg rejects min > max
-                int maxFreq = Math.Clamp((int)Math.Round(CpuMaxFreqMhz), 0, CpuScheduling.MaxProcessorFrequency.Maximum);
-
-                // CpuScheduleValues is nested in CpuScheduling (PreySense.Mode) — not a top-level type.
-                var values = CpuScheduling.CpuScheduleValues.Default(
-                    (int)Math.Round(CpuMaxState), CpuBoostIndex, (int)Math.Round(CpuEpp), coreMin, coreMax, maxFreq);
-
-                var existing = _vm.CpuScheduleForEdit(mode, applyNow: true);
+                var existing = vm.CpuScheduleForEdit(mode, applyNow: true);
                 if (existing is null)
                 {
+                    RememberCpuDraft();
                     _cpuScheduleReady = false;
+                    UpdateCpuScheduleAvailability();
                     SetStatus(Loc.T(MainViewModel.CpuScheduleReadError), false);
                     return;
                 }
@@ -542,32 +611,42 @@ namespace Predex.WinUI.Pages
                     Dc = editAc ? existing.Dc : values,
                 };
 
-                var result = await _vm.SaveCpuScheduleEditAsync(mode, schedule, true, editAc, !editAc);
+                var result = await vm.SaveCpuScheduleEditAsync(mode, schedule, true, editAc, !editAc);
+                if (_vm != vm) return;
+                if (result.Success) _cpuDrafts.Remove(key);
+                if (_loadedScheduleKey != key) return;
+                if (result.Success) _loadedScheduleBaseline = values;
                 SetStatus(result.Success ? Loc.T("CPU scheduling applied.") : Loc.T(result.Status), result.Success);
             }
             catch (Exception ex)
             {
-                SetStatus(Loc.T("Apply failed: ") + ex.Message, false);
+                if (_vm == vm && _loadedScheduleKey == key)
+                    SetStatus(Loc.T("Apply failed: ") + ex.Message, false);
             }
             finally
             {
-                CpuApplyButton.IsEnabled = CpuResetButton.IsEnabled = true;
+                SetCpuWorking(false);
             }
         }
 
         private async void ResetCpuSchedule_Click(object sender, RoutedEventArgs e)
         {
-            if (_vm is null || !CpuApplyButton.IsEnabled) return;
-            CpuApplyButton.IsEnabled = CpuResetButton.IsEnabled = false;
+            if (_vm is not { } vm || !CpuResetButton.IsEnabled) return;
+            SetCpuWorking(true);
             try
             {
-                var result = await _vm.ResetCpuScheduleToWindowsDefaultsAsync();
+                if (!await ConfirmResetAsync(Loc.T("Reset CPU schedules for all modes?"),
+                    Loc.T("This clears saved CPU schedules and unsaved edits for all five modes on AC and battery. Recorded Windows settings will be restored. Voltage and GPU settings stay unchanged."),
+                    Loc.T("Reset all modes")) || _vm != vm) return;
+                var result = await vm.ResetCpuScheduleToWindowsDefaultsAsync();
+                if (_vm != vm) return;
                 if (result.Success)
                 {
+                    ClearCpuDrafts();
                     LoadCpuSchedule();
                     if (!_cpuScheduleReady) return;
                 }
-                SetStatus(result.Success
+                SetStatus(result.Success && result.Status != MainViewModel.LegacyBackupRetained
                         ? Loc.T("CPU schedules cleared. Previous settings restored where recorded.")
                         : Loc.T(result.Status),
                     result.Success);
@@ -578,7 +657,7 @@ namespace Predex.WinUI.Pages
             }
             finally
             {
-                CpuApplyButton.IsEnabled = CpuResetButton.IsEnabled = true;
+                SetCpuWorking(false);
             }
         }
 
@@ -591,14 +670,14 @@ namespace Predex.WinUI.Pages
             if (_vm is not { } vm || !CanRestoreGpu) return;
             if (!GpuOverclockEnabled)
             {
-                SetStatus(Loc.T("Turn on GPU clock offsets before applying."), false);
+                SetGpuStatus(Loc.T("Turn on GPU clock offsets before applying."), false);
                 return;
             }
 
             var state = _vm.GpuClockTuningState;
             if (state is null)
             {
-                SetStatus(_vm.GpuClockTuningUnavailableReason, false);
+                SetGpuStatus(_vm.GpuClockTuningUnavailableReason, false);
                 return;
             }
 
@@ -607,17 +686,17 @@ namespace Predex.WinUI.Pages
             var offsets = new GpuClockOffsets(core, memory);
             if (!state.Allows(offsets))
             {
-                SetStatus(Loc.T("GPU clock offsets are outside the supported range."), false);
+                SetGpuStatus(Loc.T("GPU clock offsets are outside the supported range."), false);
                 return;
             }
 
+            byte mode = vm.ActivePowerMode;
             _gpuWorking = true;
             RefreshGpuControls();
             try
             {
                 // Clock offsets are the only thing this button touches: no CPU/GPU wattage and
                 // no PROCHOT, so the driver-backed switches stay out of the request.
-                byte mode = vm.ActivePowerMode;
                 bool applied = await vm.ApplyTuningProfileAsync(
                     mode, 0, 0, 0, new GpuPowerOffsets(0, 0, 0), persist: false,
                     applyCpuLimits: false, applyGpuLimits: false,
@@ -630,14 +709,15 @@ namespace Predex.WinUI.Pages
                     GpuCoreOffset = core;
                     GpuMemoryOffset = memory;
                 }
-                SetStatus(applied
+                SetGpuStatus(applied
                         ? Loc.T("GPU clock offsets applied.")
                         : Loc.T(vm.DiagnosticMessage),
                     applied);
             }
             catch (Exception ex)
             {
-                SetStatus(Loc.T("Apply failed: ") + ex.Message, false);
+                if (_vm == vm && vm.ActivePowerMode == mode)
+                    SetGpuStatus(Loc.T("Apply failed: ") + ex.Message, false);
             }
             finally
             {
@@ -649,25 +729,31 @@ namespace Predex.WinUI.Pages
         private async void ResetGpuClock_Click(object sender, RoutedEventArgs e)
         {
             if (_vm is not { } vm || !CanRestoreGpu) return;
+            byte mode = vm.ActivePowerMode;
             _gpuWorking = true;
             RefreshGpuControls();
             try
             {
-                var result = await vm.ResetGpuClockOffsetsAsync(new MainViewModel.GpuClockResetPlan(vm.ActivePowerMode));
-                if (_vm != vm) return;
+                if (!await ConfirmResetAsync(Loc.T("Restore GPU clocks for this mode?"),
+                    Loc.T("GPU offsets will return to 0 MHz. Only this mode’s saved GPU offsets will be cleared."),
+                    Loc.T("Restore this mode")) || _vm != vm || vm.ActivePowerMode != mode ||
+                    !vm.IsGpuClockTuningAvailable) return;
+                var result = await vm.ResetGpuClockOffsetsAsync(new MainViewModel.GpuClockResetPlan(mode));
+                if (_vm != vm || vm.ActivePowerMode != mode) return;
                 if (result.Success)
                 {
                     GpuOverclockEnabled = false;
                     LoadGpuOverclock();
                 }
-                SetStatus(result.Success
+                SetGpuStatus(result.Success
                         ? Loc.T("GPU clocks restored to 0/0 MHz.")
                         : Loc.T(result.Status),
                     result.Success);
             }
             catch (Exception ex)
             {
-                SetStatus(Loc.T("Restore failed: ") + ex.Message, false);
+                if (_vm == vm && vm.ActivePowerMode == mode)
+                    SetGpuStatus(Loc.T("Restore failed: ") + ex.Message, false);
             }
             finally
             {
@@ -686,7 +772,6 @@ namespace Predex.WinUI.Pages
             // Same-window navigation: the integrator can either subscribe to the event or let
             // the shell route the click (the call is idempotent for the already-open page).
             App.CurrentShell?.NavigateTo("Fans");
-            SetStatus(Loc.T("Fan curve editing opens on the Fans page."), true);
         }
 
         private void ApplyAdvanced_Click(object sender, RoutedEventArgs e)
@@ -694,7 +779,7 @@ namespace Predex.WinUI.Pages
             // The button is disabled while the kernel driver is missing; if a future build
             // enables it, the request belongs to ApplyTuningProfileAsync. Keeping this handler
             // honest avoids a silent no-op click.
-            SetStatus(Loc.T("Hardware tuning needs the kernel driver, which this build does not include."), false);
+            SetStatus(Loc.T("Hardware tuning needs the kernel driver, which this build does not include."), false, AdvancedStatusText);
         }
 
         // ─────────────────────────────────────────────────────────────────────────
@@ -721,21 +806,33 @@ namespace Predex.WinUI.Pages
             _ => 0x01
         };
 
-        private void SetStatus(string message, bool success)
+        private void SetGpuStatus(string message, bool success) => SetStatus(message, success, GpuStatusText);
+
+        private void ClearStatus(TextBlock target)
         {
-            if (StatusText is null) return;
-            _lastStatusSuccess = success;
-            StatusText.Text = message;
-            ApplyStatusBrush(success);
+            _statusResults.Remove(target);
+            target.ClearValue(TextBlock.ForegroundProperty);
+            target.Text = string.Empty;
+            target.Visibility = Visibility.Collapsed;
         }
 
-        private void ApplyStatusBrush(bool success)
+        private void SetStatus(string message, bool success, TextBlock? target = null)
         {
-            if (StatusText is null) return;
-            StatusText.Foreground = success
-                ? new SolidColorBrush(ActualTheme == ElementTheme.Light
-                    ? Color.FromArgb(0xFF, 0x15, 0x80, 0x3D)
-                    : Color.FromArgb(0xFF, 0x4A, 0xDE, 0x80))
+            target ??= StatusText;
+            _statusResults[target] = success;
+            target.Text = message;
+            target.Visibility = Visibility.Visible;
+            ApplyStatusBrush(target, success);
+            if (IsLoaded && target.ActualHeight > 0) target.StartBringIntoView();
+        }
+
+        private void ApplyStatusBrush(TextBlock target, bool success)
+        {
+            target.Foreground = success
+                ? AppearanceService.ResolveThemeBrush(this, "SystemFillColorSuccessBrush",
+                    ActualTheme == ElementTheme.Light
+                        ? Color.FromArgb(0xFF, 0x15, 0x80, 0x3D)
+                        : Color.FromArgb(0xFF, 0x4A, 0xDE, 0x80))
                 : AppearanceService.ResolveThemeBrush(this, "DangerTextBrush",
                     Color.FromArgb(0xFF, 0xFF, 0x99, 0xA4));
         }
@@ -841,6 +938,9 @@ namespace Predex.WinUI.Pages
             if (EqualityComparer<T>.Default.Equals(field, value)) return false;
             field = value;
             Raise(propertyName);
+            if (propertyName is nameof(CpuMaxState) or nameof(CpuMaxFreqMhz) or nameof(CpuEpp)
+                or nameof(CpuCoreParkMin) or nameof(CpuCoreParkMax) or nameof(CpuBoostIndex))
+                UpdateDraftStatus();
             return true;
         }
 

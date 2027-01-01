@@ -2,18 +2,33 @@ using System;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using PreySense.Core.Services;
 using PreySense.Frontend.Services;
 
 namespace PreySense.Frontend.ViewModels
 {
     public partial class MainViewModel
     {
-        // Acer OEM Services Debloater
+        // The switch tracks a restorable change, independently of live SCM status.
+        // In particular an empty catalogue, or a manually disabled service, is not a backup.
         [ObservableProperty]
         [NotifyPropertyChangedFor(nameof(IsAcerServicesEnabled))]
         public partial bool IsAcerServicesDebloated { get; set; }
-        [ObservableProperty] public partial string DebloaterStatusText { get; set; } = "Acer OEM Services: Active";
+        [ObservableProperty] public partial bool HasLegacyAcerServiceState { get; set; }
+        [ObservableProperty] public partial string? AcerServiceError { get; set; }
+        [ObservableProperty] public partial string DebloaterStatusText { get; set; } = string.Empty;
         public bool IsAcerServicesEnabled => !IsAcerServicesDebloated;
+        public bool IsAcerServicePreview => _hw is MockHardwareService;
+        private bool CanModifyAcerServices() => !_disposed && !IsAcerServicePreview;
+
+        private void RefreshAcerServiceState()
+        {
+            IsAcerServicesDebloated = AcerServiceDebloater.HasPendingRestore();
+            HasLegacyAcerServiceState = !IsAcerServicesDebloated && AcerServiceDebloater.GetSavedState();
+            DebloaterStatusText = IsAcerServicesDebloated
+                ? "Acer services: restore settings available"
+                : "Acer services: no saved restore settings";
+        }
 
         // Battery Care Limit
         [ObservableProperty] public partial bool IsBatteryLimitEnabled { get; set; } = true;
@@ -26,14 +41,15 @@ namespace PreySense.Frontend.ViewModels
         private int _startupPreferenceRevision;
         private int _startupPreferenceReads;
         private bool _startupPreferenceWriteInProgress;
-        public bool CanChangeRunOnStartup => _startupPreferenceReads == 0 && !_startupPreferenceWriteInProgress;
+        public bool CanChangeRunOnStartup => StartupTaskService.IsAvailable &&
+            _startupPreferenceReads == 0 && !_startupPreferenceWriteInProgress;
 
         private Task? _startupPreferenceRefresh;
         internal Func<bool>? StartupPreferenceReader { get; set; }
 
         internal Task RefreshStartupPreferenceAsync()
         {
-            if (_disposed) return Task.CompletedTask;
+            if (_disposed || !StartupTaskService.IsAvailable) return Task.CompletedTask;
             // Opening Settings during initial discovery shares the active query.
             if (_startupPreferenceRefresh is { IsCompleted: false }) return _startupPreferenceRefresh;
             return _startupPreferenceRefresh = RefreshStartupPreferenceCoreAsync();
@@ -58,34 +74,35 @@ namespace PreySense.Frontend.ViewModels
             }
         }
 
-        [RelayCommand]
-        public async Task ToggleAcerServicesDebloaterAsync()
+        [RelayCommand(CanExecute = nameof(CanModifyAcerServices))]
+        public async Task ToggleAcerServicesDebloaterAsync(string[]? confirmedNames = null)
         {
+            // Scripted previews can read local service status but must never change Windows.
+            if (!CanModifyAcerServices() || ToggleAcerServicesDebloaterCommand.IsRunning) return;
+            bool restoring = IsAcerServicesDebloated;
             IsBusy = true;
-            DiagnosticMessage = IsAcerServicesDebloated ? "Restoring Acer Services..." : "Debloating Acer OEM Services...";
+            AcerServiceError = null;
+            DiagnosticMessage = restoring ? "Restoring Acer service settings..." : "Pausing Acer services...";
             try
             {
-                if (IsAcerServicesDebloated)
-                {
-                    await Task.Run(() => PreySense.Core.Services.AcerServiceDebloater.EnableAndStartAll());
-                    IsAcerServicesDebloated = false;
-                    DebloaterStatusText = "Acer OEM Services: Active";
-                    DiagnosticMessage = "Acer Services Restored";
-                }
-                else
-                {
-                    await Task.Run(() => PreySense.Core.Services.AcerServiceDebloater.StopAndDisableAll());
-                    IsAcerServicesDebloated = true;
-                    DebloaterStatusText = "Acer OEM Services: Stopped & Disabled (~400MB Saved)";
-                    DiagnosticMessage = "Acer Services Debloated";
-                }
+                bool success = await Task.Run(() => restoring
+                    ? AcerServiceDebloater.EnableAndStartAll()
+                    : AcerServiceDebloater.StopAndDisableAll(confirmedNames));
+                if (!success)
+                    AcerServiceError = AcerServiceDebloater.LastError ?? string.Empty;
             }
             catch (Exception ex)
             {
-                DiagnosticMessage = $"Error: {ex.Message}";
+                AcerServiceError = ex.Message;
             }
             finally
             {
+                // Even a partial failure can leave a valid snapshot. Keep restore available
+                // for a retry and never claim a failed operation completed successfully.
+                RefreshAcerServiceState();
+                DiagnosticMessage = AcerServiceError is null
+                    ? (restoring ? "Acer service settings restored" : "Acer services paused")
+                    : $"Could not update Acer services. {AcerServiceError}";
                 IsBusy = false;
             }
         }
@@ -93,7 +110,7 @@ namespace PreySense.Frontend.ViewModels
         [RelayCommand]
         public async Task ToggleRunOnStartupAsync()
         {
-            if (_disposed) return;
+            if (_disposed || !StartupTaskService.IsAvailable) return;
             _startupPreferenceRevision++;
             _startupPreferenceWriteInProgress = true;
             OnPropertyChanged(nameof(CanChangeRunOnStartup));

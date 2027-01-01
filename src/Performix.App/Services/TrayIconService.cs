@@ -19,6 +19,7 @@ namespace PreySense.Frontend.Services
         private const int NIM_ADD = 0x00000000;
         private const int NIM_MODIFY = 0x00000001;
         private const int NIM_DELETE = 0x00000002;
+        private const int NIM_SETFOCUS = 0x00000003;
         private const int NIM_SETVERSION = 0x00000004;
 
         private const int NIF_MESSAGE = 0x00000001;
@@ -30,9 +31,12 @@ namespace PreySense.Frontend.Services
         private const int WM_LBUTTONDBLCLK = 0x0203;
         private const int WM_RBUTTONUP = 0x0205;
         private const int WM_CONTEXTMENU = 0x007B;
+        private const int NIN_KEYSELECT = WM_USER + 1;
 
         private const uint TPM_RETURNCMD = 0x0100;
         private const uint TPM_RIGHTBUTTON = 0x0002;
+        private const uint TPM_BOTTOMALIGN = 0x0020;
+        private const uint TPM_VERTICAL = 0x0040;
         private const uint MF_STRING = 0x00000000;
         private const uint MF_SEPARATOR = 0x00000800;
         private const uint MIIM_BITMAP = 0x00000080;
@@ -41,6 +45,10 @@ namespace PreySense.Frontend.Services
 
         private const uint CMD_OPEN = 2001;
         private const uint CMD_QUIT = 2002;
+        private const uint CMD_SETTINGS = 2003;
+        private const uint CMD_FANS = 2004;
+        private const uint CMD_TUNING = 2005;
+        private const uint CMD_POWER = 2006;
 
         private const int IMAGE_ICON = 1;
         private const uint LR_LOADFROMFILE = 0x00000010;
@@ -73,6 +81,21 @@ namespace PreySense.Frontend.Services
         private struct POINT { public int x; public int y; }
 
         [StructLayout(LayoutKind.Sequential)]
+        private struct RECT { public int left; public int top; public int right; public int bottom; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct TPMPARAMS { public uint cbSize; public RECT rcExclude; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct NOTIFYICONIDENTIFIER
+        {
+            public int cbSize;
+            public IntPtr hWnd;
+            public int uID;
+            public Guid guidItem;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
         private struct MENUITEMINFO
         {
             public uint cbSize;
@@ -91,6 +114,8 @@ namespace PreySense.Frontend.Services
 
         [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
         private static extern bool Shell_NotifyIcon(int dwMessage, ref NOTIFYICONDATA lpData);
+        [DllImport("shell32.dll")]
+        private static extern int Shell_NotifyIconGetRect(ref NOTIFYICONIDENTIFIER id, out RECT rect);
         [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
         private static extern IntPtr LoadImage(IntPtr hinst, string lpszName, uint uType, int cx, int cy, uint fuLoad);
         [DllImport("shell32.dll", CharSet = CharSet.Auto)]
@@ -99,8 +124,13 @@ namespace PreySense.Frontend.Services
         [DllImport("user32.dll")] private static extern bool DestroyIcon(IntPtr hIcon);
         [DllImport("user32.dll", CharSet = CharSet.Auto)] private static extern uint RegisterWindowMessage(string s);
         [DllImport("user32.dll")] private static extern IntPtr CreatePopupMenu();
+        [DllImport("user32.dll")] private static extern bool SetMenuDefaultItem(IntPtr hMenu, uint item, bool byPosition);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern bool AppendMenu(IntPtr hMenu, uint uFlags, uint uID, string text);
-        [DllImport("user32.dll")] private static extern uint TrackPopupMenuEx(IntPtr hMenu, uint uFlags, int x, int y, IntPtr hWnd, IntPtr lp);
+        [DllImport("user32.dll")] private static extern uint TrackPopupMenuEx(IntPtr hMenu, uint uFlags, int x, int y, IntPtr hWnd, ref TPMPARAMS parameters);
+        [DllImport("user32.dll")] private static extern IntPtr WindowFromPoint(POINT pt);
+        [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr window, uint flags);
+        [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr window, out RECT rect);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr window, System.Text.StringBuilder name, int capacity);
         [DllImport("user32.dll")] private static extern bool DestroyMenu(IntPtr hMenu);
         [DllImport("user32.dll")] private static extern bool GetCursorPos(out POINT lp);
         [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr hWnd);
@@ -121,6 +151,7 @@ namespace PreySense.Frontend.Services
         private readonly Action _onOpen;
         private readonly Action _onQuit;
         private readonly Action _onLeftClick;
+        internal event Action<string>? PageRequested;
         internal event Action? DisplayMetricsChanged;
         private readonly uint _taskbarCreatedMsg;
         private NOTIFYICONDATA _nid;
@@ -186,8 +217,10 @@ namespace PreySense.Frontend.Services
                     // clicking the tray icon again must hide it.
                     if (evt == WM_LBUTTONUP || evt == WM_LBUTTONDBLCLK)
                         { _onLeftClick(); return true; }
+                    if (evt == NIN_KEYSELECT)
+                        { _onOpen(); return true; }
                     if (evt == WM_RBUTTONUP || evt == WM_CONTEXTMENU)
-                        { ShowContextMenu(); return true; }
+                        { ShowContextMenu(evt == WM_CONTEXTMENU); return true; }
                 }
 
                 // Keep the default DPI handler in the chain. The shell posts the
@@ -246,7 +279,16 @@ namespace PreySense.Frontend.Services
         private static IntPtr LoadAppIcon(out bool ownsIcon)
         {
             ownsIcon = true;
-            try { string p = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "appicon.ico"); if (File.Exists(p)) { var h = LoadImage(IntPtr.Zero, p, IMAGE_ICON, 16, 16, LR_LOADFROMFILE); if (h != IntPtr.Zero) return h; } } catch { }
+            try
+            {
+                string path = Path.Combine(AppContext.BaseDirectory, "Assets", "appicon.ico");
+                if (File.Exists(path))
+                {
+                    var icon = LoadImage(IntPtr.Zero, path, IMAGE_ICON, 16, 16, LR_LOADFROMFILE);
+                    if (icon != IntPtr.Zero) return icon;
+                }
+            }
+            catch { /* Fall back to the icon embedded in the executable. */ }
             try
             {
                 if (Environment.ProcessPath is { Length: > 0 } exe)
@@ -267,21 +309,80 @@ namespace PreySense.Frontend.Services
             catch (DllNotFoundException) { } catch (EntryPointNotFoundException) { }
         }
 
-        private void ShowContextMenu()
+        private POINT MenuAnchor(bool fromContextMenu, out TPMPARAMS placement)
+        {
+            GetCursorPos(out POINT pt);
+
+            // WM_CONTEXTMENU can come from Shift+F10 with the cursor on another screen.
+            var icon = new NOTIFYICONIDENTIFIER
+            {
+                cbSize = Marshal.SizeOf<NOTIFYICONIDENTIFIER>(), hWnd = _hWnd, uID = _nid.uID
+            };
+            if (Shell_NotifyIconGetRect(ref icon, out var rect) != 0 ||
+                rect.right <= rect.left || rect.bottom <= rect.top)
+                rect = new RECT { left = pt.x, top = pt.y, right = pt.x + 1, bottom = pt.y + 1 };
+            else if (fromContextMenu &&
+                (pt.x < rect.left || pt.x >= rect.right || pt.y < rect.top || pt.y >= rect.bottom))
+                pt = new POINT { x = rect.left + (rect.right - rect.left) / 2, y = rect.top + (rect.bottom - rect.top) / 2 };
+
+            // Explorer's overflow flyout can remain above our menu while the
+            // main window is hidden. Exclude the whole flyout before taking focus.
+            var host = GetAncestor(WindowFromPoint(pt), 2 /* GA_ROOT */);
+            var name = new System.Text.StringBuilder(128);
+            if (host != IntPtr.Zero && GetClassName(host, name, name.Capacity) > 0 &&
+                name.ToString() is "TopLevelWindowForOverflowXamlIsland" or "NotifyIconOverflowWindow" &&
+                GetWindowRect(host, out var flyout) && pt.x >= flyout.left && pt.x < flyout.right &&
+                pt.y >= flyout.top && pt.y < flyout.bottom)
+                rect = flyout;
+            placement = new TPMPARAMS { cbSize = (uint)Marshal.SizeOf<TPMPARAMS>(), rcExclude = rect };
+            pt.y = rect.top;
+            return pt;
+        }
+
+        private static string MenuLabel(string key, char accessKey)
+        {
+            string label = LocalizationService.Translate(key).Replace("&", "&&");
+            return label.StartsWith(accessKey) ? "&" + label : $"{label} (&{accessKey})";
+        }
+
+        private void ShowContextMenu(bool fromContextMenu)
         {
             ApplyMenuTheme(ThemeManager.IsLightTheme);
-            GetCursorPos(out POINT pt);
+            POINT pt = MenuAnchor(fromContextMenu, out var placement);
             SetForegroundWindow(_hWnd);
             IntPtr hMenu = CreatePopupMenu();
             if (hMenu == IntPtr.Zero) return;
-            AppendMenu(hMenu, MF_STRING, CMD_OPEN, "Performix");
-            AppendMenu(hMenu, MF_SEPARATOR, 0, string.Empty);
-            AppendMenu(hMenu, MF_STRING, CMD_QUIT, LocalizationService.Translate("Quit"));
-            uint cmd = TrackPopupMenuEx(hMenu, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, _hWnd, IntPtr.Zero);
-            DestroyMenu(hMenu);
-            PostMessage(_hWnd, 0, IntPtr.Zero, IntPtr.Zero);
-            if (cmd == CMD_OPEN) _onOpen?.Invoke();
-            else if (cmd == CMD_QUIT) _onQuit?.Invoke();
+            uint cmd;
+            try
+            {
+                AppendMenu(hMenu, MF_STRING, CMD_OPEN, "&Performix");
+                SetMenuDefaultItem(hMenu, CMD_OPEN, false);
+                AppendMenu(hMenu, MF_SEPARATOR, 0, string.Empty);
+                AppendMenu(hMenu, MF_STRING, CMD_SETTINGS, MenuLabel("Settings", 'S'));
+                AppendMenu(hMenu, MF_STRING, CMD_POWER, MenuLabel("Power and battery", 'B'));
+                AppendMenu(hMenu, MF_STRING, CMD_FANS, MenuLabel("Fans", 'F'));
+                AppendMenu(hMenu, MF_STRING, CMD_TUNING, MenuLabel("Tuning", 'T'));
+                AppendMenu(hMenu, MF_SEPARATOR, 0, string.Empty);
+                AppendMenu(hMenu, MF_STRING, CMD_QUIT, MenuLabel("Quit", 'Q'));
+                cmd = TrackPopupMenuEx(hMenu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN | TPM_VERTICAL,
+                    pt.x, pt.y, _hWnd, ref placement);
+            }
+            finally
+            {
+                DestroyMenu(hMenu);
+                PostMessage(_hWnd, 0, IntPtr.Zero, IntPtr.Zero);
+            }
+            if (_disposed) return;
+            switch (cmd)
+            {
+                case CMD_OPEN: _onOpen(); break;
+                case CMD_SETTINGS: PageRequested?.Invoke("Settings"); break;
+                case CMD_POWER: PageRequested?.Invoke("Power"); break;
+                case CMD_FANS: PageRequested?.Invoke("Fans"); break;
+                case CMD_TUNING: PageRequested?.Invoke("Tuning"); break;
+                case CMD_QUIT: _onQuit(); break;
+                case 0: Shell_NotifyIcon(NIM_SETFOCUS, ref _nid); break;
+            }
         }
 
         public void Dispose()

@@ -31,11 +31,14 @@ public static class CpuTunerProbe
     private const int MaxIniBytes = 256 * 1024;
     private static readonly TimeSpan StartupBudget = TimeSpan.FromSeconds(3);
 
-    public static bool IsInteractiveTunerRunning()
+    public static bool IsInteractiveTunerRunning() => InteractiveTunerPresent() == true;
+
+    public static bool? InteractiveTunerPresent() => CpuTunerGuard.Check() switch
     {
-        var processes = ReadProcesses(EnumerateProcesses(includePath: false));
-        return processes.ThrottleStop == true || processes.Xtu == true;
-    }
+        CpuTunerGuard.Clear => false,
+        CpuTunerGuard.Unknown => null,
+        _ => true
+    };
 
     /// <summary>Run off the UI thread. Each source can be unavailable independently.</summary>
     public static CpuTunerStatus Inspect()
@@ -58,10 +61,7 @@ public static class CpuTunerProbe
         return ReadConfig(status, processes.Path ?? task.Path);
     }
 
-    internal static bool IsXtuClient(string name) =>
-        name.Equals("PerfTune", StringComparison.OrdinalIgnoreCase) ||
-        name.Equals("XtuUi", StringComparison.OrdinalIgnoreCase) ||
-        name.Equals("XtuUiLauncher", StringComparison.OrdinalIgnoreCase);
+    internal static bool IsXtuClient(string name) => CpuTunerGuard.IsIntelClient(name);
 
     private static IEnumerable<(string? Name, string? Path)> EnumerateProcesses(bool includePath)
     {
