@@ -1,15 +1,15 @@
 {
   "schema": 1,
   "channel": "stable",
-  "version": "0.2.6",
-  "publishedAt": "2026-12-29T02:24:12Z",
-  "notes": "### 修复满载时 Performix 自己卡顿，并补充 EDP 历史诊断\n\n- 登录任务不再以 Windows 的低于正常优先级启动。旧任务会在下次启动时自动重建，已经运行的旧进程也会在主窗口初始化前自我修复，不会修改游戏或编译进程的优先级。\n- CPU 诊断把 IA 和 Ring 的 EDP/Other 历史位单独导出和显示。历史位是处理器记录的曾经发生过的事件，不能当作当前正在限速的证据，因此不会再混入当前限制摘要。\n- CSV 新增 `IA_EDP_Log` 和 `Ring_EDP_Log` 两列，便于把当前 EDP 与粘性历史状态分开分析。\n\n本版没有写入电压、ICCMax、PL4 或其它功耗墙参数。EDP/Other 仍需结合 ICCMax、PL4、电压和主板供电遥测判断，单个状态位不能证明某一个具体限制。",
+  "version": "0.2.7",
+  "publishedAt": "2027-01-01T10:28:22Z",
+  "notes": "### 修复 Predator 键重复唤起，改进托盘退出和性能调校\n\n- 同时处理实体 Predator 键的按下与松开，避免在 PH317-55 上用 Performix 时又打开 PredatorSense。托盘右键菜单避开 Windows 折叠图标面板，菜单打开后也可以按 Q 退出。\n- 调整设置导航和性能调校分区。五档联动 Windows 电源计划，性能和狂暴档接电时使用卓越性能，处理器最小和最大状态均为 100%。\n- 为特定 PH317-55 和 i9-11900H 增加实验性 CPU 调校。可读取硬件倍频表、对照 XTU 读数、单独保存预设。应用需要手动确认，降压可能导致系统不稳定或数据丢失。\n- 独立倍频需要兼容的 Intel XTU 服务和已安装的 PawnIO。接电性能档上限为 44×，狂暴档 46×，拔电或启用期间正常退出时尝试降到 42×。已实机验证 46× 和 44× 往返，42× 的联动已通过模拟测试。此功能不修改电压和功耗限制。",
   "assets": [
     {
       "name": "Performix-win-x64.zip",
-      "url": "https://github.com/YunxiRamito/Performix/releases/download/v0.2.6/Performix-win-x64.zip",
-      "sizeBytes": 33988619,
-      "sha256": "cc691eaf7e7b9455d075e70bf824eca872286c702721038cbbcd34b118d1d483"
+      "url": "https://github.com/YunxiRamito/Performix/releases/download/v0.2.7/Performix-win-x64.zip",
+      "sizeBytes": 34184565,
+      "sha256": "bfee68ae8e7cd6e418209f433a97d132f8a550c590ed2bb8c8f936005a87bb78"
     }
   ]
 }
